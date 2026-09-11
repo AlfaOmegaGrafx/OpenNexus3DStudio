@@ -34,6 +34,34 @@ export function resolveCanonicalStudioAnimationEntries() {
 }
 
 /**
+ * Hydrate studio Mixamo clip list if missing (e.g. race before defaults load, or
+ * manager rebuilt without going through loadStudioDefaultAnimations).
+ * @param {import('./animationManager').AnimationManager | null | undefined} animationManager
+ * @returns {boolean}
+ */
+export function ensureStudioAnimationEntries(animationManager) {
+  if (!animationManager) return false;
+  if (animationManager._studioAnimationEntries?.length) return true;
+
+  const entries = resolveCanonicalStudioAnimationEntries();
+  if (!entries.length) return false;
+
+  animationManager._studioAnimationEntries = entries;
+  animationManager.animationPaths = entries.map((e) => e.path);
+  animationManager.defaultAnimations = animationManager.animationPaths;
+  animationManager._studioDefaultsLoaded = true;
+  if (
+    typeof animationManager.curLoadAnim !== 'number'
+    || animationManager.curLoadAnim < 0
+    || animationManager.curLoadAnim >= entries.length
+  ) {
+    const tpose = entries.findIndex((e) => /t-?pose/i.test(e.name));
+    animationManager.curLoadAnim = tpose >= 0 ? tpose : 0;
+  }
+  return true;
+}
+
+/**
  * @returns {Promise<Array<{ name: string, path: string }>>}
  */
 async function resolveStudioAnimationEntries() {

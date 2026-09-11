@@ -8,7 +8,7 @@ import {
   resolveVrmBoneTrackName,
 } from './loadMixamoAnimation';
 import { getAsArray, getFileNameWithoutExtension, renameVRMBones } from './utils';
-import { loadStudioAnimationAtIndex } from './studioAnimations';
+import { ensureStudioAnimationEntries, loadStudioAnimationAtIndex } from './studioAnimations';
 
 const MIXER_DELTA = 1 / 30;
 
@@ -447,27 +447,31 @@ export class AnimationManager{
   }
 
   loadNextAnimation(){
+    ensureStudioAnimationEntries(this);
     if (this._studioAnimationEntries?.length) {
-      const next = this.curLoadAnim >= this.animationPaths.length - 1 ? 0 : this.curLoadAnim + 1;
+      const next = this.curLoadAnim >= this._studioAnimationEntries.length - 1 ? 0 : this.curLoadAnim + 1;
       return loadStudioAnimationAtIndex(this, next);
     }
+    if (!this.animationPaths?.length) return Promise.resolve();
     if (this.curLoadAnim == this.animationPaths.length-1)
       this.curLoadAnim = 0;
     else
       this.curLoadAnim++;
-    this.loadAnimation(this.animationPaths[this.curLoadAnim])
+    return this.loadAnimation(this.animationPaths[this.curLoadAnim])
   }
 
   loadPreviousAnimation(){
+    ensureStudioAnimationEntries(this);
     if (this._studioAnimationEntries?.length) {
-      const prev = this.curLoadAnim <= 0 ? this.animationPaths.length - 1 : this.curLoadAnim - 1;
+      const prev = this.curLoadAnim <= 0 ? this._studioAnimationEntries.length - 1 : this.curLoadAnim - 1;
       return loadStudioAnimationAtIndex(this, prev);
     }
+    if (!this.animationPaths?.length) return Promise.resolve();
     if (this.curLoadAnim == 0)
       this.curLoadAnim = this.animationPaths.length-1;
     else
       this.curLoadAnim--;
-    this.loadAnimation(this.animationPaths[this.curLoadAnim])
+    return this.loadAnimation(this.animationPaths[this.curLoadAnim])
   }
 
   enableScreenshot() {

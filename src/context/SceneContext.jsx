@@ -2,7 +2,7 @@ import React, { createContext, useContext, useRef, useEffect, useState, useCallb
 import { SceneManager } from '../library/sceneManager';
 import { CharacterManager } from '../library/characterManager';
 import { WebcamAvatarDriver } from '../library/webcamAvatarDriver';
-import { loadStudioDefaultAnimations, loadStudioAnimationAtIndex } from '../library/studioAnimations';
+import { ensureStudioAnimationEntries, loadStudioDefaultAnimations, loadStudioAnimationAtIndex } from '../library/studioAnimations';
 import {
   bootstrapLootCharacter,
   resolveMainManifestUrl,
@@ -255,10 +255,10 @@ export const SceneProvider = ({ children }) => {
     };
   }, [isInitialized, lookAtSetupDone, lootBootstrapDone, syncAnimationTargets]);
 
-  // Expose animation smoke-test hooks when ?animSmoke=1 (Playwright / manual QA).
+  // Expose animation smoke-test hooks for Playwright / remoteLog QA.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (!params.has('animSmoke')) return undefined;
+    if (!params.has('animSmoke') && !params.has('remoteLog')) return undefined;
 
     window.__csAnimSmoke = {
       getDiag: () => characterManagerRef.current?.animationManager?.getPlaybackDiagnostics?.() ?? null,
@@ -294,7 +294,9 @@ export const SceneProvider = ({ children }) => {
       },
       loadWalking: async () => {
         const am = characterManagerRef.current?.animationManager;
-        if (!am?._studioAnimationEntries?.length) return false;
+        if (!am) return false;
+        ensureStudioAnimationEntries(am);
+        if (!am._studioAnimationEntries?.length) return false;
         const idx = am._studioAnimationEntries.findIndex((e) => /walk/i.test(e.name));
         if (idx < 0) return false;
         await loadStudioAnimationAtIndex(am, idx);

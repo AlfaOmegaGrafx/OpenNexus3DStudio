@@ -16,6 +16,7 @@ import pauseIcon from '../images/pause.png';
 import fastForwardIcon from '../images/fast-forward.png';
 import fastBackwardIcon from '../images/fast-backward.png';
 import KimodoMotionPromptBar from './KimodoMotionPromptBar';
+import { ensureStudioAnimationEntries, loadStudioAnimationAtIndex } from '../library/studioAnimations';
 
 export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
   const {
@@ -153,7 +154,15 @@ export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
   const nextAnimation = async () => {
     if (!animationManager) return;
     try {
-      await animationManager.loadNextAnimation();
+      ensureStudioAnimationEntries(animationManager);
+      const entries = animationManager._studioAnimationEntries;
+      if (entries?.length) {
+        const next =
+          animationManager.curLoadAnim >= entries.length - 1 ? 0 : animationManager.curLoadAnim + 1;
+        await loadStudioAnimationAtIndex(animationManager, next);
+      } else {
+        await animationManager.loadNextAnimation();
+      }
       animationManager.triggerPrimarySync?.();
       if (!/t-?pose/i.test(animationManager.getCurrentAnimationName() || '')) {
         animationManager.play();
@@ -169,7 +178,15 @@ export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
   const prevAnimation = async () => {
     if (!animationManager) return;
     try {
-      await animationManager.loadPreviousAnimation();
+      ensureStudioAnimationEntries(animationManager);
+      const entries = animationManager._studioAnimationEntries;
+      if (entries?.length) {
+        const prev =
+          animationManager.curLoadAnim <= 0 ? entries.length - 1 : animationManager.curLoadAnim - 1;
+        await loadStudioAnimationAtIndex(animationManager, prev);
+      } else {
+        await animationManager.loadPreviousAnimation();
+      }
       animationManager.triggerPrimarySync?.();
       if (!/t-?pose/i.test(animationManager.getCurrentAnimationName() || '')) {
         animationManager.play();
@@ -310,24 +327,20 @@ export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
             <div className={styles.topLine} />
             {hasAnimationBar && (
               <div className={styles.flexSelect}>
-                <div
+                <button
+                  type="button"
                   className={`${styles['arrow-button']} ${styles['left-button']}`}
                   onClick={prevAnimation}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') prevAnimation();
-                  }}
+                  title="Previous animation"
+                  aria-label="Previous animation"
                 />
                 <div className={styles.traitInfoTitle}>{animationName}</div>
-                <div
+                <button
+                  type="button"
                   className={`${styles['arrow-button']} ${styles['right-button']}`}
                   onClick={nextAnimation}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') nextAnimation();
-                  }}
+                  title="Next animation"
+                  aria-label="Next animation"
                 />
               </div>
             )}
