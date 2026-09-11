@@ -1,7 +1,6 @@
 import { Group, MeshStandardMaterial, Color } from "three"
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter"
 import { cloneSkeleton, combine, combineNoAtlas } from "./merge-geometry"
-import { VRMExporter } from "./VRMExporter"
 import VRMExporterv0 from "./VRMExporterv0"
 import { findChildrenByType } from "./utils"
 import { VRMHumanBoneName, VRMExpression, VRMExpressionPresetName, VRMExpressionManager, VRMExpressionMorphTargetBind} from "@pixiv/three-vrm";
@@ -501,15 +500,28 @@ function humanoidKeyFromSceneBoneName(boneName) {
 }
 
 function renameSkeletonBonesToHumanoidKeys(humanBones) {
+  // Rename for export only — never leave live/shared skeleton permanently mutated.
+  // SkinnedMesh.clone() can share skeleton bones with the live scene.
+  const originalNames = new Map();
   for (const [humanoidKey, entry] of Object.entries(humanBones)) {
-    if (entry?.node?.isBone) entry.node.name = humanoidKey;
+    if (entry?.node?.isBone) {
+      if (!originalNames.has(entry.node)) {
+        originalNames.set(entry.node, entry.node.name);
+      }
+      entry.node.name = humanoidKey;
+    }
   }
+  return () => {
+    for (const [bone, name] of originalNames) {
+      bone.name = name;
+    }
+  };
 }
 
 function getHumanoidByBoneNames(skinnedMesh){
   if (!skinnedMesh || !skinnedMesh.skeleton || !skinnedMesh.skeleton.bones) {
-    console.warn('⚠️ getHumanoidByBoneNames: Invalid skinnedMesh, returning empty humanBones');
-    return {};
+    console.warn('getHumanoidByBoneNames: Invalid skinnedMesh, returning empty humanBones');
+    return { humanBones: {}, restoreBoneNames: null };
   }
   const humanBones = {};
   for (const bone of skinnedMesh.skeleton.bones) {
@@ -518,23 +530,26 @@ function getHumanoidByBoneNames(skinnedMesh){
       humanBones[humanoidKey] = { node: bone };
     }
   }
-  renameSkeletonBonesToHumanoidKeys(humanBones);
-  return humanBones;
+  const restoreBoneNames = renameSkeletonBonesToHumanoidKeys(humanBones);
+  return { humanBones, restoreBoneNames };
 }
 
 function getAvatarData (avatarModel, vrmMeta, options){
   const skinnedMeshes = findChildrenByType(avatarModel, "SkinnedMesh")
   if (!skinnedMeshes || skinnedMeshes.length === 0) {
-    console.warn('⚠️ getAvatarData: No SkinnedMesh found in avatarModel, using empty humanBones');
+    console.warn('getAvatarData: No SkinnedMesh found in avatarModel, using empty humanBones');
     return {
       humanBones: {},
+      restoreBoneNames: null,
       materials: avatarModel.userData?.atlasMaterial || [],
       meta: getVRMMeta(vrmMeta),
       ...(options.mergeAppliedMorphs ? {expressionManager: getRebindedVRMExpressionManager(avatarModel)} : {}),
     };
   }
+  const { humanBones, restoreBoneNames } = getHumanoidByBoneNames(skinnedMeshes[0]);
   return{
-    humanBones:getHumanoidByBoneNames(skinnedMeshes[0]),
+    humanBones,
+    restoreBoneNames,
     materials : avatarModel.userData?.atlasMaterial || [],
     meta : getVRMMeta( vrmMeta),
     ...(options.mergeAppliedMorphs?{expressionManager:getRebindedVRMExpressionManager(avatarModel)}:{}),
@@ -562,6 +577,22 @@ function getVRMMeta( vrmMeta){
   }
 
   return { ...defaults, ...vrmMeta };
+}
+
+
+/** Resolve VRM0 vs VRM1 from options; default VRM0 when unspecified. */
+function resolveIsOutputVRM0(options = {}) {
+  if (options.outputVRM0 !== undefined && options.outputVRM0 !== null) {
+    return Boolean(options.outputVRM0);
+  }
+  if (options.isVrm0 !== undefined && options.isVrm0 !== null) {
+    return Boolean(options.isVrm0);
+  }
+  if (options.vrmVersion !== undefined && options.vrmVersion !== null) {
+    const v = String(options.vrmVersion);
+    return v === '0' || v === '0.0';
+  }
+  return true;
 }
 
 async function parseVRM (glbModel, avatar, options){
@@ -660,35 +691,47 @@ async function parseVRM (glbModel, avatar, options){
     scale: originalScale
   });
   
-  // FIX: Rotate model 180 degrees around Y-axis to face forward (matches VRM import orientation fix)
-  // This ensures exported VRM models face the correct direction when imported
-  // Apply rotation to root node or hips bone parent (similar to VRM import fix)
+  // Uploaded / authored VRM: do not yaw or mutate live bind (matches VRMExporter.js + GitHub VRM exporters).
+  // VRM 0.0 axis convention is handled inside VRMExporterv0 (buffer-level), not by flipping the live skeleton.
+  const isUploadedVrm = Boolean(
+    options.vrmBindPassthrough ||
+    options.skipCoordinateFix ||
+    glbModel?.userData?.vrm ||
+    glbModel?.userData?.vrmBindPassthrough ||
+    avatar && Object.values(avatar).some((e) => e?.vrm && (e.vrm.meta || e.vrm.humanoid))
+  );
   let rootNode = glbModel;
-  glbModel.traverse((child) => {
-    if (child.isBone && child.name === 'hips' && child.parent) {
-      rootNode = child.parent;
-      return;
-    }
-  });
-  
-  // Rotate the root node 180 degrees around Y-axis
-  rootNode.rotation.y += Math.PI;
-  rootNode.updateMatrixWorld(true);
-  console.log('🔄 Rotated root node 180 degrees around Y-axis for correct export orientation');
+  if (!isUploadedVrm) {
+    glbModel.traverse((child) => {
+      if (child.isBone && child.name === 'hips' && child.parent) {
+        rootNode = child.parent;
+        return;
+      }
+    });
+    rootNode.rotation.y += Math.PI;
+    rootNode.updateMatrixWorld(true);
+    console.log('🔄 Rotated root node 180 degrees around Y-axis for correct export orientation');
+  } else {
+    console.log('✅ Uploaded VRM passthrough — skipped export yaw (preserve authored bind)');
+  }
 
-  return new Promise(async (resolve) => {
+  return new Promise(async (resolve, reject) => {
     // Wait for screenshot processing if needed
     if (screenshot && !processedScreenshot) {
       // Screenshot processing is async, but we already handled it above
     }
     /**
-     * Because vrm1 Exporter is broken, always default to vrm0 exporter;
+     * VRM0 -> VRMExporterv0.parse; VRM1 -> vrmExporterRingo.VRMExport.
+     * Honor outputVRM0 / isVrm0 / vrmVersion when present; default VRM0 if all omitted.
      */
-    const isOutputVRM0 = options.outputVRM0 ?? options.isVrm0 ?? true;
-    const exporter = isOutputVRM0 ? new VRMExporterv0() :  new VRMExporter()
+    const isOutputVRM0 = resolveIsOutputVRM0(options);
+    const exporter = isOutputVRM0 ? new VRMExporterv0() : null;
+    const avatarData = getAvatarData(glbModel, metadataMerged, options);
+    const restoreBoneNames = typeof avatarData.restoreBoneNames === 'function' ? avatarData.restoreBoneNames : null;
+    const { restoreBoneNames: _omitRestore, ...avatarDataForExport } = avatarData;
     const vrmData = {
       ...getVRMBaseData(avatar),
-      ...getAvatarData(glbModel, metadataMerged,options),
+      ...avatarDataForExport,
       ...(avatarRoleForExport ? { avatarRole: avatarRoleForExport } : {}),
     }
     
@@ -713,23 +756,22 @@ async function parseVRM (glbModel, avatar, options){
       if (child.isSkinnedMesh) skinnedMesh = child;
     })
     const reverseBonesXZ = () => {
-      // Store original bone positions before transformation
-      const originalBonePositions = new Map();
+      // Store original bone transforms before mutation (must restore after parse)
+      const originalBoneTransforms = new Map();
       for (let i = 0; i < skinnedMesh.skeleton.bones.length; i++) {
         const bone = skinnedMesh.skeleton.bones[i];
-        originalBonePositions.set(bone.name, {
+        originalBoneTransforms.set(bone, {
           position: bone.position.clone(),
           rotation: bone.rotation.clone(),
-          quaternion: bone.quaternion.clone()
+          quaternion: bone.quaternion.clone(),
+          scale: bone.scale.clone(),
         });
       }
 
-      // Apply bone transformations more carefully
+      // Only reverse X and Z for specific bones that need it
+      // Skip root bones and hips to maintain proper orientation
       for (let i = 0; i < skinnedMesh.skeleton.bones.length; i++) {
         const bone = skinnedMesh.skeleton.bones[i];
-        
-        // Only reverse X and Z for specific bones that need it
-        // Skip root bones and hips to maintain proper orientation
         if (bone.name !== 'hips' && bone.name !== 'root' && bone.parent) {
           bone.position.x *= -1;
           bone.position.z *= -1;
@@ -745,8 +787,28 @@ async function parseVRM (glbModel, avatar, options){
       skinnedMesh.skeleton.update();
       
       console.log('🔄 Bone transformation applied during export');
+
+      return () => {
+        for (const [bone, t] of originalBoneTransforms) {
+          bone.position.copy(t.position);
+          bone.rotation.copy(t.rotation);
+          bone.quaternion.copy(t.quaternion);
+          bone.scale.copy(t.scale);
+        }
+        skinnedMesh.skeleton.bones.forEach(bone => {
+          bone.updateMatrix();
+          bone.updateMatrixWorld();
+        })
+        skinnedMesh.skeleton.calculateInverses();
+        skinnedMesh.skeleton.computeBoneTexture();
+        skinnedMesh.skeleton.update();
+        console.log('✅ Bone transforms restored after export');
+      };
     }
-    reverseBonesXZ();
+    const restoreBonesXZ = isUploadedVrm ? null : reverseBonesXZ();
+    if (isUploadedVrm) {
+      console.log('✅ Uploaded VRM passthrough — skipped reverseBonesXZ (VRM0 axis handled in exporter)');
+    }
     
 
 
@@ -769,6 +831,8 @@ async function parseVRM (glbModel, avatar, options){
       console.log('🔄 Starting VRMExporterv0 export...');
       // OPTIMIZED: Use processed screenshot (ImageBitmap format for VRMExporterv0)
       exporter.parse(vrmData, glbModel, processedScreenshot || screenshot, rootSpringBones, options.ktxCompression, scale, (vrm) => {
+        if (typeof restoreBonesXZ === 'function') restoreBonesXZ();
+        if (typeof restoreBoneNames === 'function') restoreBoneNames();
         // Restore original model position after export
         glbModel.position.copy(originalPosition);
         glbModel.rotation.copy(originalRotation);
@@ -777,16 +841,46 @@ async function parseVRM (glbModel, avatar, options){
         resolve(vrm)
       })
     }else{
-      // VRM 1.0 has a different amount of parameters
-      // OPTIMIZED: Use processed screenshot (ImageBitmap format)
-      exporter.parse(vrmData, glbModel, processedScreenshot || screenshot, (vrm) => {
-        // Restore original model position after export
-        glbModel.position.copy(originalPosition);
-        glbModel.rotation.copy(originalRotation);
-        glbModel.scale.copy(originalScale);
-        console.log('✅ Model transform restored after export');
-        resolve(vrm)
-      })
+      // VRM 1.0 — use GitHub Ringo3apples/vrm-exporter (VRMExport) with a three-vrm instance.
+      // Local VRMExporter class has no parse() and createVRM0File always wrote VRM 0.0.
+      (async () => {
+        try {
+          const { VRMExport } = await import('./vrmExporterRingo.js');
+          let vrmInstance = null;
+          for (const prop in avatar) {
+            if (avatar[prop]?.vrm?.humanoid || avatar[prop]?.vrm?.meta) {
+              vrmInstance = avatar[prop].vrm;
+              break;
+            }
+          }
+          if (!vrmInstance) {
+            throw new Error('VRM 1.0 export requires a loaded three-vrm instance (avatar.*.vrm)');
+          }
+          // Ensure scene reference for exporter traversal
+          if (!vrmInstance.scene && glbModel) vrmInstance.scene = glbModel;
+          console.log('🔄 Starting VRM 1.0 export via vrmExporterRingo.VRMExport...');
+          const buffer = await VRMExport(vrmInstance, 1);
+          if (typeof restoreBonesXZ === 'function') restoreBonesXZ();
+          if (typeof restoreBoneNames === 'function') restoreBoneNames();
+          glbModel.position.copy(originalPosition);
+          glbModel.rotation.copy(originalRotation);
+          glbModel.scale.copy(originalScale);
+          console.log('✅ Model transform restored after VRM 1.0 export');
+          resolve(buffer);
+        } catch (err) {
+          console.error('❌ VRM 1.0 export failed:', err);
+          if (typeof restoreBonesXZ === 'function') restoreBonesXZ();
+          if (typeof restoreBoneNames === 'function') restoreBoneNames();
+          glbModel.position.copy(originalPosition);
+          glbModel.rotation.copy(originalRotation);
+          glbModel.scale.copy(originalScale);
+          throw err;
+        }
+      })().catch((err) => {
+        console.error('❌ VRM 1.0 export rejected:', err);
+        // Surface failure to downloadVRMWithAvatar instead of resolving null
+        reject(err);
+      });
     }
   })
 }
@@ -839,68 +933,50 @@ function getRebindedVRMExpressionManager(avatarModel){
       }
   }
 
-  return oldExpressionManager;
-  // Copy the old expression manager
+  // Copy the old expression manager (do not early-return - morph rebind must run for correct VRM expressions)
   expressionManager.copy(oldExpressionManager);
   // Remove reference to the old expression manager
   avatarModel.userData.expressionManagerToClone = null
 
-  for(const child of avatarModel.children){
-    if(!child.isMesh && !child.isSkinnedMesh) continue;
+  // Track expressions already rebound so multi-mesh / multi-morph loops do not pile binds
+  const reboundExpressionNames = new Set();
 
-    if(!child.morphTargetDictionary) continue
+  // Traverse nested meshes (combined/atlas avatars are not always direct children)
+  avatarModel.traverse((child) => {
+    if(!child.isMesh && !child.isSkinnedMesh) return;
 
-    /**
-     * @type {{
-     * new:{[key:string]:{
-     *   index:number,
-     *   primitives:number[]
-     *}},
-     * old:{[key:string]:{
-     *   index:number,
-     *   primitives:number[]
-     *}}
-     *}}
-     */
+    if(!child.morphTargetDictionary) return
+
     const changedDictionaries = child.userData.bindMorphs
 
     // If the child has no changed dictionaries, skip
-    if(!changedDictionaries) continue
+    if(!changedDictionaries) return
 
     // If the child has no blendshape that is in the expression manager, skip
     const hasBlendshape = doesMeshHaveMorphTargetBoundToManager(child, changedDictionaries.old)
-    if(!hasBlendshape) continue
+    if(!hasBlendshape) return
 
-    /**
-     * Get Weight from previous bind
-     * @param {Object[]} binds
-     * @param {number} indexToLookFor
-     */
     const getPrevBoundWeight = (binds,indexToLookFor) => {
       return binds.find((bind) => bind.index == indexToLookFor)?.weight||0
     }
 
     const VRMExpressionNames = Object.entries(VRMExpressionPresetName).flat()
-    // List of expressions keys that can be removed
     const expressionsToUnBind = Object.keys(changedDictionaries.old).filter((key) => VRMExpressionNames.includes(key));
 
-    // Iterate through all old expressions
     for(const item of Object.keys(oldExpressionManager.expressionMap)){
+      if (reboundExpressionNames.has(item)) continue;
       const expression = oldExpressionManager.expressionMap[item];
       if(!expression) continue 
       const prevBounds = expression._binds
       if(!prevBounds || prevBounds.length==0) {
-        // No binds, remove the expression
         expressionManager.unregisterExpression(expression)
         continue
       }
 
-      // Go through all blendshapes bound to old expressions
       for(const morph of expressionsToUnBind){
         const blendShapeKeyEntry = changedDictionaries.new[morph] || changedDictionaries.new[morph.toLowerCase()]
         const blendShapeKeyEntryOld = changedDictionaries.old[morph] || changedDictionaries.old[morph.toLowerCase()]
         if(blendShapeKeyEntry){
-          // Get all meshes that are bound to the expression
           const meshes = []
           avatarModel.traverse((o)=>{
             if(!o.isMesh && !o.isSkinnedMesh) return
@@ -908,18 +984,14 @@ function getRebindedVRMExpressionManager(avatarModel){
               meshes.push(o)
             }
           })
-          // Unregister the old expression
           expressionManager.unregisterExpression(expression)
-          // remove all binds from the old expression
-          // commented out, subsequent downloads were having issues: binds were removed
-          // expression._binds = []
-          // get weight from previous bind
           const weight = getPrevBoundWeight(prevBounds,blendShapeKeyEntryOld.index);
-          // Create a new expression with the same name
           const newExpression = new VRMExpression(expression.expressionName)
-          // Copy the old expression (no binds)
+          // Copy then clear binds so we do not pile copied morphs
           newExpression.copy(expression)
-          // Add the new bind
+          if (Array.isArray(newExpression._binds)) {
+            newExpression._binds.length = 0;
+          }
           console.log('adding bind',expression.expressionName)
           newExpression.addBind(new VRMExpressionMorphTargetBind({
             index:blendShapeKeyEntry.index,
@@ -927,8 +999,9 @@ function getRebindedVRMExpressionManager(avatarModel){
             primitives:meshes
           }))
 
-          // Register the new expression
           expressionManager.registerExpression(newExpression)
+          reboundExpressionNames.add(item);
+          break; // one morph rebind per expression - avoid pile across morph keys
         }else{
           expressionManager.unregisterExpression(expression)
         }
@@ -936,64 +1009,13 @@ function getRebindedVRMExpressionManager(avatarModel){
 
     }
 
-    /**
-     * Rebind the new blendshape to the expression manager
-     */
-    for(const expression of expressionManager.expressions){
-      const blendshapeNames = getBlendshapeNameByBindsForVRMExpression(expression)
-      const defaultBlendshape = blendshapeNames[0][0];
-      
-      const oldBounds = (expression)._binds
+    // No second userData.processed rebind loop (that piled morph binds across meshes).
 
-      if(!changedDictionaries.new[defaultBlendshape]) continue;
-      const newBindIndex = changedDictionaries.new[defaultBlendshape].index
-      /**
-       * {
-          index:number,
-          weight:number,
-          primitives:THREE.SkinnedMesh[]
-        }[]
-       */
-      const jsonBinds = []
-      oldBounds.map((bind)=>{
-        let alreadyBound = jsonBinds.find((b)=>b.index == newBindIndex)
-        if(alreadyBound?.primitives.map((p)=>p.id).includes(child.id)){
-          // already bound, skip
-          return
-        }else if (alreadyBound){
-            alreadyBound.primitives.push(child)
-        }else{
-          jsonBinds.push({
-            index:newBindIndex,
-            weight:bind.weight,
-            primitives:[child]
-          })
-        }
-        
-      })
-
-      const vrmBinds = jsonBinds.map((bind)=>{
-        return new VRMExpressionMorphTargetBind(bind)
-      })
-      
-      if(expression.userData.processed){
-         //@ts-ignore
-        expression._binds.push(...vrmBinds)
-      }else{
-        expression.userData.processed = true;
-        //@ts-ignore
-        expression._binds = vrmBinds
-      }
-    }
-
-  }
+  });
 
   return expressionManager
 }
 
-/**
- * Get list of blendshape Names for each mesh in each bind of the expression
- */
 function getBlendshapeNameByBindsForVRMExpression(expression){
 
   const binds = expression._binds

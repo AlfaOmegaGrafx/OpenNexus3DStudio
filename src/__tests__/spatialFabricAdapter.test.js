@@ -24,8 +24,8 @@ import {
 describe('spatialFabricAdapter', () => {
   it('deriveSceneAssemblerRootFromMsfUrl strips fabric file path', () => {
     expect(
-      deriveSceneAssemblerRootFromMsfUrl('https://dgx-spark.tail6121eb.ts.net/fabric/sample.msf'),
-    ).toBe('https://dgx-spark.tail6121eb.ts.net');
+      deriveSceneAssemblerRootFromMsfUrl('https://dgx.example.net/fabric/sample.msf'),
+    ).toBe('https://dgx.example.net');
   });
 
   it('buildSceneAssemblerOpenUrl never returns raw .msf', () => {
@@ -49,24 +49,24 @@ describe('spatialFabricAdapter', () => {
 
   it('buildSceneAssemblerOpenUrl prefers browser env over API Tailscale URL', () => {
     const url = buildSceneAssemblerOpenUrl(
-      { msfPublicUrl: 'https://10.0.0.32:8453' },
-      { sceneAssemblerUrl: 'https://dgx-spark.tail6121eb.ts.net/' },
+      { msfPublicUrl: 'https://192.168.1.32:8453' },
+      { sceneAssemblerUrl: 'https://dgx.example.net/' },
     );
-    expect(url).toBe('https://10.0.0.32:8453');
+    expect(url).toBe('https://192.168.1.32:8453');
   });
 
   it('openSpatialFabricInBrowser uses preopened tab after async publish', () => {
     const replace = vi.fn();
     const tab = { closed: false, location: { replace, href: 'about:blank' }, focus: vi.fn() };
-    openSpatialFabricInBrowser('https://10.0.0.32:8453', tab);
-    expect(replace).toHaveBeenCalledWith('https://10.0.0.32:8453');
+    openSpatialFabricInBrowser('https://192.168.1.32:8453', tab);
+    expect(replace).toHaveBeenCalledWith('https://192.168.1.32:8453');
   });
 
   it('preopenSpatialFabricTab opens Scene Assembler URL on click', () => {
     const open = vi.fn(() => ({ closed: false }));
     vi.stubGlobal('window', { open });
-    preopenSpatialFabricTab('https://10.0.0.32:8453');
-    expect(open).toHaveBeenCalledWith('https://10.0.0.32:8453', '_blank');
+    preopenSpatialFabricTab('https://192.168.1.32:8453');
+    expect(open).toHaveBeenCalledWith('https://192.168.1.32:8453', '_blank');
   });
 
   it('openSpatialFabricInBrowser does not hijack current tab when preopened tab exists', () => {
@@ -85,13 +85,13 @@ describe('spatialFabricAdapter', () => {
       },
     });
     const tab = { closed: false, location: tabLocation, focus: vi.fn() };
-    expect(() => openSpatialFabricInBrowser('https://10.0.0.32:8453', tab)).toThrow(/did not open automatically/);
+    expect(() => openSpatialFabricInBrowser('https://192.168.1.32:8453', tab)).toThrow(/did not open automatically/);
     expect(assign).not.toHaveBeenCalled();
   });
 
   it('getSyncSceneAssemblerUrl reads VITE_MSF_PUBLIC_URL', () => {
-    vi.stubEnv('VITE_MSF_PUBLIC_URL', 'https://10.0.0.32:8453');
-    expect(getSyncSceneAssemblerUrl()).toBe('https://10.0.0.32:8453');
+    vi.stubEnv('VITE_MSF_PUBLIC_URL', 'https://192.168.1.32:8453');
+    expect(getSyncSceneAssemblerUrl()).toBe('https://192.168.1.32:8453');
   });
 
   it('normalizeOmbTier maps API snake_case', () => {
@@ -126,21 +126,21 @@ describe('spatialFabricAdapter', () => {
 
   it('resolveBrowserReachableFabricUrl rewrites Tailscale fabric to Surface MSF proxy', () => {
     const fabric = resolveBrowserReachableFabricUrl(
-      'https://dgx-spark.tail6121eb.ts.net:8443/fabric/sneeze.msf?root=1',
+      'https://dgx.example.net:8443/fabric/sneeze.msf?root=1',
       {},
-      { publicBase: 'https://10.0.0.32:8453' },
+      { publicBase: 'https://192.168.1.32:8453' },
     );
-    expect(fabric).toBe('https://10.0.0.32:8453/fabric/sneeze.msf?root=1');
+    expect(fabric).toBe('https://192.168.1.32:8453/fabric/sneeze.msf?root=1');
   });
 
   it('buildSpaceTimeImmersivePageUrl rewrites API Tailscale fabric to env MSF proxy', () => {
-    vi.stubEnv('VITE_MSF_PUBLIC_URL', 'https://10.0.0.32:8453');
+    vi.stubEnv('VITE_MSF_PUBLIC_URL', 'https://192.168.1.32:8453');
     vi.stubEnv('VITE_RP1_FABRIC_MSF_URL', '');
     const url = buildSpaceTimeImmersivePageUrl(
-      { fabric_msf_url: 'https://dgx-spark.tail6121eb.ts.net:8443/fabric/sneeze.msf?root=1' },
-      { origin: 'https://10.0.0.32:3000' },
+      { fabric_msf_url: 'https://dgx.example.net:8443/fabric/sneeze.msf?root=1' },
+      { origin: 'https://192.168.1.32:3000' },
     );
-    expect(url).toContain(encodeURIComponent('https://10.0.0.32:8453/fabric/sneeze.msf?root=1'));
+    expect(url).toContain(encodeURIComponent('https://192.168.1.32:8453/fabric/sneeze.msf?root=1'));
   });
 
   it('buildSpaceTimeBrowserFabricUrl defaults to sneeze.msf from public base', () => {

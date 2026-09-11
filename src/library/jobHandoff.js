@@ -3,7 +3,7 @@
  */
 
 /**
- * @param {string} studioBase e.g. https://100.94.108.18:3000
+ * @param {string} studioBase e.g. https://surface-tailnet.example.net:3000
  * @param {string} jobId
  * @param {{ autoLoad?: boolean, openTasks?: boolean, prompt?: string }} [opts]
  * @returns {string}

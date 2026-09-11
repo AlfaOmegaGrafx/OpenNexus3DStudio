@@ -98,7 +98,7 @@ forbid "src/library/studioGraph.js" "label: 'Krea → TRELLIS" \
   "Studio templates must stay generic (no Krea → TRELLIS labels)"
 
 # --- API cancel route (DGX API tree; warn-only if missing checkout) ---
-API_SYSTEM="${API_SYSTEM:-/home/sifr/3DAIGC-API/api/routers/system.py}"
+API_SYSTEM="${API_SYSTEM:-${HOME}/3DAIGC-API/api/routers/system.py}"
 if [[ -f "$API_SYSTEM" ]]; then
   if grep -q 'jobs/{job_id}/cancel' "$API_SYSTEM"; then
     ok "3DAIGC-API POST /jobs/{id}/cancel present"

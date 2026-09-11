@@ -561,7 +561,7 @@ native/android-xr-face-bridge/.jdk/
 !.agent/scratch/.gitkeep
 
 # Creature / appearance pipeline modules are REQUIRED by App.jsx / catalogs on main
-# (were briefly ignored as "moat"; that broke Vercel). Keep them tracked:
+# (were briefly ignored; that broke Vercel). Keep them tracked:
 #   creaturePipelineCatalog.js, CreatureAnimationPanel, public/assets/creature/fox, …
 # Pet companion packaging / roles / creature clothing accessories → src/moat/creatures/ (below).
 

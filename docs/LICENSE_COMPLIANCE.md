@@ -101,7 +101,7 @@ Before `npm i`, `pnpm add`, `pip install`, `git submodule`, or vendoring under `
 ## Regenerating notices
 
 ```bash
-cd /home/sifr/OpenNexus3DStudio && bash scripts/audit-licenses.sh
+cd ~/OpenNexus3DStudio && bash scripts/audit-licenses.sh
 ```
 
 Chat overlay: run the same pattern from `chat/app` (see script `--chat` flag).

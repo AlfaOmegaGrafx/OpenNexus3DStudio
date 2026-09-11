@@ -10,14 +10,14 @@ import { ensureDevCerts } from './scripts/ensure-dev-certs.mjs'
 /**
  * Prefer Surface LAN for browser open / tip — Cursor often binds broken
  * 127.0.0.1:3000 / ::1:3000 while Vite serves the LAN interface successfully.
- * Override host: VITE_DEV_OPEN_HOST=10.0.0.32  ·  opt-in browser open: VITE_DEV_OPEN=1
+ * Override host: VITE_DEV_OPEN_HOST=192.168.1.32  ·  opt-in browser open: VITE_DEV_OPEN=1
  * (Default: print LAN URL only — avoids duplicate Studio tabs with Cursor port forward.)
  */
 function resolvePreferredLanHost() {
   const fromEnv = (process.env.VITE_DEV_OPEN_HOST || '').trim()
   if (fromEnv) return fromEnv
 
-  const preferredExact = '10.0.0.32'
+  const preferredExact = '192.168.1.32'
   const ipv4 = []
   for (const entries of Object.values(os.networkInterfaces() || {})) {
     for (const entry of entries || []) {
@@ -26,7 +26,7 @@ function resolvePreferredLanHost() {
     }
   }
   if (ipv4.includes(preferredExact)) return preferredExact
-  const lan10 = ipv4.find((ip) => ip.startsWith('10.0.0.'))
+  const lan10 = ipv4.find((ip) => ip.startsWith('192.168.1.'))
   if (lan10) return lan10
   // Skip Tailscale CGNAT (100.x) for the default browser URL
   const privateLan = ipv4.find(
@@ -183,7 +183,7 @@ function remoteLogPlugin() {
 
               // Print one line per event (avoid dumping massive objects).
               // Example:
-              // [REMOTE_LOG][10.0.0.50][session=abc][warn] 2026-01-14T...Z - something
+              // [REMOTE_LOG][192.168.1.50][session=abc][warn] 2026-01-14T...Z - something
               const line = `[REMOTE_LOG][${ip}][session=${sessionId}][${level}] ${ts} - ${msg} (${pageUrl})`
               console.log(line)
               appendLine(line)
@@ -759,9 +759,9 @@ function isCompanionSurfaceHost() {
   if (process.env.VITE_COMPANION_AUTO_PROXY === '0') return false
   if (process.env.VITE_COMPANION_AUTO_PROXY === '1') return true
   const ips = getLocalIpv4Addresses()
-  const dgxIp = String(process.env.VITE_DGX_LAN_IP || process.env.DGX_LAN_IP || '10.0.0.158').trim()
+  const dgxIp = String(process.env.VITE_DGX_LAN_IP || process.env.DGX_LAN_IP || '192.168.1.158').trim()
   if (dgxIp && ips.has(dgxIp)) return false
-  return ips.has('10.0.0.32')
+  return ips.has('192.168.1.32')
 }
 
 function isPortListeningOnHost(port, host) {
@@ -792,7 +792,6 @@ function resolveSurfaceCompanionRoot() {
     process.env.COMPANION_ROOT,
     process.env.MOECHAT_ROOT,
     path.join(os.homedir(), 'Documents', 'GitHub', 'chat'),
-    'C:\\Users\\alfao\\Documents\\GitHub\\chat',
   ].filter(Boolean)
   return candidates.find((root) => fs.existsSync(path.join(root, 'app'))) || ''
 }
@@ -865,7 +864,7 @@ function companionSurfaceProxyPlugin() {
 
       ensureDevCerts()
 
-      const dgx = String(process.env.VITE_DGX_LAN_IP || process.env.DGX_LAN_IP || '10.0.0.158').trim()
+      const dgx = String(process.env.VITE_DGX_LAN_IP || process.env.DGX_LAN_IP || '192.168.1.158').trim()
       const localUrl = `http://127.0.0.1:${chatPort}`
       const dgxUrl = `http://${dgx}:${chatPort}`
       const chatUrl = process.env.COMPANION_CHAT_URL || localUrl
@@ -939,7 +938,7 @@ function personaplexSurfaceProxyPlugin() {
         return
       }
 
-      const dgx = String(process.env.VITE_DGX_LAN_IP || process.env.DGX_LAN_IP || '10.0.0.158').trim()
+      const dgx = String(process.env.VITE_DGX_LAN_IP || process.env.DGX_LAN_IP || '192.168.1.158').trim()
       const target = process.env.PERSONAPLEX_WS_URL || `http://${dgx}:8998`
       const certDir = path.resolve(__dirname, 'certs')
       console.log(`[vite] Auto-starting PersonaPlex WSS proxy :${port} → ${target}`)
@@ -999,7 +998,7 @@ export default defineConfig(async ({ command, mode }) => {
     env.CHOKIDAR_USEPOLLING === '1' ||
     env.CHOKIDAR_USEPOLLING === 'true'
   const proxyTarget = (env.DEV_API_PROXY_TARGET || '').trim().replace(/\/$/, '')
-  const dgxLan = String(env.VITE_DGX_LAN_IP || env.DGX_LAN_IP || '10.0.0.158').trim()
+  const dgxLan = String(env.VITE_DGX_LAN_IP || env.DGX_LAN_IP || '192.168.1.158').trim()
   const presenceTarget = (
     env.VITE_PRESENCE_PROXY_TARGET
     || env.PRESENCE_SPARK_URL

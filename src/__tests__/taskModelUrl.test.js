@@ -100,7 +100,7 @@ describe('taskModelUrl', () => {
       job_id: 'img-job-1',
       feature: 'text_to_image',
       output_image_path: 'outputs/images/krea2_turbo_text_to_image_image_123.png',
-      modelUrl: 'http://10.0.0.158:7842/api/v1/system/jobs/img-job-1/download',
+      modelUrl: 'http://192.168.1.158:7842/api/v1/system/jobs/img-job-1/download',
       mesh_url: 'http://127.0.0.1:7842/api/v1/system/jobs/img-job-1/download',
     };
     expect(getTaskResultImageUrl(imageResult)).toBe(
@@ -355,13 +355,13 @@ describe('taskModelUrl', () => {
 
   it('maybeProxyApiAssetUrl rewrites cross-origin API paths in dev', () => {
     const original = globalThis.window;
-    globalThis.window = { location: { origin: 'https://10.0.0.32:3000' } };
+    globalThis.window = { location: { origin: 'https://192.168.1.32:3000' } };
     try {
       const out = maybeProxyApiAssetUrl(
         'http://dgx-spark.local:7842/api/v1/system/jobs/x/download',
       );
       expect(out).toBe(
-        'https://10.0.0.32:3000/__dev_dgx_proxy/api/v1/system/jobs/x/download',
+        'https://192.168.1.32:3000/__dev_dgx_proxy/api/v1/system/jobs/x/download',
       );
     } finally {
       globalThis.window = original;

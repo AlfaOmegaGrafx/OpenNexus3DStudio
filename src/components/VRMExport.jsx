@@ -1643,8 +1643,13 @@ const VRMExport = () => {
         mToonAtlasSizeTransp: 1024,
         stdAtlasSize: 2048,
         stdAtlasSizeTransp: 1024,
-        isVrm0: true,  // Use VRM 0.0 for compatibility
-        outputVRM0: true,
+        // Honor Avatar Export dropdown (was hard-coded to VRM 0.0)
+        vrmVersion: exportOptions.vrmVersion,
+        isVrm0: exportOptions.vrmVersion === '0.0',
+        outputVRM0: exportOptions.vrmVersion === '0.0',
+        // Re-export of loaded VRM: preserve authored bind (GitHub / VRMExporter.js guidance)
+        vrmBindPassthrough: true,
+        skipCoordinateFix: true,
         // Screenshot options with defaults
         screenshotResolution: [512, 512],
         screenshotFaceDistance: 1,
