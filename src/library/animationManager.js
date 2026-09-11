@@ -339,6 +339,7 @@ export class AnimationManager{
     const path = pathBase + (pathBase != "" ? "/":"") + getAsArray(paths)[0];
     name = name == "" ? getFileNameWithoutExtension(path) : name;
     this.currentAnimationName = name;
+    this._notifyAnimationNameListeners();
     const loader = isfbx ? fbxLoader : gltfLoader;
     const animationModel = await loader.loadAsync(path);
     // if we have mixamo animations store the model
@@ -422,6 +423,30 @@ export class AnimationManager{
 
   getCurrentAnimationName(){
     return this.currentAnimationName;
+  }
+
+  /**
+   * @param {(name: string) => void} listener
+   * @returns {() => void} unsubscribe
+   */
+  subscribeAnimationName(listener){
+    if (typeof listener !== 'function') return () => {};
+    if (!this._animationNameListeners) this._animationNameListeners = new Set();
+    this._animationNameListeners.add(listener);
+    return () => {
+      this._animationNameListeners?.delete(listener);
+    };
+  }
+
+  _notifyAnimationNameListeners(){
+    const name = this.currentAnimationName || '';
+    this._animationNameListeners?.forEach((listener) => {
+      try {
+        listener(name);
+      } catch (err) {
+        console.warn('[AnimationManager] animation name listener failed:', err?.message || err);
+      }
+    });
   }
 
   clearCurrentAnimations(){

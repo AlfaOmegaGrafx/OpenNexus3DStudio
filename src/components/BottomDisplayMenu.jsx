@@ -40,18 +40,25 @@ export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
   const [isMinimized, setIsMinimized] = useState(false);
   const [viewportDocked, setViewportDocked] = useState(false);
 
+  // Parent hint only when explicitly provided — never coerce undefined → T-Pose
+  // (main App mounts <BottomDisplayMenu /> with no prop; that used to pin the label).
   useEffect(() => {
-    if (loadedAnimationName == null) {
-      loadedAnimationName = 'T-Pose';
-    }
-    if (loadedAnimationName !== '') {
+    if (typeof loadedAnimationName === 'string' && loadedAnimationName !== '') {
       setAnimationName(loadedAnimationName);
     }
   }, [loadedAnimationName]);
 
   useEffect(() => {
-    const name = animationManager?.getCurrentAnimationName?.();
-    if (name) setAnimationName(name);
+    if (!animationManager) return undefined;
+    const syncName = (name) => {
+      const next = name || animationManager.getCurrentAnimationName?.() || '';
+      if (next) setAnimationName(next);
+    };
+    syncName();
+    const unsubscribe = animationManager.subscribeAnimationName?.(syncName);
+    return () => {
+      unsubscribe?.();
+    };
   }, [animationManager, isInitialized]);
 
   useEffect(() => {
@@ -243,7 +250,7 @@ export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
           <span className={styles.minimizedChipIcon} aria-hidden="true">
             ▶
           </span>
-          <span className={styles.minimizedChipLabel}>{animationName || 'Animation'}</span>
+          <span className={styles.minimizedChipLabel} data-animation-name={animationName || ''}>{animationName || 'Animation'}</span>
         </button>
       ) : (
         <div className={styles.bottomBarStack} data-animation-bar="true">
@@ -334,7 +341,7 @@ export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
                   title="Previous animation"
                   aria-label="Previous animation"
                 />
-                <div className={styles.traitInfoTitle}>{animationName}</div>
+                <div className={styles.traitInfoTitle} data-animation-name={animationName || ''}>{animationName}</div>
                 <button
                   type="button"
                   className={`${styles['arrow-button']} ${styles['right-button']}`}

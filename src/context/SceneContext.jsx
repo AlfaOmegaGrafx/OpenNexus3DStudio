@@ -261,6 +261,7 @@ export const SceneProvider = ({ children }) => {
     if (!params.has('animSmoke') && !params.has('remoteLog')) return undefined;
 
     window.__csAnimSmoke = {
+      getAnimationName: () => characterManagerRef.current?.animationManager?.getCurrentAnimationName?.() || '',
       getDiag: () => characterManagerRef.current?.animationManager?.getPlaybackDiagnostics?.() ?? null,
       sampleHipsRotation: () => {
         const sm = sceneManagerRef.current;
