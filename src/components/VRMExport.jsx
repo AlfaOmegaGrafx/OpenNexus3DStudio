@@ -16,6 +16,64 @@ function vrmExportDbg(...args) {
   if (vrmExportDbgEnabled()) vrmExportDbg(...args);
 }
 
+/** True when source is safe to pass to createImageBitmap (non-empty, decoded, not closed). */
+function isCreateImageBitmapSourceReady(source) {
+  if (!source) return false;
+  try {
+    if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
+      return source.width > 0 && source.height > 0;
+    }
+    if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
+      return source.width > 0 && source.height > 0;
+    }
+    if (typeof OffscreenCanvas !== "undefined" && source instanceof OffscreenCanvas) {
+      return source.width > 0 && source.height > 0;
+    }
+    if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
+      return Boolean(source.complete && source.naturalWidth > 0 && source.naturalHeight > 0);
+    }
+    if (typeof HTMLVideoElement !== "undefined" && source instanceof HTMLVideoElement) {
+      return source.readyState >= 2 && source.videoWidth > 0 && source.videoHeight > 0;
+    }
+    if (typeof Blob !== "undefined" && source instanceof Blob) {
+      return source.size > 0;
+    }
+    if (typeof ImageData !== "undefined" && source instanceof ImageData) {
+      return source.width > 0 && source.height > 0;
+    }
+    if (typeof source.width === "number" && typeof source.height === "number") {
+      return source.width > 0 && source.height > 0;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Never throws InvalidStateError to callers - returns null and skips screenshot.
+ * Guard every createImageBitmap call site in this file through this helper.
+ */
+async function safeCreateImageBitmap(source, label = "screenshot") {
+  if (!isCreateImageBitmapSourceReady(source)) {
+    console.warn(`⚠️ createImageBitmap skipped (${label}): source not ready/usable`);
+    return null;
+  }
+  try {
+    const bitmap = await createImageBitmap(source);
+    if (!bitmap || !(bitmap.width > 0 && bitmap.height > 0)) {
+      console.warn(`⚠️ createImageBitmap produced empty/closed bitmap (${label}), skipping`);
+      try { bitmap?.close?.(); } catch { /* ignore */ }
+      return null;
+    }
+    return bitmap;
+  } catch (err) {
+    console.warn(`⚠️ createImageBitmap failed (${label}), skipping screenshot:`, err?.message || err);
+    return null;
+  }
+}
+
+
 const VRMExport = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -1771,34 +1829,50 @@ const VRMExport = () => {
               try {
                 const imgElement = screenshotTexture.image;
                 if (imgElement instanceof ImageBitmap) {
-                  exportOptions_optimized.screenshot = { image: imgElement };
-                  vrmExportDbg('✅ Screenshot generated from characterManager (face-focused, ImageBitmap format)');
+                  if (isCreateImageBitmapSourceReady(imgElement)) {
+                    exportOptions_optimized.screenshot = { image: imgElement };
+                    vrmExportDbg('✅ Screenshot generated from characterManager (face-focused, ImageBitmap format)');
+                  } else {
+                    console.warn('⚠️ Screenshot ImageBitmap empty/closed, skipping');
+                  }
                 } else if (imgElement instanceof HTMLImageElement || imgElement instanceof HTMLCanvasElement) {
-                  const bitmap = await createImageBitmap(imgElement);
-                  exportOptions_optimized.screenshot = { image: bitmap };
-                  vrmExportDbg('✅ Screenshot generated from characterManager (face-focused, converted to ImageBitmap)');
-                } else {
-                  // Try to get image from texture source
+                  const bitmap = await safeCreateImageBitmap(imgElement, 'characterManager-html');
+                  if (bitmap) {
+                    exportOptions_optimized.screenshot = { image: bitmap };
+                    vrmExportDbg('✅ Screenshot generated from characterManager (face-focused, converted to ImageBitmap)');
+                  }
+                } else if (screenshotTexture.image) {
                   const canvas = document.createElement('canvas');
                   canvas.width = screenshotTexture.image?.width || 512;
                   canvas.height = screenshotTexture.image?.height || 512;
-                  const ctx = canvas.getContext('2d');
-                  if (screenshotTexture.image) {
-                    ctx.drawImage(screenshotTexture.image, 0, 0);
-                    const bitmap = await createImageBitmap(canvas);
-                    exportOptions_optimized.screenshot = { image: bitmap };
-                    vrmExportDbg('✅ Screenshot generated from characterManager (face-focused, via canvas conversion)');
+                  if (canvas.width > 0 && canvas.height > 0) {
+                    try {
+                      const ctx = canvas.getContext('2d');
+                      ctx.drawImage(screenshotTexture.image, 0, 0);
+                      const bitmap = await safeCreateImageBitmap(canvas, 'characterManager-canvas');
+                      if (bitmap) {
+                        exportOptions_optimized.screenshot = { image: bitmap };
+                        vrmExportDbg('✅ Screenshot generated from characterManager (face-focused, via canvas conversion)');
+                      }
+                    } catch (drawErr) {
+                      console.warn('⚠️ Screenshot canvas draw/convert failed, skipping:', drawErr?.message || drawErr);
+                    }
                   } else {
-                    console.warn('⚠️ Screenshot texture has no image, skipping screenshot');
+                    console.warn('⚠️ Screenshot canvas has zero size, skipping');
                   }
+                } else {
+                  console.warn('⚠️ Screenshot texture has no image, skipping screenshot');
                 }
               } catch (error) {
-                console.error('❌ Failed to convert screenshot texture to ImageBitmap:', error);
-                // Continue without screenshot
+                console.warn('⚠️ Failed to convert screenshot texture to ImageBitmap, skipping:', error?.message || error);
               }
             } else if (screenshotTexture && screenshotTexture.image instanceof ImageBitmap) {
-              exportOptions_optimized.screenshot = screenshotTexture;
-              vrmExportDbg('✅ Screenshot already in correct format (ImageBitmap)');
+              if (isCreateImageBitmapSourceReady(screenshotTexture.image)) {
+                exportOptions_optimized.screenshot = { image: screenshotTexture.image };
+                vrmExportDbg('✅ Screenshot already in correct format (ImageBitmap)');
+              } else {
+                console.warn('⚠️ Screenshot ImageBitmap empty/closed (alt path), skipping');
+              }
             } else {
               console.warn('⚠️ Screenshot texture format not recognized:', screenshotTexture);
             }
@@ -1824,18 +1898,19 @@ const VRMExport = () => {
               // Convert data URL to ImageBitmap for VRMExporterv0
               const img = new Image();
               img.src = dataURL;
-              await new Promise((resolve, reject) => {
+              await new Promise((resolve) => {
                 img.onload = async () => {
-                  try {
-                    const bitmap = await createImageBitmap(img);
+                  const bitmap = await safeCreateImageBitmap(img, 'sceneManager-renderer');
+                  if (bitmap) {
                     exportOptions_optimized.screenshot = { image: bitmap };
                     vrmExportDbg('✅ Screenshot generated from sceneManager (face-focused)');
-                    resolve();
-                  } catch (err) {
-                    reject(err);
                   }
+                  resolve();
                 };
-                img.onerror = reject;
+                img.onerror = () => {
+                  console.warn('⚠️ sceneManager screenshot image failed to load, skipping');
+                  resolve();
+                };
               });
             } else {
               console.warn('⚠️ Cannot generate screenshot: missing renderer or camera');
@@ -1858,18 +1933,19 @@ const VRMExport = () => {
             // Convert data URL to ImageBitmap for VRMExporterv0
             const img = new Image();
             img.src = dataURL;
-            await new Promise((resolve, reject) => {
+            await new Promise((resolve) => {
               img.onload = async () => {
-                try {
-                  const bitmap = await createImageBitmap(img);
+                const bitmap = await safeCreateImageBitmap(img, 'sceneManager-fallback');
+                if (bitmap) {
                   exportOptions_optimized.screenshot = { image: bitmap };
                   vrmExportDbg('✅ Screenshot generated from sceneManager (face-focused, fallback)');
-                  resolve();
-                } catch (err) {
-                  reject(err);
                 }
+                resolve();
               };
-              img.onerror = reject;
+              img.onerror = () => {
+                console.warn('⚠️ sceneManager fallback screenshot image failed to load, skipping');
+                resolve();
+              };
             });
           } else {
             console.warn('⚠️ characterManager or sceneManager not available, skipping screenshot');

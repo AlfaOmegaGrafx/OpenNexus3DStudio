@@ -9,6 +9,58 @@ import { GetMetadataFromAvatar } from "./vrmMetaUtils"
 import { VRMRigMapMixamo } from './VRMRigMapMixamo.js';
 
 
+
+/** Ready check for createImageBitmap sources (export screenshot path). */
+function isCreateImageBitmapSourceReady(source) {
+  if (!source) return false;
+  try {
+    if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
+      return source.width > 0 && source.height > 0;
+    }
+    if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
+      return source.width > 0 && source.height > 0;
+    }
+    if (typeof OffscreenCanvas !== "undefined" && source instanceof OffscreenCanvas) {
+      return source.width > 0 && source.height > 0;
+    }
+    if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
+      return Boolean(source.complete && source.naturalWidth > 0 && source.naturalHeight > 0);
+    }
+    if (typeof Blob !== "undefined" && source instanceof Blob) {
+      return source.size > 0;
+    }
+    if (typeof ImageData !== "undefined" && source instanceof ImageData) {
+      return source.width > 0 && source.height > 0;
+    }
+    if (typeof source.width === "number" && typeof source.height === "number") {
+      return source.width > 0 && source.height > 0;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/** Catch-skip createImageBitmap so InvalidStateError never fails VRM export. */
+async function safeCreateImageBitmapForExport(source, label = "export-screenshot") {
+  if (!isCreateImageBitmapSourceReady(source)) {
+    console.warn(`createImageBitmap skipped (${label}): source not ready/usable`);
+    return null;
+  }
+  try {
+    const bitmap = await createImageBitmap(source);
+    if (!bitmap || !(bitmap.width > 0 && bitmap.height > 0)) {
+      console.warn(`createImageBitmap empty/closed (${label}), skipping`);
+      try { bitmap?.close?.(); } catch { /* ignore */ }
+      return null;
+    }
+    return bitmap;
+  } catch (err) {
+    console.warn(`createImageBitmap failed (${label}), skipping:`, err?.message || err);
+    return null;
+  }
+}
+
 function cloneAvatarModel (model){
   // Fix circular reference issue: VRM objects contain circular references (vrm -> scene -> object -> userData -> vrm)
   // We need to temporarily remove these circular references before cloning
@@ -619,49 +671,77 @@ async function parseVRM (glbModel, avatar, options){
       
       // If screenshot is a THREE.Texture (from getScreenshotTexture)
       if (screenshot.isTexture && screenshot.image) {
-        // THREE.Texture.image is an HTMLImageElement or ImageBitmap
         const imgElement = screenshot.image;
         if (imgElement instanceof ImageBitmap) {
-          processedScreenshot = { image: imgElement };
-          console.log('✅ Screenshot texture already contains ImageBitmap');
+          if (isCreateImageBitmapSourceReady(imgElement)) {
+            processedScreenshot = { image: imgElement };
+            console.log('✅ Screenshot texture already contains ImageBitmap');
+          } else {
+            console.warn('Screenshot ImageBitmap empty/closed, dropping thumbnail');
+            processedScreenshot = null;
+          }
         } else if (imgElement instanceof HTMLImageElement || imgElement instanceof HTMLCanvasElement) {
-          // Convert HTMLImageElement/Canvas to ImageBitmap
-          const bitmap = await createImageBitmap(imgElement);
-          processedScreenshot = { image: bitmap };
-          console.log('✅ Converted THREE.Texture screenshot to ImageBitmap');
+          const bitmap = await safeCreateImageBitmapForExport(imgElement, 'parseVRM-texture-html');
+          if (bitmap) {
+            processedScreenshot = { image: bitmap };
+            console.log('✅ Converted THREE.Texture screenshot to ImageBitmap');
+          } else {
+            processedScreenshot = null;
+          }
         } else {
-          // Try to draw to canvas first
           const canvas = document.createElement('canvas');
           canvas.width = imgElement.width || 512;
           canvas.height = imgElement.height || 512;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(imgElement, 0, 0);
-          const bitmap = await createImageBitmap(canvas);
-          processedScreenshot = { image: bitmap };
-          console.log('✅ Converted screenshot via canvas to ImageBitmap');
+          if (canvas.width > 0 && canvas.height > 0) {
+            try {
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(imgElement, 0, 0);
+              const bitmap = await safeCreateImageBitmapForExport(canvas, 'parseVRM-texture-canvas');
+              if (bitmap) {
+                processedScreenshot = { image: bitmap };
+                console.log('✅ Converted screenshot via canvas to ImageBitmap');
+              } else {
+                processedScreenshot = null;
+              }
+            } catch (drawErr) {
+              console.warn('Screenshot canvas draw failed, dropping thumbnail:', drawErr?.message || drawErr);
+              processedScreenshot = null;
+            }
+          } else {
+            processedScreenshot = null;
+          }
         }
-      } 
+      }
       // If screenshot has image property that's not ImageBitmap
       else if (screenshot.image && !(screenshot.image instanceof ImageBitmap)) {
-        const bitmap = await createImageBitmap(screenshot.image);
-        processedScreenshot = { image: bitmap };
-        console.log('✅ Converted screenshot.image to ImageBitmap');
+        const bitmap = await safeCreateImageBitmapForExport(screenshot.image, 'parseVRM-image');
+        if (bitmap) {
+          processedScreenshot = { image: bitmap };
+          console.log('✅ Converted screenshot.image to ImageBitmap');
+        } else {
+          processedScreenshot = null;
+        }
       }
-      // If screenshot.image is already ImageBitmap, use as-is
+      // If screenshot.image is already ImageBitmap, use as-is when usable
       else if (screenshot.image instanceof ImageBitmap) {
-        processedScreenshot = screenshot;
-        console.log('✅ Screenshot already in ImageBitmap format');
+        if (isCreateImageBitmapSourceReady(screenshot.image)) {
+          processedScreenshot = { image: screenshot.image };
+          console.log('✅ Screenshot already in ImageBitmap format');
+        } else {
+          console.warn('Screenshot ImageBitmap empty/closed, dropping thumbnail');
+          processedScreenshot = null;
+        }
       }
-      // If screenshot is already in correct format
       else if (screenshot.image) {
         processedScreenshot = screenshot;
         console.log('✅ Using screenshot as-is');
       } else {
         console.warn('⚠️ Screenshot object exists but has no image property');
+        processedScreenshot = null;
       }
     } catch (error) {
-      console.warn('⚠️ Failed to process screenshot, using original:', error);
-      processedScreenshot = screenshot; // Use original
+      console.warn('⚠️ Failed to process screenshot, continuing without thumbnail:', error?.message || error);
+      processedScreenshot = null; // never pass unusable original into exporter
     }
   } else {
     console.warn('⚠️ No screenshot provided to parseVRM - thumbnail will be missing');
