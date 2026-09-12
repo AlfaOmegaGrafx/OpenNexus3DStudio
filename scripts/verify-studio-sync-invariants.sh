@@ -169,6 +169,27 @@ need "src/library/studioGraph.js" "meshModel: 'pixal3d_image_to_textured_mesh'" 
 need "src/library/aiModelsCatalog.js" "image_to_textured_mesh: 'pixal3d_image_to_textured_mesh'" \
   "Task Manager image→mesh default is Pixel3D"
 need "src/pages/LoadSimple.jsx" 'useConnectModal' "Load Smart/In-app open Connect modal"
+need "src/pages/StudioPage.jsx" 'studio-page-toolbar' "Studio toolbar: API left, actions right"
+need "src/pages/StudioPage.jsx" 'studio-page-header-main' "Studio header brand+nav row"
+need "src/pages/StudioPage.css" 'studio-page-toolbar' "Studio toolbar CSS present"
+need "src/pages/StudioPage.css" 'justify-content: space-between' "Studio toolbar uses space-between"
+if [[ -f "${ROOT}/src/pages/StudioPage.jsx" ]]; then
+  ROOT_JSX="${ROOT}/src/pages/StudioPage.jsx" python3 - <<'PY' || fail=1
+from pathlib import Path
+import os, re
+jsx = Path(os.environ["ROOT_JSX"]).read_text()
+m = re.search(r'className="studio-page-toolbar"[^>]*>(.*?)</div>\s*</header>', jsx, re.S)
+block = m.group(1) if m else ""
+pill = block.find("studio-api-pill")
+actions = block.find("studio-page-actions")
+ok = pill != -1 and actions != -1 and pill < actions and "studio-api-pill" not in block[actions:]
+if ok:
+    print("OK  API pill is left of studio-page-actions (not inside actions)")
+else:
+    print("FAIL: API pill must be a direct toolbar child LEFT of studio-page-actions", flush=True)
+    raise SystemExit(1)
+PY
+fi
 need "src/App.css" 'title-xr-lab-link:not\(:last-child\)::after' "Main lab links use header-style dividers"
 need "src/pages/StudioPage.css" 'studio-page-nav a:not\(:last-child\)::after' "Clothing Studio lab nav dividers"
 need "src/pages/StudioPage.css" 'background: #2a2410' "Clothing Studio running banner solid background"
