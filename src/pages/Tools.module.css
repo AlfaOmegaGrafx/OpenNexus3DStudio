@@ -1,13 +1,83 @@
 .container {
   padding: 0.75rem;
-  padding-top: 30px; /* Add extra padding to prevent clipping by scene-controls-row */
+  padding-top: 0.5rem;
   padding-bottom: 0.75rem;
   height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: #2a2a2a;
   box-sizing: border-box;
+}
+
+.buttonContainer {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 0.75rem;
+  width: 100%;
+  flex-shrink: 0;
+  border-top: 1px solid #3a3a3a;
+  box-sizing: border-box;
+}
+
+.buttonLeft,
+.buttonRight {
+  padding: 8px 14px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+  min-width: 52px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.buttonLeft {
+  background: #3a3a3a;
+  color: #ccc;
+  border: 1px solid #555;
+}
+
+.buttonLeft:hover {
+  background: #4a4a4a;
+  border-color: #666;
+  color: #fff;
+}
+
+.buttonRight {
+  background: #007acc;
+  color: white;
+  border: 1px solid #007acc;
+  box-shadow: 0 2px 4px rgba(0, 122, 204, 0.2);
+}
+
+.buttonRight:hover {
+  background: #0056b3;
+  border-color: #0056b3;
+}
+
+.buttonIcon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  margin-right: 0.3rem;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.buttonIconForward {
+  transform: scaleX(-1);
+  margin-right: 0;
+  margin-left: 0.3rem;
 }
 
 .header {
@@ -38,6 +108,14 @@
   overflow-x: hidden;
   min-height: 0;
   padding-right: 0.25rem;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.content::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .section {
@@ -247,22 +325,11 @@
   word-break: break-word;
 }
 
-/* Custom scrollbar for content - matches sidebar */
+/* Scrollbars hidden — grab-drag scroll stays (user-locked 2026-09-12) */
 .content::-webkit-scrollbar {
-  width: var(--scrollbar-size, 8px);
-}
-
-.content::-webkit-scrollbar-track {
-  background: #2a2a2a;
-}
-
-.content::-webkit-scrollbar-thumb {
-  background: #555;
-  border-radius: 7px;
-}
-
-.content::-webkit-scrollbar-thumb:hover {
-  background: #777;
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Export Options Styles */

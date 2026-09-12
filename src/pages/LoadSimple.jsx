@@ -127,100 +127,116 @@ const LoadSimple = ({ onNavigate }) => {
     <div className={styles.container}>
       <div className="sectionTitle">Load Character</div>
 
-      <div className={styles.walletSection}>
-        <button
-          className={`${styles.walletButton} ${walletConnected ? styles.connected : ''}`}
-          disabled={connecting}
-          onClick={() => handleWalletConnect('metamask')}
-        >
-          <img src={walletIcon} alt="Wallet" className={styles.walletIcon} />
-          {connecting && walletKind === 'metamask'
-            ? 'Connecting…'
-            : walletConnected
-              ? `Connected ${shortAddr}`
-              : 'Connect MetaMask'}
-        </button>
-        {!walletConnected && (
-          <>
-            <button
-              className={styles.walletButton}
-              disabled={connecting}
-              onClick={() => handleWalletConnect('thirdweb-smart')}
-              title="Enterprise branded smart wallet (Thirdweb)"
-            >
-              {connecting && walletKind === 'thirdweb-smart' ? 'Connecting…' : 'Smart wallet'}
-            </button>
-            <button
-              className={styles.walletButton}
-              disabled={connecting}
-              onClick={() => handleWalletConnect('thirdweb-inapp')}
-              title="Email / social in-app wallet (Thirdweb)"
-            >
-              {connecting && walletKind === 'thirdweb-inapp' ? 'Connecting…' : 'In-app wallet'}
-            </button>
-          </>
-        )}
-        {connectError ? (
-          <p style={{ color: '#c44', fontSize: 12, marginTop: 8 }}>{connectError}</p>
-        ) : null}
-      </div>
-
-      {walletConnected && (
-        <div className={styles.charactersSection}>
-          <h3>Your Characters</h3>
-          {characters.length === 0 ? (
-            <p style={{ fontSize: 13, opacity: 0.8 }}>No characters found for this wallet on Polygon.</p>
-          ) : (
-            <div className={styles.charactersGrid}>
-              {characters.map((character) => (
-                <div
-                  key={character.id}
-                  className={`${styles.characterCard} ${selectedCharacter?.id === character.id ? styles.selected : ''}`}
-                  onClick={() => handleCharacterSelect(character)}
-                >
-                  <div className={styles.characterThumbnail}>
-                    <img src={character.thumbnail} alt={character.name} />
-                  </div>
-                  <div className={styles.characterInfo}>
-                    <h4>{character.name}</h4>
-                    <span className={`${styles.rarity} ${styles[String(character.rarity || 'common').toLowerCase()]}`}>
-                      {character.rarity}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
+      <div className={styles.panelBody}>
+        <div className={styles.walletSection}>
+          <button
+            className={`${styles.walletButton} ${walletConnected ? styles.connected : ''}`}
+            disabled={connecting}
+            onClick={() => handleWalletConnect('metamask')}
+          >
+            <img src={walletIcon} alt="Wallet" className={styles.walletIcon} />
+            {connecting && walletKind === 'metamask'
+              ? 'Connecting…'
+              : walletConnected
+                ? `Connected ${shortAddr}`
+                : 'Connect MetaMask'}
+          </button>
+          {!walletConnected && (
+            <>
+              <button
+                className={styles.walletButton}
+                disabled={connecting}
+                onClick={() => handleWalletConnect('thirdweb-smart')}
+                title="Enterprise branded smart wallet (Thirdweb)"
+              >
+                {connecting && walletKind === 'thirdweb-smart' ? 'Connecting…' : 'Smart wallet'}
+              </button>
+              <button
+                className={styles.walletButton}
+                disabled={connecting}
+                onClick={() => handleWalletConnect('thirdweb-inapp')}
+                title="Email / social in-app wallet (Thirdweb)"
+              >
+                {connecting && walletKind === 'thirdweb-inapp' ? 'Connecting…' : 'In-app wallet'}
+              </button>
+            </>
           )}
+          {connectError ? (
+            <p style={{ color: '#c44', fontSize: 12, marginTop: 8 }}>{connectError}</p>
+          ) : null}
         </div>
-      )}
 
-      {selectedCharacter && (
-        <div className={styles.characterDetails}>
-          <h3>Selected Character</h3>
-          <div className={styles.detailsCard}>
-            <img src={selectedCharacter.thumbnail} alt={selectedCharacter.name} />
-            <div>
-              <h4>{selectedCharacter.name}</h4>
-              <p>Rarity: {selectedCharacter.rarity}</p>
+        {walletConnected && (
+          <div className={styles.charactersSection}>
+            <h3>Your Characters</h3>
+            {characters.length === 0 ? (
+              <p style={{ fontSize: 13, opacity: 0.8 }}>No characters found for this wallet on Polygon.</p>
+            ) : (
+              <div className={styles.charactersGrid}>
+                {characters.map((character) => (
+                  <div
+                    key={character.id}
+                    className={`${styles.characterCard} ${selectedCharacter?.id === character.id ? styles.selected : ''}`}
+                    onClick={() => handleCharacterSelect(character)}
+                  >
+                    <div className={styles.characterThumbnail}>
+                      <img src={character.thumbnail} alt={character.name} />
+                    </div>
+                    <div className={styles.characterInfo}>
+                      <h4>{character.name}</h4>
+                      <span className={`${styles.rarity} ${styles[String(character.rarity || 'common').toLowerCase()]}`}>
+                        {character.rarity}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectedCharacter && (
+          <div className={styles.characterDetails}>
+            <h3>Selected Character</h3>
+            <div className={styles.detailsCard}>
+              <img src={selectedCharacter.thumbnail} alt={selectedCharacter.name} />
+              <div>
+                <h4>{selectedCharacter.name}</h4>
+                <p>Rarity: {selectedCharacter.rarity}</p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       <div className={styles.buttonContainer}>
         <button
+          type="button"
           className={styles.buttonLeft}
           onClick={() => onNavigate && onNavigate('back')}
         >
-          <img src={backButtonIcon} alt="Back" className={styles.buttonIcon} />
+          <img src={backButtonIcon} alt="" className={styles.buttonIcon} />
           Back
         </button>
         <button
-          className={styles.buttonRight}
+          type="button"
+          className={styles.buttonCenter}
           onClick={handleLoadCharacter}
           disabled={!selectedCharacter}
         >
           Load Character
+        </button>
+        <button
+          type="button"
+          className={styles.buttonRight}
+          onClick={() => onNavigate && onNavigate('next')}
+        >
+          Next
+          <img
+            src={backButtonIcon}
+            alt=""
+            className={`${styles.buttonIcon} ${styles.buttonIconForward}`}
+          />
         </button>
       </div>
     </div>

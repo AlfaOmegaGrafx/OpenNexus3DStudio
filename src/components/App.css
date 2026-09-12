@@ -681,7 +681,8 @@
 .opennexus-panels {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  /* Panels own their scroll so Back/Next footers stay pinned */
+  overflow: hidden;
   padding: 0.35rem 0.75rem 0.75rem;
   background: #2a2a2a;
   position: relative;
@@ -690,22 +691,17 @@
   flex-direction: column;
 }
 
-/* OpenNexus3DStudio Scrollbar styling */
+/* OpenNexus3DStudio Scrollbar styling — right Avatar Creator rail: no visible bar
+   (panels grab-scroll; user-locked 2026-09-12). Left Task sidebar keeps a thin bar. */
+.opennexus-sidebar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
 .opennexus-sidebar::-webkit-scrollbar {
-  width: 6px;
-}
-
-.opennexus-sidebar::-webkit-scrollbar-track {
-  background: #2a2a2a;
-}
-
-.opennexus-sidebar::-webkit-scrollbar-thumb {
-  background: #555;
-  border-radius: 3px;
-}
-
-.opennexus-sidebar::-webkit-scrollbar-thumb:hover {
-  background: #777;
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Adjust main viewport based on sidebar states */
@@ -1283,36 +1279,31 @@
   }
 }
 
-/* Scrollbar styling */
+/* Scrollbar styling — left Task sidebar + viewport only (not OpenNexus right rail) */
 .sidebar::-webkit-scrollbar,
-.main-viewport::-webkit-scrollbar,
-.opennexus-sidebar::-webkit-scrollbar {
+.main-viewport::-webkit-scrollbar {
   width: 8px;
 }
 
 .sidebar::-webkit-scrollbar-track,
-.main-viewport::-webkit-scrollbar-track,
-.opennexus-sidebar::-webkit-scrollbar-track {
+.main-viewport::-webkit-scrollbar-track {
   background: #2a2a2a;
 }
 
 .sidebar::-webkit-scrollbar-thumb,
-.main-viewport::-webkit-scrollbar-thumb,
-.opennexus-sidebar::-webkit-scrollbar-thumb {
+.main-viewport::-webkit-scrollbar-thumb {
   background: #555;
   border-radius: 4px;
 }
 
 .sidebar::-webkit-scrollbar-thumb:hover,
-.main-viewport::-webkit-scrollbar-thumb:hover,
-.opennexus-sidebar::-webkit-scrollbar-thumb:hover {
+.main-viewport::-webkit-scrollbar-thumb:hover {
   background: #777;
 }
 
 /* Firefox scrollbar styling */
 .sidebar,
-.main-viewport,
-.opennexus-sidebar {
+.main-viewport {
   scrollbar-width: thin;
   scrollbar-color: #555 #2a2a2a;
 }

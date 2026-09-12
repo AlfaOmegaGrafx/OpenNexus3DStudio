@@ -1,15 +1,17 @@
 .buttonContainer {
     display: flex;
     flex-direction: row;
-    justify-content: flex-start;
+    justify-content: space-between;
     align-items: center;
     gap: 8px;
-    margin-top: 0.75rem;
-    padding-top: 0.4rem;
+    margin-top: auto;
+    padding-top: 0.75rem;
     width: 100%;
     position: relative;
     flex-wrap: nowrap;
     flex-shrink: 0;
+    border-top: 1px solid #555;
+    box-sizing: border-box;
 }
 
 .buttonContainer .buttonLeft {
@@ -291,16 +293,48 @@
   max-height: 100%;
 }
 
+.buttonIconForward {
+  transform: scaleX(-1);
+  margin-right: 0;
+  margin-left: 0.3rem;
+}
+
 /* Container styles */
 .container {
   padding: 0.75rem;
-  padding-top: 90px; /* Add extra padding to prevent clipping by scene-controls-row */
+  padding-top: 0.5rem;
   padding-bottom: 0.75rem;
   height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden; /* Remove scrollbars */
+  overflow: hidden;
   box-sizing: border-box;
+}
+
+.panelBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 0.15rem;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.panelBody::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.downloadActions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0.75rem 0 0.25rem;
 }
 
 .downloadOptions {

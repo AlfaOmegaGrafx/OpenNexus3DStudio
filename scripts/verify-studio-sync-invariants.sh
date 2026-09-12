@@ -128,6 +128,57 @@ need "src/library/studioGraphExecutor.js" "buildGarbedBodySubjectPrompt|garbedIm
 need "src/library/appearanceClothing.js" "buildGarbedBodySubjectPrompt" "Garbed outfit prompt helper"
 need "src/components/studio/StudioStagePreviews.jsx" "garbedImageUrl" "Stage preview garbed card"
 
+# --- Grab-scroll + task/studio previews (regressions: HTML SPA for mesh, missing drag) ---
+need "src/components/TaskManager.jsx" 'useDragToScroll' "Task Manager imports useDragToScroll"
+need "src/components/TaskManager.jsx" 'completedScrollRef' "Completed list drag-scroll ref"
+need "src/components/TaskManager.jsx" 'completedNestedScrollHandlers|stopPropagation' \
+  "Completed nested drag does not lose to sidebar"
+need "src/components/TaskManager.jsx" 'TaskMeshPreview' "Completed tasks mount mesh preview"
+need "src/components/TaskManager.jsx" 'TaskImagePreview|ImagePanelPreview' "Completed image preview path"
+need "src/components/TaskMeshPreview.jsx" 'Mesh URL returned HTML' "Mesh preview rejects SPA HTML"
+need "src/components/TaskMeshPreview.jsx" 'markVisible|nearest overflow' \
+  "TaskMeshPreview visibility fallback (no stuck Waiting)"
+need "src/pages/StudioPage.jsx" 'useDragToScroll' "Studio page imports useDragToScroll"
+need "src/pages/StudioPage.jsx" 'studioScrollRef|studio-page-body' "Studio body drag-scroll wiring"
+need "src/pages/StudioPage.css" 'studio-page-body' "Studio scroll body CSS"
+need "src/pages/StudioPage.css" 'is-drag-scrolling' "Studio drag-scrolling cursor CSS"
+need "src/components/studio/StudioAuthenticatedThumb.jsx" 'Image URL returned HTML|text/html' \
+  "Studio thumbs reject SPA HTML"
+need "vite.config.js" 'DEV_API_PROXY_TARGET' "Vite reads DEV_API_PROXY_TARGET"
+need "vite.config.js" 'defaulting.*__dev_dgx_proxy|proxyTarget = .http://127.0.0.1:7842' \
+  "Vite defaults API proxy when DEV_API_PROXY_TARGET unset"
+
+# --- Avatar Creator Back/Next + lab names (user-locked 2026-09-12) ---
+need "src/pages/AppearanceSimple.jsx" 'buttonContainer' "Appearance pinned Back/Next footer"
+need "src/pages/AppearanceSimple.jsx" 'buttonLeft' "Appearance Back button class"
+need "src/pages/AppearanceSimple.jsx" 'buttonRight' "Appearance Next button class"
+need "src/pages/SaveSimple.jsx" 'buttonContainer' "Save pinned Back/Next footer"
+need "src/pages/LoadSimple.jsx" 'buttonContainer' "Load pinned Back/Next footer"
+need "src/pages/ToolsSimple.jsx" 'buttonContainer' "Tools pinned Back/Next footer"
+need "src/pages/MintSimple.jsx" 'Back' "Mint Back control"
+need "src/pages/MintSimple.jsx" 'Next' "Mint Next control"
+need "src/App.css" 'scrollbar-width: none' "Right rail hides scrollbar"
+need "src/App.jsx" 'AI Companion Studio' "Header lab link AI Companion Studio"
+need "src/App.jsx" 'Clothing Studio' "Header lab link Clothing Studio"
+need "src/pages/StudioPage.jsx" 'AI Companion Studio' "Studio nav AI Companion Studio (not bare Companion)"
+forbid "src/pages/StudioPage.jsx" '>Companion</Link>' "Studio must not use bare Companion link text"
+# .opennexus-panels must keep overflow:hidden so Back/Next stay pinned
+if [[ -f "${ROOT}/src/App.css" ]]; then
+  ROOT_CSS="${ROOT}/src/App.css" python3 - <<'PY' || fail=1
+from pathlib import Path
+import os, re
+css = Path(os.environ["ROOT_CSS"]).read_text()
+m = re.search(r"\.opennexus-panels\s*\{([^}]+)\}", css, re.S)
+block = m.group(1) if m else ""
+ok = "overflow: hidden" in block or "overflow:hidden" in block
+if ok:
+    print("OK  opennexus-panels overflow hidden (pinned Back/Next)")
+else:
+    print("FAIL: .opennexus-panels must use overflow: hidden so Back/Next stay pinned", flush=True)
+    raise SystemExit(1)
+PY
+fi
+
 forbid "src/library/aiModelsCatalog.js" "label: 'TRELLIS\.2 Image to Textured Mesh" \
   "ALL_MODELS must not show raw TRELLIS.2 product name as primary label"
 forbid "src/library/aiModelsCatalog.js" "label: 'Arc2Avatar" \
@@ -149,6 +200,21 @@ if [[ -f "$API_SYSTEM" ]]; then
   fi
 else
   echo "WARN: API system.py not found at $API_SYSTEM (skip)"
+fi
+
+# --- Live: /__dev_dgx_proxy must not serve Vite SPA HTML (preview breakage) ---
+DEV_PROXY_URL="${DEV_PROXY_HEALTH_URL:-https://127.0.0.1:3000/__dev_dgx_proxy/api/v1/system/health}"
+if command -v curl >/dev/null 2>&1; then
+  PROXY_BODY="$(curl -sk --connect-timeout 2 --max-time 5 "$DEV_PROXY_URL" 2>/dev/null || true)"
+  if [[ -z "$PROXY_BODY" ]]; then
+    echo "WARN: could not reach $DEV_PROXY_URL (Vite down? skip live proxy check)"
+  elif [[ "$PROXY_BODY" == \<!DOCTYPE* ]] || [[ "$PROXY_BODY" == \<html* ]]; then
+    die "API proxy returns SPA HTML at $DEV_PROXY_URL — set DEV_API_PROXY_TARGET and restart Vite"
+  elif [[ "$PROXY_BODY" == *'"status"'* ]] || [[ "$PROXY_BODY" == *healthy* ]]; then
+    ok "Live API proxy health returns JSON (not HTML)"
+  else
+    echo "WARN: unexpected proxy health body (not HTML, not health JSON) — check Vite logs"
+  fi
 fi
 
 echo ""

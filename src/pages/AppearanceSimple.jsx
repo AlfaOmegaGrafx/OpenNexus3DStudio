@@ -12,6 +12,7 @@ import colorPickerIcon from '../images/color-palette.png';
 import randomizeIcon from '../images/randomize.png';
 import cancelIcon from '../images/cancel.png';
 import checkIcon from '../images/tick.svg';
+import backButtonIcon from '/ui/backButton_white.png';
 import styles from './Appearance.module.css';
 
 const SubTraitRemoveBadge = ({ active, onRemove, label }) => (
@@ -617,6 +618,7 @@ const AppearanceSimple = ({ onNavigate }) => {
           className={styles.buttonLeft}
           onClick={() => onNavigate && onNavigate('back')}
         >
+          <img src={backButtonIcon} alt="" className={styles.buttonIcon} />
           Back
         </button>
         <button
@@ -625,6 +627,11 @@ const AppearanceSimple = ({ onNavigate }) => {
           onClick={() => onNavigate && onNavigate('next')}
         >
           Next
+          <img
+            src={backButtonIcon}
+            alt=""
+            className={`${styles.buttonIcon} ${styles.buttonIconForward}`}
+          />
         </button>
       </div>
     </div>

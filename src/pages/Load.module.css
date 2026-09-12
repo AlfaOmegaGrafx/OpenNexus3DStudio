@@ -84,6 +84,12 @@
   filter: brightness(0) invert(1);
 }
 
+.buttonIconForward {
+  transform: scaleX(-1);
+  margin-right: 0;
+  margin-left: 0.25rem;
+}
+
 .button {
   padding: 8px 16px;
   background: #3a3a3a;
@@ -129,6 +135,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    flex: 0 0 auto;
 }
 
 .buttonContainer .buttonLeft:hover {
@@ -160,6 +167,7 @@
     align-items: center;
     justify-content: center;
     box-shadow: 0 2px 4px rgba(0, 122, 204, 0.2);
+    flex: 0 0 auto;
 }
 
 .buttonContainer .buttonRight:hover {
@@ -356,9 +364,10 @@
 /* Character Card Styles */
 .container {
   padding: 0.75rem;
-  padding-top: 90px; /* Add extra padding to prevent clipping by scene-controls-row */
+  padding-top: 0.5rem;
   padding-bottom: 0.75rem;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
   background: #1a1a1a;
   color: #ffffff;
@@ -366,8 +375,27 @@
   flex-direction: column;
   border-radius: 8px;
   border: 1px solid #555;
-  justify-content: space-between;
   box-sizing: border-box;
+}
+
+.panelBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-right: 0.15rem;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.panelBody::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .sectionTitle {
@@ -392,22 +420,57 @@
 }
 
 .walletSection {
-  margin: auto 0;
+  margin: 0;
   text-align: center;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  justify-content: flex-start;
   align-items: center;
-  flex: 1;
-  justify-content: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
 }
 
 .buttonContainer {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-top: auto;
-  padding-top: 20px;
+  padding-top: 0.75rem;
   border-top: 1px solid #555;
+  flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.buttonContainer .buttonCenter {
+  padding: 8px 14px;
+  background: #007acc;
+  color: white;
+  border: 1px solid #007acc;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+  min-width: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  box-shadow: 0 2px 4px rgba(0, 122, 204, 0.2);
+}
+
+.buttonContainer .buttonCenter:hover:not(:disabled) {
+  background: #0056b3;
+  border-color: #0056b3;
+}
+
+.buttonContainer .buttonCenter:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 
 .walletButton {

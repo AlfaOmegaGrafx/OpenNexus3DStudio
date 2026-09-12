@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { TaskProvider, useTask } from '../context/TaskContext';
+import { useDragToScroll } from '../hooks/useDragToScroll';
 import {
   parseClothingAccessoryLines,
   randomizeStudioClothingText,
@@ -107,6 +108,10 @@ function StudioPageInner() {
   /** When true, in-flight createAndStartTask polls should abort for this workspace. */
   const pipelineCancelRef = useRef({ aborted: false });
   const deepLinkTemplateAppliedRef = useRef(false);
+  const { scrollRef: studioScrollRef, scrollHandlers: studioScrollHandlers } = useDragToScroll({
+    axis: 'y',
+    draggingClassName: 'is-drag-scrolling',
+  });
 
   const activeWorkspace = getActiveWorkspace(store) || store.workspaces[0];
   const activeId = activeWorkspace?.id;
@@ -429,7 +434,8 @@ function StudioPageInner() {
   const imageViews = imageNode?.data?.views || null;
   const meshUrl =
     exportNode?.data?.meshUrl || rigNode?.data?.meshUrl || meshNode?.data?.meshUrl;
-  const apiEndpoint = getApiEndpoint?.() || '/__dev_dgx_proxy';
+  const apiEndpoint =
+    getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
   const imageReady = Boolean(imageUrl) && imageNode?.status === 'completed';
   // jobId alone is enough to unlock Auto-rig if meshUrl hydration lagged after refresh.
   const meshReady =
@@ -622,7 +628,8 @@ function StudioPageInner() {
       setStatusById((prev) => ({ ...prev, [wsId]: label }));
 
       try {
-        const endpoint = getApiEndpoint?.() || '/__dev_dgx_proxy';
+        const endpoint =
+          getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
         const deps = {
           createAndStartTask,
           getTask,
@@ -772,7 +779,8 @@ function StudioPageInner() {
       }));
 
       try {
-        const endpoint = getApiEndpoint?.() || '/__dev_dgx_proxy';
+        const endpoint =
+          getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
         let next = clearClothingGarmentResult(currentProject, index);
         patchWorkspaceProject(wsId, next);
         next = await runStudioPipeline(
@@ -828,7 +836,7 @@ function StudioPageInner() {
         </div>
         <nav className="studio-page-nav" aria-label="Labs">
           <Link to="/xr">XR Lab</Link>
-          <Link to="/companion">Companion</Link>
+          <Link to="/companion">AI Companion Studio</Link>
         </nav>
         <div className="studio-page-actions">
           <span
@@ -927,6 +935,12 @@ function StudioPageInner() {
         </div>
       </header>
 
+      <div
+        ref={studioScrollRef}
+        className="studio-page-body studio-page-scroll-panel"
+        title="Drag to scroll Studio"
+        {...studioScrollHandlers}
+      >
       {(error || statusLine || running) && (
         <div
           className={`studio-status-banner ${error ? 'error' : ''} ${running ? 'is-running' : ''}`}
@@ -1231,6 +1245,7 @@ function StudioPageInner() {
           </span>
         )}
       </footer>
+      </div>
     </div>
   );
 }

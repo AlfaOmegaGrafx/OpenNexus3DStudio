@@ -1,0 +1,38 @@
+---
+description: HARD — Avatar Creator right-rail Back/Next panels locked; do not regress footers or lab link names
+alwaysApply: true
+---
+
+# Avatar Creator right panels — user-locked (2026-09-12)
+
+**User:** Lock Next/Back and all work on the OpenNexus **right** Avatar Creator panels. Do not drive-by edit.
+
+Unlock only if the user says **`Unlock avatar-panel-nav`** or **`You may edit Appearance/Save/Load/Mint/Tools again`** in this turn.
+
+## Locked scope (do not touch unless asked)
+
+| Area | Paths |
+|------|--------|
+| Panel pages | `src/pages/AppearanceSimple.jsx`, `SaveSimple.jsx`, `LoadSimple.jsx`, `MintSimple.jsx`, `ToolsSimple.jsx` |
+| Panel CSS | `Appearance.module.css`, `Save.module.css`, `Load.module.css`, `Tools.module.css`, `Mint.module.scss` |
+| Pinned footers host | `.opennexus-panels { overflow: hidden }` in `src/App.css` + `src/components/App.css` |
+| Lab link names | Header: **Clothing Studio**, **AI Companion Studio** in `App.jsx`; Studio nav same names in `StudioPage.jsx` |
+| Right-rail chrome | No visible vertical scrollbar on `.opennexus-sidebar` / panel scroll regions (grab-scroll still OK) |
+
+## Invariants
+
+1. Each Avatar Creator panel keeps a pinned **Back | Next** footer (`.buttonContainer`) outside the scrolling body.
+2. `.opennexus-panels` stays `overflow: hidden` so footers do not scroll away.
+3. Title-bar / Studio lab link copy stays **AI Companion Studio** (not bare “Companion”) and **Clothing Studio**.
+4. Right Avatar Creator rail does **not** show a decorative vertical scrollbar; hide with `scrollbar-width: none` / `::-webkit-scrollbar { display: none }` while keeping `overflow-y: auto` + `useDragToScroll`.
+
+## Mechanical check
+
+`bash scripts/verify-studio-sync-invariants.sh` — section “Avatar Creator Back/Next + lab names”.
+
+## Related
+
+- `app-chrome-layout-protected.mdc` (overall chrome)
+- `user-lock-do-not-touch.mdc` (lock phrase)
+- Claim id: `lock-avatar-panel-nav`
+---

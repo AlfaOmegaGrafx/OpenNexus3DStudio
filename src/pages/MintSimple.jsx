@@ -67,17 +67,25 @@ const MintSimple = ({ onNavigate }) => {
       </div>
 
               <div className={styles.bottomContainer}>
-                <button 
+                <button
+                  type="button"
                   className={styles.buttonLeft}
                   onClick={() => onNavigate && onNavigate('back')}
                 >
+                  <img src={backButtonIcon} alt="" className={styles.navButtonIcon} />
                   Back
                 </button>
-                <button 
+                <button
+                  type="button"
                   className={styles.buttonRight}
                   onClick={() => onNavigate && onNavigate('next')}
                 >
                   Next
+                  <img
+                    src={backButtonIcon}
+                    alt=""
+                    className={`${styles.navButtonIcon} ${styles.navButtonIconForward}`}
+                  />
                 </button>
               </div>
     </div>

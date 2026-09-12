@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useScene } from '../context/SceneContext';
 import { useCore3D } from '../context/Core3DContext';
 import { bootstrapLootCharacter, resolveLootModelsManifestUrl } from '../library/lootAssetsConfig';
+import backButtonIcon from '/ui/backButton_white.png';
 import styles from './Tools.module.css';
 
 const ToolsSimple = ({ onNavigate }) => {
@@ -562,6 +563,29 @@ const ToolsSimple = ({ onNavigate }) => {
             )}
           </div>
         </div>
+      </div>
+
+      <div className={styles.buttonContainer}>
+        <button
+          type="button"
+          className={styles.buttonLeft}
+          onClick={() => onNavigate && onNavigate('back')}
+        >
+          <img src={backButtonIcon} alt="" className={styles.buttonIcon} />
+          Back
+        </button>
+        <button
+          type="button"
+          className={styles.buttonRight}
+          onClick={() => onNavigate && onNavigate('next')}
+        >
+          Next
+          <img
+            src={backButtonIcon}
+            alt=""
+            className={`${styles.buttonIcon} ${styles.buttonIconForward}`}
+          />
+        </button>
       </div>
     </div>
   );
