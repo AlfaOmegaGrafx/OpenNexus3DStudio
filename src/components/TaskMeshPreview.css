@@ -1,5 +1,7 @@
 .task-mesh-preview {
   margin-top: 0.35rem;
+  /* Reserve space so IntersectionObserver / layout see a real box before GL loads */
+  min-height: 180px;
 }
 
 .task-mesh-preview-toolbar {

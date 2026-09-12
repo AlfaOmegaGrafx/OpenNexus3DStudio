@@ -108,14 +108,6 @@
   overflow-x: hidden;
   min-height: 0;
   padding-right: 0.25rem;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.content::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
 }
 
 .section {
@@ -325,11 +317,22 @@
   word-break: break-word;
 }
 
-/* Scrollbars hidden — grab-drag scroll stays (user-locked 2026-09-12) */
+/* Custom scrollbar for content - matches sidebar */
 .content::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+  width: var(--scrollbar-size, 8px);
+}
+
+.content::-webkit-scrollbar-track {
+  background: #2a2a2a;
+}
+
+.content::-webkit-scrollbar-thumb {
+  background: #555;
+  border-radius: 7px;
+}
+
+.content::-webkit-scrollbar-thumb:hover {
+  background: #777;
 }
 
 /* Export Options Styles */

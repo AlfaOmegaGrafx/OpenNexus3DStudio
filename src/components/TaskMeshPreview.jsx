@@ -55,17 +55,55 @@ export default function TaskMeshPreview({
       setInView(true);
       return undefined;
     }
+
+    // Prefer the nearest overflow scroll parent (Completed subbar / sidebar).
+    // root:null + nested overflow often never reports intersecting after layout
+    // changes, which leaves thumbnails stuck on "Waiting for preview…".
+    let root = null;
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      const style = window.getComputedStyle(node);
+      const oy = style.overflowY;
+      const ox = style.overflowX;
+      if (
+        oy === 'auto' ||
+        oy === 'scroll' ||
+        oy === 'overlay' ||
+        ox === 'auto' ||
+        ox === 'scroll' ||
+        ox === 'overlay'
+      ) {
+        root = node;
+        break;
+      }
+    }
+
+    const markVisible = () => setInView(true);
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setInView(true);
+        if (entries.some((e) => e.isIntersecting || e.intersectionRatio > 0)) {
+          markVisible();
           io.disconnect();
         }
       },
-      { root: null, rootMargin: '80px', threshold: 0.05 },
+      { root, rootMargin: '120px', threshold: [0, 0.01, 0.05] },
     );
     io.observe(el);
-    return () => io.disconnect();
+
+    // Immediate + delayed fallbacks so hard-refresh never leaves blank thumbs.
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const vh = window.innerHeight || 0;
+      const vw = window.innerWidth || 0;
+      if (rect.bottom > 0 && rect.top < vh && rect.right > 0 && rect.left < vw) {
+        markVisible();
+      }
+    }
+    const fallbackId = window.setTimeout(markVisible, 1200);
+
+    return () => {
+      io.disconnect();
+      window.clearTimeout(fallbackId);
+    };
   }, []);
 
   const shouldLoad = Boolean(autoLoad3d && meshUrl && inView);

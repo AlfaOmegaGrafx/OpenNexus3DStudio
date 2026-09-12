@@ -41,6 +41,7 @@ import {
 import { previewTextToImagePrompt } from '../library/textToImagePromptOptions.js';
 import { sampleFaceSkinSwatch } from '../library/sampleFaceSkinSwatch.js';
 import {
+  BODY_CLOTH_STUDIO_PATH,
   BODY_CLOTH_STUDIO_TEMPLATE_ID,
   normalizeHeadTrack,
 } from '../library/avatarPipelineCatalog.js';
@@ -835,6 +836,7 @@ function StudioPageInner() {
           </span>
         </div>
         <nav className="studio-page-nav" aria-label="Labs">
+          <Link to={BODY_CLOTH_STUDIO_PATH}>Clothing Studio</Link>
           <Link to="/xr">XR Lab</Link>
           <Link to="/companion">AI Companion Studio</Link>
         </nav>

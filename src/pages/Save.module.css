@@ -319,14 +319,6 @@
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding-right: 0.15rem;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.panelBody::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
 }
 
 .downloadActions {

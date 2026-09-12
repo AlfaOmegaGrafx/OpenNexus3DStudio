@@ -160,6 +160,26 @@ need "src/pages/MintSimple.jsx" 'Next' "Mint Next control"
 need "src/App.css" 'scrollbar-width: none' "Right rail hides scrollbar"
 need "src/App.jsx" 'AI Companion Studio' "Header lab link AI Companion Studio"
 need "src/App.jsx" 'Clothing Studio' "Header lab link Clothing Studio"
+need "src/App.jsx" 'BODY_CLOTH_STUDIO_PATH' "Clothing Studio opens Body+Cloth template path"
+need "src/pages/Tools.module.css" 'content::-webkit-scrollbar' "Tools export panel keeps visible scrollbar"
+forbid "src/pages/Tools.module.css" 'content::-webkit-scrollbar \{\s*display: none' \
+  "Tools content scrollbar must not be display:none"
+need "src/library/studioGraph.js" "meshModel: 'pixal3d_image_to_textured_mesh'" \
+  "Default Textured 3D Mesh template uses Pixel3D (not TRELLIS.2)"
+need "src/library/aiModelsCatalog.js" "image_to_textured_mesh: 'pixal3d_image_to_textured_mesh'" \
+  "Task Manager image→mesh default is Pixel3D"
+need "src/pages/LoadSimple.jsx" 'useConnectModal' "Load Smart/In-app open Connect modal"
+need "src/App.css" 'title-xr-lab-link:not\(:last-child\)::after' "Main lab links use header-style dividers"
+need "src/pages/StudioPage.css" 'studio-page-nav a:not\(:last-child\)::after' "Clothing Studio lab nav dividers"
+need "src/pages/StudioPage.css" 'background: #2a2410' "Clothing Studio running banner solid background"
+forbid "src/pages/StudioPage.css" 'rgba\(240, 180, 41, 0.08\)' \
+  "Running status banner must not use translucent amber rgba"
+need "src/App.jsx" 'title-xr-lab-links' "Main title wraps lab links for dividers"
+need "src/pages/StudioPage.jsx" 'BODY_CLOTH_STUDIO_PATH' "Studio nav Clothing Studio uses Body+Cloth path"
+forbid "src/library/thirdwebInAppWallet.js" "strategy: 'inApp'" \
+  "In-app wallet must not use invalid strategy inApp"
+forbid "src/library/thirdwebSmartWallet.js" "strategy: 'inApp'" \
+  "Smart wallet must not use invalid strategy inApp"
 need "src/pages/StudioPage.jsx" 'AI Companion Studio' "Studio nav AI Companion Studio (not bare Companion)"
 forbid "src/pages/StudioPage.jsx" '>Companion</Link>' "Studio must not use bare Companion link text"
 # .opennexus-panels must keep overflow:hidden so Back/Next stay pinned

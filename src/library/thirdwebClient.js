@@ -8,6 +8,18 @@ import { base, baseSepolia } from 'thirdweb/chains'
 
 let _client = null
 
+/** Compact ConnectButton / Connect modal auth options (human recipe 2026-09-11). */
+export const CONNECT_INAPP_AUTH_OPTIONS = Object.freeze([
+  'google',
+  'discord',
+  'telegram',
+  'farcaster',
+  'email',
+  'x',
+  'passkey',
+  'phone',
+])
+
 export function getThirdwebClientId() {
   return import.meta.env.VITE_THIRDWEB_CLIENT_ID || ''
 }
@@ -36,23 +48,31 @@ export function getP0Chain() {
   return test ? baseSepolia : base
 }
 
+/**
+ * In-app wallet matching the ConnectButton recipe.
+ * @param {{ smart?: boolean, chain?: import('thirdweb/chains').Chain, sponsorGas?: boolean }} [opts]
+ */
+export function createRecipeInAppWallet(opts = {}) {
+  const smart = Boolean(opts.smart)
+  const chain = opts.chain || getP0Chain()
+  const sponsorGas = opts.sponsorGas !== false
+  return inAppWallet({
+    auth: { options: [...CONNECT_INAPP_AUTH_OPTIONS] },
+    ...(smart
+      ? {
+          executionMode: {
+            mode: 'EIP4337',
+            smartAccount: { chain, sponsorGas },
+          },
+        }
+      : {}),
+  })
+}
+
 /** Compact ConnectButton wallet list (human recipe 2026-09-11). */
 export function getConnectWallets() {
   return [
-    inAppWallet({
-      auth: {
-        options: [
-          'google',
-          'discord',
-          'telegram',
-          'farcaster',
-          'email',
-          'x',
-          'passkey',
-          'phone',
-        ],
-      },
-    }),
+    createRecipeInAppWallet(),
     createWallet('io.metamask'),
     createWallet('com.coinbase.wallet'),
     createWallet('me.rainbow'),

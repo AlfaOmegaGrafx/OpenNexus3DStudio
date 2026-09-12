@@ -792,20 +792,25 @@
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   touch-action: pan-y;
-  /* Grab-scroll panels: keep overflow, hide chrome scrollbar (user-locked 2026-09-12) */
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.appearanceSidebar .scrollContainer::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+.appearanceSidebar .scrollContainer .optionTitle,
+.appearanceSidebar .scrollContainer label,
+.appearanceSidebar .scrollContainer p,
+.appearanceSidebar .scrollContainer h2,
+.appearanceSidebar .scrollContainer h3,
+.appearanceSidebar .scrollContainer [data-allow-text-select] {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .appearanceScrollRegion.is-drag-scrolling {
   cursor: grabbing;
   user-select: none;
+  -webkit-user-select: none;
 }
 
 .appearanceSidebar .editorContainer {
@@ -842,14 +847,9 @@
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   touch-action: pan-y;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.appearanceSidebar .scrollContainerOptions::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .appearanceSidebar .selector-container,

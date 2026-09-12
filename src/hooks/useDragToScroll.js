@@ -1,6 +1,7 @@
 import { useRef, useCallback } from 'react';
 
-const DRAG_THRESHOLD_PX = 8;
+/** Slightly low so grab feels responsive without eating clicks. */
+const DRAG_THRESHOLD_PX = 4;
 
 const DEFAULT_INTERACTIVE_SELECTOR = [
   'button',
@@ -13,8 +14,57 @@ const DEFAULT_INTERACTIVE_SELECTOR = [
   '[data-no-drag-scroll]',
 ].join(', ');
 
+const TEXT_SELECT_TAGS = new Set([
+  'P',
+  'SPAN',
+  'LABEL',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'LI',
+  'TD',
+  'TH',
+  'CODE',
+  'STRONG',
+  'EM',
+  'SMALL',
+  'B',
+  'I',
+  'U',
+  'DT',
+  'DD',
+]);
+
 function isInteractiveDragTarget(target, selector) {
   return Boolean(target?.closest?.(selector));
+}
+
+/**
+ * True only when the pointer is on real text content the user might want to highlight.
+ * Padding / chrome / empty space around text → grab-scroll instead.
+ * Uses the element under the pointer (not a distant section ancestor).
+ */
+function isTextSelectableTarget(target) {
+  if (!target) return false;
+  let el = target;
+  if (el.nodeType === Node.TEXT_NODE) {
+    if (!(el.textContent || '').trim()) return false;
+    el = el.parentElement;
+  }
+  if (!el || el.nodeType !== Node.ELEMENT_NODE || !el.closest) return false;
+  if (el.closest('[data-allow-text-select]')) return true;
+  if (el.closest('[data-no-text-select]')) return false;
+  // Direct hit only — do not treat a whole section as "text" via closest().
+  if (!TEXT_SELECT_TAGS.has(el.tagName)) return false;
+  return Boolean((el.textContent || '').trim());
+}
+
+function clearWindowSelection() {
+  const sel = window.getSelection?.();
+  if (sel && sel.rangeCount) sel.removeAllRanges();
 }
 
 function hasTextSelection() {
@@ -22,21 +72,22 @@ function hasTextSelection() {
   return Boolean(sel && sel.type === 'Range' && sel.toString().length > 0);
 }
 
-/** Prefer scroll-axis movement so perpendicular drags can highlight text. */
+/** Soft axis bias — still prefers scroll axis but no longer finicky. */
 function exceedsScrollDragThreshold(axis, dx, dy) {
   const adx = Math.abs(dx);
   const ady = Math.abs(dy);
   if (axis === 'x') {
-    return adx >= DRAG_THRESHOLD_PX && adx > ady * 1.25;
+    return adx >= DRAG_THRESHOLD_PX && adx >= ady * 0.85;
   }
   if (axis === 'y') {
-    return ady >= DRAG_THRESHOLD_PX && ady > adx * 1.25;
+    return ady >= DRAG_THRESHOLD_PX && ady >= adx * 0.85;
   }
   return Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX;
 }
 
 /**
  * Pointer drag + wheel helper for overflow scroll regions.
+ * Grab-scroll wins on chrome/padding; text highlight only when pointer starts on text.
  * @param {'x' | 'y' | 'both'} axis
  */
 export function useDragToScroll({
@@ -68,6 +119,7 @@ export function useDragToScroll({
     (el, e) => {
       if (!dragRef.current || dragRef.current.active) return;
       dragRef.current.active = true;
+      clearWindowSelection();
       el.setPointerCapture(e.pointerId);
       if (draggingClassName) {
         el.classList.add(draggingClassName);
@@ -84,9 +136,16 @@ export function useDragToScroll({
         return;
       }
 
-      // Defer capture until movement threshold — allows click and text selection.
+      const preferTextSelect = isTextSelectableTarget(e.target);
+      if (!preferTextSelect) {
+        // Grab intent — block native selection so drag feels strong, not finicky.
+        clearWindowSelection();
+        e.preventDefault();
+      }
+
       dragRef.current = {
         active: false,
+        preferTextSelect,
         startX: e.clientX,
         startY: e.clientY,
         scrollLeft: el.scrollLeft,
@@ -106,9 +165,16 @@ export function useDragToScroll({
         const dx = e.clientX - state.startX;
         const dy = e.clientY - state.startY;
         if (!exceedsScrollDragThreshold(axis, dx, dy)) return;
-        if (hasTextSelection()) {
+
+        // Started on text: only steal if we already have a selection and
+        // movement is clearly scroll-dominant; otherwise let highlight finish.
+        if (state.preferTextSelect && hasTextSelection()) {
           dragRef.current = null;
           return;
+        }
+        if (state.preferTextSelect && !hasTextSelection()) {
+          // Text press but user dragged — treat as grab-scroll.
+          clearWindowSelection();
         }
         activateDrag(el, e);
       }

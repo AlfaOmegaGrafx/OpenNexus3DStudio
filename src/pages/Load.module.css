@@ -388,14 +388,6 @@
   flex-direction: column;
   gap: 0.75rem;
   padding-right: 0.15rem;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.panelBody::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
 }
 
 .sectionTitle {

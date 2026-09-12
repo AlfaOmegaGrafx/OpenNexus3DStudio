@@ -163,11 +163,29 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
   });
 
   const navigate = useNavigate();
-  const { scrollRef: completedScrollRef, scrollHandlers: completedScrollHandlers } = useDragToScroll({
-    axis: 'y',
-    draggingClassName: 'is-drag-scrolling',
-  });
-  
+  // Nested Completed list — stopPropagation so the right-sidebar drag-scroll
+  // does not steal grab-drag from this subbar.
+  const { scrollRef: completedScrollRef, scrollHandlers: completedScrollHandlers } =
+    useDragToScroll({
+      axis: 'y',
+      draggingClassName: 'is-drag-scrolling',
+    });
+  const completedNestedScrollHandlers = {
+    ...completedScrollHandlers,
+    onPointerDown: (event) => {
+      event.stopPropagation();
+      completedScrollHandlers.onPointerDown(event);
+    },
+    onPointerMove: (event) => {
+      event.stopPropagation();
+      completedScrollHandlers.onPointerMove(event);
+    },
+    onWheel: (event) => {
+      event.stopPropagation();
+      completedScrollHandlers.onWheel(event);
+    },
+  };
+
   const [viewportLoadingJobId, setViewportLoadingJobId] = useState(null);
   const [viewportActiveJobId, setViewportActiveJobId] = useState(null);
   const [viewportFailedJobId, setViewportFailedJobId] = useState(null);
@@ -3274,8 +3292,8 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                   <div
                     ref={completedScrollRef}
                     className="task-completed-scroll"
-                    title="Drag to scroll panel"
-                    {...completedScrollHandlers}
+                    title="Drag to scroll completed list"
+                    {...completedNestedScrollHandlers}
                   >
                     {completedTasks.length === 0 ? (
                       <p className="task-list-empty task-list-empty--inset">No completed tasks</p>

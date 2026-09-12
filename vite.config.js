@@ -997,7 +997,23 @@ export default defineConfig(async ({ command, mode }) => {
     env.VITE_USE_POLLING === '1' ||
     env.CHOKIDAR_USEPOLLING === '1' ||
     env.CHOKIDAR_USEPOLLING === 'true'
-  const proxyTarget = (env.DEV_API_PROXY_TARGET || '').trim().replace(/\/$/, '')
+  // Empty DEV_API_PROXY_TARGET used to leave /__dev_dgx_proxy unregistered → Vite SPA HTML
+  // for mesh/image downloads ("Mesh URL returned HTML" / Unexpected token '<').
+  const viteApiEndpoint = (env.VITE_API_ENDPOINT || '').trim()
+  let proxyTarget = (env.DEV_API_PROXY_TARGET || '').trim().replace(/\/$/, '')
+  if (
+    !proxyTarget &&
+    command === 'serve' &&
+    (viteApiEndpoint === DEV_DGX_PROXY_PREFIX ||
+      viteApiEndpoint.includes(DEV_DGX_PROXY_PREFIX) ||
+      // maybeProxyApiAssetUrl always rewrites /api/* to the proxy in DEV
+      true)
+  ) {
+    proxyTarget = 'http://127.0.0.1:7842'
+    console.warn(
+      `[vite] DEV_API_PROXY_TARGET unset — defaulting ${DEV_DGX_PROXY_PREFIX} → ${proxyTarget}`,
+    )
+  }
   const dgxLan = String(env.VITE_DGX_LAN_IP || env.DGX_LAN_IP || '192.168.1.158').trim()
   const presenceTarget = (
     env.VITE_PRESENCE_PROXY_TARGET

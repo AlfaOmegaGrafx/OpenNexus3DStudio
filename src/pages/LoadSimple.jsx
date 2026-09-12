@@ -1,8 +1,13 @@
 import React, { useContext, useEffect, useState } from 'react';
 import { ethers } from 'ethers';
+import { useConnectModal } from 'thirdweb/react';
 import styles from './Load.module.css';
 import { AccountContext } from '../context/AccountContext';
-import { connectWithThirdweb } from '../library/thirdwebWalletConnect.js';
+import {
+  connectWithThirdweb,
+  getConnectModalOptionsForKind,
+} from '../library/thirdwebWalletConnect.js';
+import { getThirdwebClientId } from '../library/thirdwebClient.js';
 
 import walletIcon from '../images/wallet.png';
 import backButtonIcon from '/ui/backButton_white.png';
@@ -25,6 +30,9 @@ const LoadSimple = ({ onNavigate }) => {
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
   const [provider, setProvider] = useState(null);
+
+  const { connect: openConnectModal, isConnecting: modalConnecting } = useConnectModal();
+  const clientId = getThirdwebClientId();
 
   const accountCtx = useContext(AccountContext) || {};
   const {
@@ -90,9 +98,22 @@ const LoadSimple = ({ onNavigate }) => {
     setConnectError('');
     setWalletKind(kind);
     try {
+      if (!clientId && (kind === 'thirdweb-smart' || kind === 'thirdweb-inapp')) {
+        throw new Error('Set VITE_THIRDWEB_CLIENT_ID to enable Smart / In-app wallet');
+      }
+
+      let connectedWallet = null;
+      if (kind === 'thirdweb-smart' || kind === 'thirdweb-inapp') {
+        // Official Connect modal (recipe) — not createWallet('inApp') + strategy:'inApp'
+        connectedWallet = await openConnectModal(
+          getConnectModalOptionsForKind(kind, LOAD_NETWORK),
+        );
+      }
+
       const session = await connectWithThirdweb({
         walletKind: kind,
         network: LOAD_NETWORK,
+        connectedWallet,
       });
       setLocalAddress(session.address);
       setProvider(session.provider);
@@ -102,8 +123,13 @@ const LoadSimple = ({ onNavigate }) => {
       setWalletType?.(session.walletType);
       setChain?.(LOAD_NETWORK);
     } catch (err) {
-      console.error('Thirdweb connect failed:', err);
-      setConnectError(err?.message || 'Wallet connect failed');
+      // User closed modal → reject() with no message
+      if (err == null) {
+        setConnectError('');
+      } else {
+        console.error('Thirdweb connect failed:', err);
+        setConnectError(err?.message || 'Wallet connect failed');
+      }
     } finally {
       setConnecting(false);
     }
@@ -131,7 +157,7 @@ const LoadSimple = ({ onNavigate }) => {
         <div className={styles.walletSection}>
           <button
             className={`${styles.walletButton} ${walletConnected ? styles.connected : ''}`}
-            disabled={connecting}
+            disabled={connecting || modalConnecting}
             onClick={() => handleWalletConnect('metamask')}
           >
             <img src={walletIcon} alt="Wallet" className={styles.walletIcon} />
@@ -145,19 +171,31 @@ const LoadSimple = ({ onNavigate }) => {
             <>
               <button
                 className={styles.walletButton}
-                disabled={connecting}
+                disabled={connecting || modalConnecting || !clientId}
                 onClick={() => handleWalletConnect('thirdweb-smart')}
-                title="Enterprise branded smart wallet (Thirdweb)"
+                title={
+                  clientId
+                    ? 'Enterprise branded smart wallet (Thirdweb Connect modal)'
+                    : 'Set VITE_THIRDWEB_CLIENT_ID to enable'
+                }
               >
-                {connecting && walletKind === 'thirdweb-smart' ? 'Connecting…' : 'Smart wallet'}
+                {(connecting || modalConnecting) && walletKind === 'thirdweb-smart'
+                  ? 'Connecting…'
+                  : 'Smart wallet'}
               </button>
               <button
                 className={styles.walletButton}
-                disabled={connecting}
+                disabled={connecting || modalConnecting || !clientId}
                 onClick={() => handleWalletConnect('thirdweb-inapp')}
-                title="Email / social in-app wallet (Thirdweb)"
+                title={
+                  clientId
+                    ? 'Email / social in-app wallet (Thirdweb Connect modal)'
+                    : 'Set VITE_THIRDWEB_CLIENT_ID to enable'
+                }
               >
-                {connecting && walletKind === 'thirdweb-inapp' ? 'Connecting…' : 'In-app wallet'}
+                {(connecting || modalConnecting) && walletKind === 'thirdweb-inapp'
+                  ? 'Connecting…'
+                  : 'In-app wallet'}
               </button>
             </>
           )}

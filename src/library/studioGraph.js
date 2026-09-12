@@ -157,6 +157,7 @@ export const STUDIO_TEMPLATE_ID_ALIASES = Object.freeze({
 });
 
 export const DEFAULT_STUDIO_TEMPLATE_ID = 'krea_trellis2';
+/** Default Studio mesh is Pixel3D (`pixal3d_image_to_textured_mesh`); id `krea_trellis2` is legacy-compatible only — not TRELLIS.2. */
 
 /**
  * Default canvas positions — Body+Cloth reference:

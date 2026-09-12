@@ -1,10 +1,11 @@
 /**
  * Thirdweb Smart Wallet Manager
- * Handles ERC-4337 Account Abstraction wallets with gas sponsorship, batch transactions, and session keys
+ * ERC-4337 via inAppWallet executionMode (never createWallet('inApp') + strategy:'inApp').
+ * Prefer Load panel / header Connect modal for UI.
  */
 
-import { createThirdwebClient, getContract, prepareContractCall, sendTransaction } from 'thirdweb';
-import { createWallet, inAppWallet } from 'thirdweb/wallets';
+import { createThirdwebClient, prepareContractCall, sendTransaction } from 'thirdweb';
+import { createRecipeInAppWallet } from './thirdwebClient.js';
 import { defineChain } from 'thirdweb/chains';
 
 export class ThirdwebSmartWalletManager {
@@ -12,32 +13,27 @@ export class ThirdwebSmartWalletManager {
     this.config = {
       clientId: config.clientId || import.meta.env.VITE_THIRDWEB_CLIENT_ID,
       chain: config.chain || 'base',
-      sponsorGas: config.sponsorGas !== false, // Default to true
-      ...config
+      sponsorGas: config.sponsorGas !== false,
+      ...config,
     };
     this.client = null;
     this.wallet = null;
     this.account = null;
+    this.chain = null;
   }
 
-  /**
-   * Initialize Thirdweb client
-   */
   async initialize() {
     try {
       this.client = createThirdwebClient({
-        clientId: this.config.clientId
+        clientId: this.config.clientId,
       });
 
-      // Define Base chain
-      const baseChain = defineChain({
+      this.chain = defineChain({
         id: 8453,
         name: 'Base',
         nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-        rpc: 'https://mainnet.base.org'
+        rpc: 'https://mainnet.base.org',
       });
-
-      this.chain = baseChain;
       return true;
     } catch (error) {
       console.error('Failed to initialize Thirdweb client:', error);
@@ -46,36 +42,35 @@ export class ThirdwebSmartWalletManager {
   }
 
   /**
-   * Connect smart wallet with account abstraction
-   * @param {Object} options - Connection options
-   * @param {boolean} options.sponsorGas - Whether to sponsor gas fees
-   * @returns {Promise<string>} Connected wallet address
+   * @param {{ sponsorGas?: boolean, strategy?: string, email?: string }} [options]
+   * @returns {Promise<string>}
    */
   async connectSmartWallet(options = {}) {
     if (!this.client) {
       await this.initialize();
     }
 
-    try {
-      const sponsorGas = options.sponsorGas !== undefined ? options.sponsorGas : this.config.sponsorGas;
+    const strategy = options.strategy;
+    if (!strategy || strategy === 'inApp') {
+      throw new Error(
+        'Smart wallet needs a Connect modal (useConnectModal) or a real strategy (google, email, …). strategy "inApp" is invalid.',
+      );
+    }
 
-      // Create smart wallet with account abstraction
-      this.wallet = createWallet('inApp', {
-        client: this.client,
+    try {
+      const sponsorGas =
+        options.sponsorGas !== undefined ? options.sponsorGas : this.config.sponsorGas;
+
+      this.wallet = createRecipeInAppWallet({
+        smart: true,
         chain: this.chain,
-        auth: {
-          options: ['email', 'google', 'apple', 'phone']
-        }
+        sponsorGas,
       });
 
-      // Connect with account abstraction
       const account = await this.wallet.connect({
         client: this.client,
-        strategy: 'inApp',
-        accountAbstraction: {
-          chain: this.chain,
-          sponsorGas: sponsorGas
-        }
+        strategy,
+        ...(strategy === 'email' && options.email ? { email: options.email } : {}),
       });
 
       this.account = account;
@@ -86,14 +81,6 @@ export class ThirdwebSmartWalletManager {
     }
   }
 
-  /**
-   * Execute a transaction with gas sponsorship
-   * @param {Object} params - Transaction parameters
-   * @param {string} params.to - Recipient address
-   * @param {string} params.value - Transaction value
-   * @param {string} params.data - Transaction data
-   * @returns {Promise<Object>} Transaction result
-   */
   async executeTransaction({ to, value, data }) {
     if (!this.account) {
       throw new Error('Wallet not connected');
@@ -105,23 +92,23 @@ export class ThirdwebSmartWalletManager {
         chain: this.chain,
         contract: {
           address: to,
-          abi: []
+          abi: [],
         },
         method: 'function execute()',
         params: [],
         value: value ? BigInt(value) : undefined,
-        data: data
+        data,
       });
 
       const result = await sendTransaction({
         transaction,
-        account: this.account
+        account: this.account,
       });
 
       return {
         success: true,
         transactionHash: result.transactionHash,
-        ...result
+        ...result,
       };
     } catch (error) {
       console.error('Failed to execute transaction:', error);
@@ -129,47 +116,40 @@ export class ThirdwebSmartWalletManager {
     }
   }
 
-  /**
-   * Execute batch transactions
-   * @param {Array<Object>} transactions - Array of transaction objects
-   * @returns {Promise<Object>} Batch transaction result
-   */
   async executeBatchTransactions(transactions) {
     if (!this.account) {
       throw new Error('Wallet not connected');
     }
 
     try {
-      // Prepare batch transactions
-      const preparedTransactions = transactions.map(tx => 
+      const preparedTransactions = transactions.map((tx) =>
         prepareContractCall({
           client: this.client,
           chain: this.chain,
           contract: {
             address: tx.to,
-            abi: []
+            abi: [],
           },
           method: 'function execute()',
           params: [],
           value: tx.value ? BigInt(tx.value) : undefined,
-          data: tx.data
-        })
+          data: tx.data,
+        }),
       );
 
-      // Execute batch (Thirdweb handles batching automatically with account abstraction)
       const results = await Promise.all(
-        preparedTransactions.map(tx => 
+        preparedTransactions.map((tx) =>
           sendTransaction({
             transaction: tx,
-            account: this.account
-          })
-        )
+            account: this.account,
+          }),
+        ),
       );
 
       return {
         success: true,
         transactions: results,
-        count: results.length
+        count: results.length,
       };
     } catch (error) {
       console.error('Failed to execute batch transactions:', error);
@@ -177,25 +157,14 @@ export class ThirdwebSmartWalletManager {
     }
   }
 
-  /**
-   * Get wallet address (predictable across chains)
-   * @returns {string|null} Wallet address
-   */
   getAddress() {
     return this.account?.address || null;
   }
 
-  /**
-   * Check if wallet is connected
-   * @returns {boolean} Connection status
-   */
   isConnected() {
     return this.account !== null;
   }
 
-  /**
-   * Disconnect wallet
-   */
   async disconnect() {
     if (this.wallet) {
       await this.wallet.disconnect();
@@ -204,20 +173,15 @@ export class ThirdwebSmartWalletManager {
     }
   }
 
-  /**
-   * Get wallet balance
-   * @returns {Promise<string>} Balance in ETH
-   */
   async getBalance() {
     if (!this.account) {
       throw new Error('Wallet not connected');
     }
 
     try {
-      // Use Thirdweb's balance fetching
       const balance = await this.client.getBalance({
         address: this.account.address,
-        chain: this.chain
+        chain: this.chain,
       });
 
       return balance.toString();
@@ -229,4 +193,3 @@ export class ThirdwebSmartWalletManager {
 }
 
 export default ThirdwebSmartWalletManager;
-

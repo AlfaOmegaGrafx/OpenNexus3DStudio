@@ -6,12 +6,14 @@ import ImagePanelPreview from '../ImagePanelPreview.jsx';
 /** Auth-fetch image thumb for Studio galleries; click enlarges like Task Manager Completed. */
 export default function StudioAuthenticatedThumb({ imageUrl, apiEndpoint, label }) {
   const [src, setSrc] = useState(null);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     let revoked = false;
     let objectUrl = null;
     if (!imageUrl) {
       setSrc(null);
+      setError(null);
       return undefined;
     }
     const absolute = resolveTaskModelUrl(imageUrl, apiEndpoint) || imageUrl;
@@ -19,12 +21,27 @@ export default function StudioAuthenticatedThumb({ imageUrl, apiEndpoint, label 
       try {
         const response = await fetch(absolute, { headers: get3daigcAuthHeaders() });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const type = response.headers.get('content-type') || '';
+        if (type.includes('text/html')) {
+          throw new Error('Image URL returned HTML (check API proxy)');
+        }
         const blob = await response.blob();
+        // SPA fallback sometimes lies with 200 + octet-stream-ish HTML
+        if (blob.type.includes('text/html') || blob.size < 32) {
+          const head = await blob.slice(0, 16).text();
+          if (/^\s*<(!DOCTYPE|html)/i.test(head)) {
+            throw new Error('Image URL returned HTML (check API proxy)');
+          }
+        }
         if (revoked) return;
         objectUrl = URL.createObjectURL(blob);
         setSrc(objectUrl);
-      } catch {
-        if (!revoked) setSrc(null);
+        setError(null);
+      } catch (err) {
+        if (!revoked) {
+          setSrc(null);
+          setError(err?.message || 'Preview unavailable');
+        }
       }
     })();
     return () => {
@@ -38,7 +55,7 @@ export default function StudioAuthenticatedThumb({ imageUrl, apiEndpoint, label 
       {src ? (
         <ImagePanelPreview src={src} alt={label || 'view'} />
       ) : (
-        <div className="studio-image-preview-loading">…</div>
+        <div className="studio-image-preview-loading">{error || '…'}</div>
       )}
       {label ? <figcaption>{label}</figcaption> : null}
     </figure>

@@ -17,14 +17,15 @@ Unlock only if the user says **`Unlock avatar-panel-nav`** or **`You may edit Ap
 | Panel CSS | `Appearance.module.css`, `Save.module.css`, `Load.module.css`, `Tools.module.css`, `Mint.module.scss` |
 | Pinned footers host | `.opennexus-panels { overflow: hidden }` in `src/App.css` + `src/components/App.css` |
 | Lab link names | Header: **Clothing Studio**, **AI Companion Studio** in `App.jsx`; Studio nav same names in `StudioPage.jsx` |
-| Right-rail chrome | No visible vertical scrollbar on `.opennexus-sidebar` / panel scroll regions (grab-scroll still OK) |
+| Right-rail chrome | Hide **only** the outer `.opennexus-sidebar` vertical scrollbar. **Keep** visible scrollbars inside Tools / Appearance / Save / Load panel content. |
 
 ## Invariants
 
 1. Each Avatar Creator panel keeps a pinned **Back | Next** footer (`.buttonContainer`) outside the scrolling body.
 2. `.opennexus-panels` stays `overflow: hidden` so footers do not scroll away.
 3. Title-bar / Studio lab link copy stays **AI Companion Studio** (not bare “Companion”) and **Clothing Studio**.
-4. Right Avatar Creator rail does **not** show a decorative vertical scrollbar; hide with `scrollbar-width: none` / `::-webkit-scrollbar { display: none }` while keeping `overflow-y: auto` + `useDragToScroll`.
+4. **Clothing Studio** header href must be Body+Cloth: `BODY_CLOTH_STUDIO_PATH` (`/studio?template=krea_composable_avatar_body`) — not bare `/studio` (mesh-only default).
+5. Outer `.opennexus-sidebar` may hide its chrome scrollbar (`scrollbar-width: none`). Do **not** strip Tools `.content` / Appearance / Save / Load panel scrollbars unless the user explicitly asks.
 
 ## Mechanical check
 

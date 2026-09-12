@@ -8,12 +8,64 @@
   --studio-ok: #3ecf8e;
   --studio-warn: #f0b429;
   --studio-fail: #f07178;
-  min-height: 100vh;
+  height: 100vh;
+  max-height: 100vh;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background: radial-gradient(1200px 600px at 10% -10%, #1a2438 0%, var(--studio-bg) 55%);
   color: var(--studio-text);
   font-family: 'Segoe UI', system-ui, sans-serif;
+}
+
+.studio-page-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.studio-page-body input,
+.studio-page-body textarea,
+.studio-page-body [contenteditable='true'],
+.studio-page-body [data-allow-text-select],
+.studio-page-body label,
+.studio-page-body p,
+.studio-page-body h1,
+.studio-page-body h2,
+.studio-page-body h3 {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.studio-page-body.is-drag-scrolling {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.studio-page-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.studio-page-body::-webkit-scrollbar-track {
+  background: #121722;
+}
+
+.studio-page-body::-webkit-scrollbar-thumb {
+  background: #3a4660;
+  border-radius: 4px;
+}
+
+.studio-page-body::-webkit-scrollbar-thumb:hover {
+  background: #556480;
 }
 
 .studio-page-header {
@@ -26,6 +78,7 @@
   border-bottom: 1px solid var(--studio-border);
   background: rgba(14, 17, 23, 0.85);
   backdrop-filter: blur(8px);
+  flex-shrink: 0;
 }
 
 .studio-page-brand h1 {
@@ -38,15 +91,31 @@
 .studio-page-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.65rem;
-  align-items: center;
+  align-items: stretch;
+  gap: 0;
 }
 
 .studio-page-nav a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.65rem;
   color: #8ec5ff;
   text-decoration: none;
   font-size: 0.85rem;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Match main app header-section vertical dividers */
+.studio-page-nav a:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(to bottom, transparent, #555, transparent);
 }
 
 .studio-page-nav a:hover {
@@ -824,8 +893,9 @@
 }
 
 .studio-status-banner.is-running {
-  border-color: rgba(240, 180, 41, 0.35);
-  background: rgba(240, 180, 41, 0.08);
+  border-color: #a88420;
+  /* Solid — not rgba translucent over the canvas */
+  background: #2a2410;
 }
 
 .studio-status-running-row {
@@ -870,7 +940,7 @@
   min-width: 8rem;
   height: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: #3d3d3d;
   overflow: hidden;
 }
 
@@ -878,7 +948,7 @@
   width: 40%;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, transparent, var(--studio-warn), transparent);
+  background: linear-gradient(90deg, #8a7020, #f0b429, #8a7020);
   animation: studio-indeterminate 1.4s linear infinite;
 }
 

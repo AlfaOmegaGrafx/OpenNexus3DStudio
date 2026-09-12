@@ -56,6 +56,7 @@ import {
   dispatchOpenTaskCatalog,
   isPublicDemo,
 } from './library/runtimeUi.js';
+import { BODY_CLOTH_STUDIO_PATH } from './library/avatarPipelineCatalog.js';
 
 // Import OpenNexus3DStudio avatar panels (Appearance, Save, Mint, Load, Tools)
 import AppearanceSimple from './pages/AppearanceSimple';
@@ -1163,26 +1164,32 @@ function AppContent() {
               </span>
             </div>
           </div>
-          <a className="title-xr-lab-link" href="/studio" title="Node / Kanban clothing studio (Krea → TRELLIS.2)">
-            Clothing Studio
-          </a>
-          <a className="title-xr-lab-link" href="/xr" title="IWSDK immersive mode (WebXR lab)">
-            XR Lab
-          </a>
-          <a
-            className="title-xr-lab-link"
-            href="/companion"
-            title="Talk to your avatar companion (WebXR)"
-            onClick={() => {
-              try {
-                storeCompanionHandoff(captureCompanionHandoffFromScene(sceneManager));
-              } catch (error) {
-                console.warn('App: companion avatar capture failed:', error?.message || error);
-              }
-            }}
-          >
-            AI Companion Studio
-          </a>
+          <div className="title-xr-lab-links">
+            <a
+              className="title-xr-lab-link"
+              href={BODY_CLOTH_STUDIO_PATH}
+              title="Clothing Studio — Body+Cloth (mesh → wrap → clothing)"
+            >
+              Clothing Studio
+            </a>
+            <a className="title-xr-lab-link" href="/xr" title="IWSDK immersive mode (WebXR lab)">
+              XR Lab
+            </a>
+            <a
+              className="title-xr-lab-link"
+              href="/companion"
+              title="Talk to your avatar companion (WebXR)"
+              onClick={() => {
+                try {
+                  storeCompanionHandoff(captureCompanionHandoffFromScene(sceneManager));
+                } catch (error) {
+                  console.warn('App: companion avatar capture failed:', error?.message || error);
+                }
+              }}
+            >
+              AI Companion Studio
+            </a>
+          </div>
         </div>
 
         {/* Header controls — scrollable row below title */}
