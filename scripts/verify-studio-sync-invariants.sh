@@ -61,6 +61,48 @@ need "src/context/TaskContext.jsx" 'cancelActiveTasks' "TaskContext exports canc
 need "src/components/TaskManager.jsx" 'data-testid="task-stop-btn"' "Task Manager Stop button"
 need "src/pages/StudioPage.css" 'studio-btn-stop' "Stop button styles"
 
+# --- Thirdweb ConnectButton (P0 revenue / wallet chrome) ---
+need "src/components/ConnectWalletButton.jsx" 'ConnectButton' "Thirdweb ConnectButton component"
+need "src/components/ConnectWalletButton.jsx" 'getThirdwebClientId' "Connect reads VITE_THIRDWEB_CLIENT_ID"
+need "src/library/thirdwebClient.js" 'export function getThirdwebClient' "thirdwebClient singleton"
+need "src/library/thirdwebClient.js" 'export function getConnectWallets' "Connect wallet list recipe"
+need "src/library/paidApiClient.js" 'wrapFetchWithPayment|setPaymentWallet' "x402 paid fetch wiring"
+need "src/Main.jsx" 'ThirdwebProvider' "ThirdwebProvider wraps app"
+need "src/Main.jsx" 'AccountProvider' "AccountProvider wraps app"
+need "src/App.jsx" 'ConnectWalletButton' "Connect mounted in OpenNexus title bar"
+need "src/App.jsx" 'title-wallet-connect' "Connect title-bar class"
+
+# --- Clothing Studio sticky progress banner (must survive StudioPage rewrites) ---
+need "src/pages/StudioPage.jsx" 'studioProjectHasInFlightWork' "Studio in-flight detect after refresh"
+need "src/pages/StudioPage.jsx" 'getStudioInFlightStatusMessage' "Studio in-flight status copy"
+need "src/pages/StudioPage.jsx" 'projectInFlight' "Studio projectInFlight drives running UI"
+need "src/library/studioGraph.js" 'export function studioProjectHasInFlightWork' "studioGraph HasInFlight helper"
+need "src/library/studioGraph.js" 'export function getStudioInFlightStatusMessage' "studioGraph in-flight status helper"
+need "src/pages/StudioPage.css" 'position: sticky' "Studio status banner sticky CSS"
+# Banner must sit under </header>, before workspace tabs / mid-page controls (not after krea options).
+if [[ -f "${ROOT}/src/pages/StudioPage.jsx" ]]; then
+  STUDIO_PAGE_JSX="${ROOT}/src/pages/StudioPage.jsx" python3 - <<'PY' || fail=1
+from pathlib import Path
+import os
+jsx = Path(os.environ["STUDIO_PAGE_JSX"]).read_text()
+h = jsx.find("</header>")
+b = jsx.find("studio-status-banner")
+t = jsx.find("studio-workspace-tabs")
+k = jsx.find("studio-page-krea-options")
+ok = h != -1 and b != -1 and t != -1 and h < b < t and (k == -1 or b < k)
+if ok:
+    print("OK  Studio status banner DOM order (under header, before tabs)")
+else:
+    print(
+        "FAIL: Studio status banner must be after </header> and before "
+        "studio-workspace-tabs / krea options "
+        f"(header={h}, banner={b}, tabs={t}, krea={k})",
+        flush=True,
+    )
+    raise SystemExit(1)
+PY
+fi
+
 # --- Task Manager dropdown labels (user-locked name list) ---
 need "src/components/TaskManager.jsx" '>Text to Image<' "Task type: Text to Image first"
 need "src/components/TaskManager.jsx" '>Text to 3D Mesh<' "Task type: Text to 3D Mesh"

@@ -21,9 +21,11 @@ import {
   getTextToImagePromptOptions,
   hydrateStudioProjectFromTasks,
   healStudioWorkspaceChain,
+  getStudioInFlightStatusMessage,
   loadWorkspaceStore,
   reconcileStudioChainArtifacts,
   saveWorkspaceStore,
+  studioProjectHasInFlightWork,
   setClothingText,
   setFaceSelfieMeta,
   setHeadJobId,
@@ -48,7 +50,6 @@ import StudioGraphView from '../components/studio/StudioGraphView.jsx';
 import StudioKanbanView from '../components/studio/StudioKanbanView.jsx';
 import StudioAuthenticatedThumb from '../components/studio/StudioAuthenticatedThumb.jsx';
 import StudioStagePreviews from '../components/studio/StudioStagePreviews.jsx';
-import { useDragToScroll } from '../hooks/useDragToScroll';
 import './StudioPage.css';
 
 function StudioImagePreview({ imageUrl, views, apiEndpoint }) {
@@ -91,10 +92,6 @@ function StudioPageInner() {
     cancelActiveTasks,
     taskManager,
   } = useTask();
-  const { scrollRef: studioScrollRef, scrollHandlers: studioScrollHandlers } = useDragToScroll({
-    axis: 'y',
-    draggingClassName: 'is-drag-scrolling',
-  });
   const [viewMode, setViewMode] = useState('graph');
   const [store, setStore] = useState(() => loadWorkspaceStore());
   const [faceSelfieFile, setFaceSelfieFile] = useState(null);
@@ -114,9 +111,14 @@ function StudioPageInner() {
   const activeWorkspace = getActiveWorkspace(store) || store.workspaces[0];
   const activeId = activeWorkspace?.id;
   const project = activeWorkspace?.project;
-  const running = Boolean(runningById[activeId]);
+  // runningById is React-only; after hard refresh, use persisted node `running`.
+  const projectInFlight = studioProjectHasInFlightWork(project);
+  const running = Boolean(runningById[activeId]) || projectInFlight;
   const stopping = Boolean(stoppingById[activeId]);
-  const statusLine = statusById[activeId] || '';
+  const statusLine =
+    statusById[activeId] ||
+    (projectInFlight ? getStudioInFlightStatusMessage(project) : '') ||
+    '';
   const error = errorById[activeId] || null;
 
   useEffect(() => {
@@ -313,11 +315,20 @@ function StudioPageInner() {
     patchWorkspaceProject,
   ]);
 
-  // Recover hung generate-image on whichever workspace is marked running.
+  // Reconcile in-flight Studio nodes with Task Manager (incl. after hard refresh).
   useEffect(() => {
-    const runningIds = Object.entries(runningById)
-      .filter(([, v]) => v)
-      .map(([id]) => id);
+    const collectWatchIds = () => {
+      const ids = new Set();
+      for (const [id, v] of Object.entries(runningById)) {
+        if (v) ids.add(id);
+      }
+      for (const ws of storeRef.current.workspaces || []) {
+        if (studioProjectHasInFlightWork(ws.project)) ids.add(ws.id);
+      }
+      return [...ids];
+    };
+
+    const runningIds = collectWatchIds();
     if (!runningIds.length) return undefined;
 
     const timer = setInterval(() => {
@@ -328,13 +339,26 @@ function StudioPageInner() {
           /* optional */
         }
         const taskList = (typeof getAllTasks === 'function' ? getAllTasks() : null) || [];
-        for (const wsId of runningIds) {
+        for (const wsId of collectWatchIds()) {
           const ws = storeRef.current.workspaces.find((w) => w.id === wsId);
           if (!ws?.project) continue;
-          const imageNode = ws.project.nodes.find((n) => n.kind === 'text_to_image');
+          const healed = healStudioWorkspaceChain(ws.project, taskList, {
+            workspaceId: wsId,
+            resolveImageUrl: resolveTextToImageDownloadUrl,
+          });
+          if (healed !== ws.project) {
+            patchWorkspaceProject(wsId, healed);
+          }
+          if (studioProjectHasInFlightWork(healed)) {
+            setStatusById((prev) => ({
+              ...prev,
+              [wsId]: prev[wsId] || getStudioInFlightStatusMessage(healed),
+            }));
+          }
+          const imageNode = healed.nodes.find((n) => n.kind === 'text_to_image');
           if (!imageNode || imageNode.status !== 'running') continue;
           // Reconcile only while running — full rebind waits for idle heal.
-          const reconciled = reconcileStudioChainArtifacts(ws.project, taskList);
+          const reconciled = reconcileStudioChainArtifacts(healed, taskList);
           const hydrated = hydrateStudioProjectFromTasks(reconciled, taskList, {
             resolveImageUrl: resolveTextToImageDownloadUrl,
           });
@@ -407,7 +431,10 @@ function StudioPageInner() {
     exportNode?.data?.meshUrl || rigNode?.data?.meshUrl || meshNode?.data?.meshUrl;
   const apiEndpoint = getApiEndpoint?.() || '/__dev_dgx_proxy';
   const imageReady = Boolean(imageUrl) && imageNode?.status === 'completed';
-  const meshReady = Boolean(meshNode?.data?.meshUrl) && meshNode?.status === 'completed';
+  // jobId alone is enough to unlock Auto-rig if meshUrl hydration lagged after refresh.
+  const meshReady =
+    meshNode?.status === 'completed' &&
+    Boolean(meshNode?.data?.meshUrl || meshNode?.data?.jobId);
   const runningNode = project.nodes.find((n) => n.status === 'running');
 
   const handlePromptChange = (event) => {
@@ -584,7 +611,9 @@ function StudioPageInner() {
               ? 'Running neck-open body…'
               : 'Running text-to-image…'
           : mode === 'mesh'
-            ? `Running ${meshLabel}…`
+            ? composable
+              ? 'Running mesh → wrap → clothing…'
+              : `Running ${meshLabel}…`
             : mode === 'rig'
               ? composable
                 ? 'Running template wrap + clothing…'
@@ -620,15 +649,29 @@ function StudioPageInner() {
 
         let next = currentProject;
         if (mode === 'mesh') {
-          next = await runStudioPipeline(next, deps, {
-            skipKinds: ['text_to_image'],
-            until: 'image_to_3d',
-            skipArc2AvatarHead: true,
-          });
-          setStatusById((prev) => ({
-            ...prev,
-            [wsId]: 'Mesh ready — review, then Auto-rig mesh (or Run full pipeline)',
-          }));
+          // Body+Cloth: mesh alone is not a product stop — continue wrap + clothing.
+          // Other templates keep mesh-only so the user can review before Auto-rig.
+          if (composable) {
+            next = await runStudioPipeline(next, deps, {
+              skipKinds: ['text_to_image'],
+              skipArc2AvatarHead: true,
+              faceSelfieFile: faceSelfieFile || null,
+            });
+            setStatusById((prev) => ({
+              ...prev,
+              [wsId]: 'Body wrap + clothing complete',
+            }));
+          } else {
+            next = await runStudioPipeline(next, deps, {
+              skipKinds: ['text_to_image'],
+              until: 'image_to_3d',
+              skipArc2AvatarHead: true,
+            });
+            setStatusById((prev) => ({
+              ...prev,
+              [wsId]: 'Mesh ready — review, then Auto-rig mesh (or Run full pipeline)',
+            }));
+          }
         } else if (mode === 'rig') {
           next = await runStudioPipeline(next, deps, {
             skipKinds: ['text_to_image', 'image_to_3d'],
@@ -774,130 +817,167 @@ function StudioPageInner() {
   return (
     <div className="studio-page">
       <header className="studio-page-header">
-        <div className="studio-page-header-main">
-          <div className="studio-page-brand">
-            <Link to="/" className="studio-page-back">
-              ← Viewport
-            </Link>
-            <div className="studio-page-title-row">
-              <h1>OpenNexus3D Clothing Studio</h1>
-              <span className="studio-page-sub">
-                Prompt · Canvas · Asset — local DGX via 3DAIGC-API
-              </span>
-            </div>
-          </div>
-          <nav className="studio-page-nav" aria-label="Labs">
-            <Link to="/xr">XR Lab</Link>
-            <Link to="/companion">AI Companion Studio</Link>
-          </nav>
+        <div className="studio-page-brand">
+          <Link to="/" className="studio-page-back">
+            ← Viewport
+          </Link>
+          <h1>OpenNexus Studio</h1>
+          <span className="studio-page-sub">
+            Prompt · Canvas · Asset — local DGX via 3DAIGC-API
+          </span>
         </div>
-        <div className="studio-page-toolbar">
+        <nav className="studio-page-nav" aria-label="Labs">
+          <Link to="/xr">XR Lab</Link>
+          <Link to="/companion">Companion</Link>
+        </nav>
+        <div className="studio-page-actions">
           <span
             className={`studio-api-pill ${isConnected ? 'ok' : 'down'}`}
             title="3DAIGC-API connection"
           >
             {isConnected ? 'API connected' : 'API offline'}
           </span>
-          <div className="studio-page-actions">
-            <div className="studio-view-toggle" role="group" aria-label="View mode">
-              <button
-                type="button"
-                className={viewMode === 'graph' ? 'active' : ''}
-                onClick={() => setViewMode('graph')}
-              >
-                Graph
-              </button>
-              <button
-                type="button"
-                className={viewMode === 'kanban' ? 'active' : ''}
-                onClick={() => setViewMode('kanban')}
-              >
-                Kanban
-              </button>
-            </div>
-            <button type="button" className="studio-btn ghost" onClick={handleReset} disabled={running}>
-              Reset template
+          <div className="studio-view-toggle" role="group" aria-label="View mode">
+            <button
+              type="button"
+              className={viewMode === 'graph' ? 'active' : ''}
+              onClick={() => setViewMode('graph')}
+            >
+              Graph
             </button>
-            <span className="studio-btn-wrap" title={promptGatedTitle('Generate image')}>
-              <button
-                type="button"
-                className="studio-btn"
-                onClick={() => void runPipeline('image')}
-                disabled={running || !isConnected || !prompt.trim()}
-              >
-                {running ? 'Running…' : 'Generate image'}
-              </button>
-            </span>
-            <span
-              className="studio-btn-wrap"
-              title={
-                running
-                  ? 'Pipeline already running in this workspace'
-                  : !isConnected
-                    ? 'Connect the API (API Status) first'
-                    : imageReady
-                      ? isMultiview
+            <button
+              type="button"
+              className={viewMode === 'kanban' ? 'active' : ''}
+              onClick={() => setViewMode('kanban')}
+            >
+              Kanban
+            </button>
+          </div>
+          <button type="button" className="studio-btn ghost" onClick={handleReset} disabled={running}>
+            Reset template
+          </button>
+          <span className="studio-btn-wrap" title={promptGatedTitle('Generate image')}>
+            <button
+              type="button"
+              className="studio-btn"
+              onClick={() => void runPipeline('image')}
+              disabled={running || !isConnected || !prompt.trim()}
+            >
+              {running ? 'Running…' : 'Generate image'}
+            </button>
+          </span>
+          <span
+            className="studio-btn-wrap"
+            title={
+              running
+                ? 'Pipeline already running in this workspace'
+                : !isConnected
+                  ? 'Connect the API (API Status) first'
+                  : imageReady
+                    ? isComposableBody
+                      ? 'Mesh body, then template wrap + clothing fan-out'
+                      : isMultiview
                         ? 'Send turnaround views to Multiview Image to 3D Mesh'
                         : 'Send reviewed image to Image to 3D Mesh'
-                      : 'Generate and review an image first'
-              }
+                    : 'Generate and review an image first'
+            }
+          >
+            <button
+              type="button"
+              className="studio-btn"
+              onClick={() => void runPipeline('mesh')}
+              disabled={running || !isConnected || !imageReady}
             >
-              <button
-                type="button"
-                className="studio-btn"
-                onClick={() => void runPipeline('mesh')}
-                disabled={running || !isConnected || !imageReady}
-              >
-                Generate mesh
-              </button>
-            </span>
-            <span
-              className="studio-btn-wrap"
-              title={
-                running
-                  ? 'Pipeline already running in this workspace'
-                  : !isConnected
-                    ? 'Connect the API (API Status) first'
-                    : meshReady
-                      ? isComposableBody
-                        ? 'Auto-rig body (template wrap), then clothing fan-out'
-                        : 'Auto-rig the completed mesh'
-                      : 'Generate a mesh first'
-              }
+              {isComposableBody ? 'Generate mesh + clothing' : 'Generate mesh'}
+            </button>
+          </span>
+          <span
+            className="studio-btn-wrap"
+            title={
+              running
+                ? 'Pipeline already running in this workspace'
+                : !isConnected
+                  ? 'Connect the API (API Status) first'
+                  : meshReady
+                    ? isComposableBody
+                      ? 'Auto-rig body (template wrap), then clothing fan-out'
+                      : 'Auto-rig the completed mesh'
+                    : 'Generate a mesh first'
+            }
+          >
+            <button
+              type="button"
+              className="studio-btn"
+              onClick={() => void runPipeline('rig')}
+              disabled={running || !isConnected || !meshReady}
             >
-              <button
-                type="button"
-                className="studio-btn"
-                onClick={() => void runPipeline('rig')}
-                disabled={running || !isConnected || !meshReady}
-              >
-                Auto-rig mesh
-              </button>
-            </span>
-            <span className="studio-btn-wrap" title={promptGatedTitle('Run full pipeline')}>
-              <button
-                type="button"
-                className="studio-btn primary"
-                onClick={() => void runPipeline('full')}
-                disabled={running || !isConnected || !prompt.trim()}
-              >
-                {running ? 'Running…' : 'Run full pipeline'}
-              </button>
-            </span>
-          </div>
+              Auto-rig mesh
+            </button>
+          </span>
+          <span className="studio-btn-wrap" title={promptGatedTitle('Run full pipeline')}>
+            <button
+              type="button"
+              className="studio-btn primary"
+              onClick={() => void runPipeline('full')}
+              disabled={running || !isConnected || !prompt.trim()}
+            >
+              {running ? 'Running…' : 'Run full pipeline'}
+            </button>
+          </span>
         </div>
       </header>
 
-      <div
-        ref={studioScrollRef}
-        className="studio-page-scroll"
-        title="Drag to scroll panel"
-        {...studioScrollHandlers}
-      >
+      {(error || statusLine || running) && (
+        <div
+          className={`studio-status-banner ${error ? 'error' : ''} ${running ? 'is-running' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          {running ? (
+            <div className="studio-status-running-row">
+              <span className="studio-running-dot" aria-hidden />
+              <div className="studio-status-running-copy">
+                <strong>Job running</strong>
+                <span>
+                  {statusLine ||
+                    (runningNode
+                      ? `${runningNode.label} in progress…`
+                      : 'Pipeline in progress…')}
+                </span>
+              </div>
+              <div className="studio-status-progress" aria-hidden>
+                <div className="studio-status-progress-bar" />
+              </div>
+              <button
+                type="button"
+                className="studio-btn studio-btn-stop"
+                onClick={() => void handleStopPipeline()}
+                disabled={stopping}
+                title="Cancel the current job where it is — do not proceed further"
+                data-testid="studio-stop-job-btn"
+              >
+                {stopping ? 'Stopping…' : 'Stop job'}
+              </button>
+              <button
+                type="button"
+                className="studio-btn ghost"
+                onClick={handleAddWorkspace}
+                title="Open a new workspace while this job runs"
+              >
+                + New workspace
+              </button>
+            </div>
+          ) : (
+            error || statusLine
+          )}
+        </div>
+      )}
+
       <nav className="studio-workspace-tabs" aria-label="Studio workspaces">
         {store.workspaces.map((ws) => {
           const isActive = ws.id === activeId;
-          const isWsRunning = Boolean(runningById[ws.id]);
+          const isWsRunning =
+            Boolean(runningById[ws.id]) || studioProjectHasInFlightWork(ws.project);
           return (
             <button
               key={ws.id}
@@ -1108,48 +1188,6 @@ function StudioPageInner() {
         ) : null}
       </section>
 
-      {(error || statusLine || running) && (
-        <div className={`studio-status-banner ${error ? 'error' : ''} ${running ? 'is-running' : ''}`}>
-          {running ? (
-            <div className="studio-status-running-row">
-              <span className="studio-running-dot" aria-hidden />
-              <div className="studio-status-running-copy">
-                <strong>Job running</strong>
-                <span>
-                  {statusLine ||
-                    (runningNode
-                      ? `${runningNode.label} in progress…`
-                      : 'Pipeline in progress…')}
-                </span>
-              </div>
-              <div className="studio-status-progress" aria-hidden>
-                <div className="studio-status-progress-bar" />
-              </div>
-              <button
-                type="button"
-                className="studio-btn studio-btn-stop"
-                onClick={() => void handleStopPipeline()}
-                disabled={stopping}
-                title="Cancel the current job where it is — do not proceed further"
-                data-testid="studio-stop-job-btn"
-              >
-                {stopping ? 'Stopping…' : 'Stop job'}
-              </button>
-              <button
-                type="button"
-                className="studio-btn ghost"
-                onClick={handleAddWorkspace}
-                title="Open a new workspace while this job runs"
-              >
-                + New workspace
-              </button>
-            </div>
-          ) : (
-            error || statusLine
-          )}
-        </div>
-      )}
-
       <StudioImagePreview
         imageUrl={imageUrl}
         views={imageViews}
@@ -1193,7 +1231,6 @@ function StudioPageInner() {
           </span>
         )}
       </footer>
-      </div>
     </div>
   );
 }

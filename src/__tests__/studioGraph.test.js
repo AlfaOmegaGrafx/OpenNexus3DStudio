@@ -19,6 +19,8 @@ import {
   STUDIO_NODE_KINDS,
   updateNode,
   recoverInterruptedStudioNodes,
+  studioProjectHasInFlightWork,
+  getStudioInFlightStatusMessage,
   hydrateStudioImageFromTasks,
   hydrateStudioClothingFromTasks,
   hydrateStudioProjectFromTasks,
@@ -29,6 +31,7 @@ import {
   getStudioWorkspaceId,
   pickWorkspaceScopedTask,
   formatStudioNodeTiming,
+  formatStudioGarbedTiming,
   applyStudioTemplate,
   migrateStudioProject,
   healStudioGraphLayout,
@@ -160,7 +163,7 @@ describe('studioGraph', () => {
     expect(clothing.data.accessories[0].appearance_slot).toBe('Legs');
     expect(clothing.data.accessories[1].appearance_slot).toBe('Shoes');
     expect(project.name).toBe('Body and Clothing');
-    expect(clothing.label).toBe('Clothing Fit');
+    expect(clothing.label).toBe('Clothing Slot Fit');
     expect(project.nodes.find((n) => n.kind === 'export_asset').label).toBe('Open in Viewport');
 
     const clothExport = project.edges.find(
@@ -291,23 +294,121 @@ describe('studioGraph', () => {
     expect(opts.all_orthographic_views).toBe(false);
   });
 
-  it('recoverInterruptedStudioNodes clears orphaned running without artifacts', () => {
+  it('recoverInterruptedStudioNodes clears orphaned running without job clock or artifacts', () => {
     let project = createKreaTrellisTemplate({ prompt: 'x' });
     const image = project.nodes.find((n) => n.kind === 'text_to_image');
-    project = updateNode(project, image.id, { status: 'running' });
+    // Bypass updateNode timing so this is a true orphan (no startedAt / jobId / message).
+    project = {
+      ...project,
+      nodes: project.nodes.map((n) =>
+        n.id === image.id
+          ? { ...n, status: 'running', data: { ...(n.data || {}) } }
+          : n,
+      ),
+    };
     project = recoverInterruptedStudioNodes(project);
     expect(project.nodes.find((n) => n.kind === 'text_to_image').status).toBe('idle');
   });
 
-  it('recoverInterruptedStudioNodes keeps completed when imageUrl present', () => {
+  it('recoverInterruptedStudioNodes keeps running when jobId is in flight', () => {
     let project = createKreaTrellisTemplate({ prompt: 'x' });
     const image = project.nodes.find((n) => n.kind === 'text_to_image');
     project = updateNode(project, image.id, {
       status: 'running',
-      data: { imageUrl: '/api/v1/system/jobs/abc/download' },
+      data: { jobId: 'job-still-running', startedAt: '2026-09-11T15:00:00.000Z' },
     });
     project = recoverInterruptedStudioNodes(project);
+    const node = project.nodes.find((n) => n.kind === 'text_to_image');
+    expect(node.status).toBe('running');
+    expect(node.data.jobId).toBe('job-still-running');
+  });
+
+  it('recoverInterruptedStudioNodes keeps running before jobId is stamped (mid-poll)', () => {
+    let project = createKreaTrellisTemplate({ prompt: 'x' });
+    const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+    project = updateNode(project, mesh.id, {
+      status: 'running',
+      data: {
+        startedAt: '2026-09-11T15:33:56.000Z',
+        completedAt: null,
+        statusMessage: 'Submitting studio_bc_body to mesh API…',
+      },
+    });
+    project = recoverInterruptedStudioNodes(project);
+    expect(project.nodes.find((n) => n.kind === 'image_to_3d').status).toBe('running');
+  });
+
+  it('studioProjectHasInFlightWork survives refresh when React runningById is gone', () => {
+    let project = createKreaTrellisTemplate({ prompt: 'x' });
+    const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+    project = updateNode(project, mesh.id, {
+      status: 'running',
+      data: {
+        startedAt: '2026-09-11T17:00:00.000Z',
+        completedAt: null,
+        statusMessage: 'Generating textured mesh…',
+      },
+    });
+    project = recoverInterruptedStudioNodes(project);
+    expect(studioProjectHasInFlightWork(project)).toBe(true);
+    expect(getStudioInFlightStatusMessage(project)).toMatch(/Generating textured mesh/i);
+  });
+
+  it('studioProjectHasInFlightWork is false when all nodes idle', () => {
+    const project = createKreaTrellisTemplate({ prompt: 'x' });
+    expect(studioProjectHasInFlightWork(project)).toBe(false);
+  });
+
+  it('recoverInterruptedStudioNodes does not clear re-run that still has prior meshUrl', () => {
+    let project = createKreaTrellisTemplate({ prompt: 'x' });
+    const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+    project = updateNode(project, mesh.id, {
+      status: 'running',
+      data: {
+        startedAt: '2026-09-11T16:00:00.000Z',
+        completedAt: null,
+        meshUrl: '/api/v1/system/jobs/old/download',
+        statusMessage: 'Submitting…',
+      },
+    });
+    project = recoverInterruptedStudioNodes(project);
+    expect(project.nodes.find((n) => n.kind === 'image_to_3d').status).toBe('running');
+  });
+
+  it('recoverInterruptedStudioNodes completes stuck running when artifact already finished', () => {
+    let project = createKreaTrellisTemplate({ prompt: 'x' });
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    project = {
+      ...project,
+      nodes: project.nodes.map((n) =>
+        n.id === image.id
+          ? {
+              ...n,
+              status: 'running',
+              data: {
+                ...(n.data || {}),
+                imageUrl: '/api/v1/system/jobs/abc/download',
+                startedAt: '2026-09-11T12:00:00.000Z',
+                completedAt: '2026-09-11T12:01:00.000Z',
+              },
+            }
+          : n,
+      ),
+    };
+    project = recoverInterruptedStudioNodes(project);
     expect(project.nodes.find((n) => n.kind === 'text_to_image').status).toBe('completed');
+  });
+
+  it('formatStudioGarbedTiming shows Started/Completed for clothed preview', () => {
+    const line = formatStudioGarbedTiming({
+      data: {
+        garbedStartedAt: '2026-06-18T20:41:54.127912-04:00',
+        garbedCompletedAt: '2026-06-18T20:42:10.127912-04:00',
+      },
+    });
+    expect(line).toMatch(/Started /);
+    expect(line).toMatch(/Completed /);
+    expect(line).toMatch(/elapsed/);
   });
 
   it('hydrateStudioImageFromTasks fills image from completed task', () => {
@@ -783,7 +884,7 @@ describe('studioGraph', () => {
     };
     const healed = healStudioGraphLayout(project);
     expect(healed.name).toBe('Body and Clothing');
-    expect(healed.nodes.find((n) => n.kind === 'appearance_clothing').label).toBe('Clothing Fit');
+    expect(healed.nodes.find((n) => n.kind === 'appearance_clothing').label).toBe('Clothing Slot Fit');
     expect(healed.nodes.find((n) => n.kind === 'export_asset').label).toBe('Open in Viewport');
     expect(
       healed.edges.some((e) => e.source === clothing.id && e.target === exp.id),

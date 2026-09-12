@@ -7,6 +7,7 @@ import { AudioContext } from "../context/AudioContext"
 import { SceneContext } from "../context/SceneContext"
 
 import { connectWallet } from "../library/mint-utils"
+import ConnectWalletButton from "../components/ConnectWalletButton.jsx"
 
 const opensea_Key = import.meta.env.VITE_OPENSEA_KEY;
 
@@ -45,6 +46,9 @@ function Landing() {
   return (
     <div className={styles.container}>
       <div className={styles.buttonContainer}>
+        <div style={{ width: "100%", display: "flex", justifyContent: "center", marginBottom: 12 }}>
+          <ConnectWalletButton />
+        </div>
         <button className={styles.button} onClick={createCharacter}>
           <img src="./assets/media/btn_create_character.png" />
         </button>

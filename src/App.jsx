@@ -12,6 +12,7 @@ import WorldLibrary from './components/WorldLibrary';
 import CombinedImport from './components/CombinedImport';
 import RenderModeSelector from './components/RenderModeSelector';
 import APIStatus from './components/APIStatus';
+import ConnectWalletButton from './components/ConnectWalletButton.jsx';
 import GLBExport from './components/GLBExport';
 import VRMExport from './components/VRMExport';
 import TextureExtractor from './components/TextureExtractor';
@@ -1150,6 +1151,7 @@ function AppContent() {
             <span className="edition-row">EDITION</span>
           </span>
           <div className="title-api-control">
+            <ConnectWalletButton className="title-wallet-connect" />
             <div
               className="api-status-compact"
               onClick={forceConnectionCheck}

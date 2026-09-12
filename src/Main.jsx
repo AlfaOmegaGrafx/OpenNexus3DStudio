@@ -2,6 +2,8 @@ import React, { Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import App from './App.jsx'
+import { ThirdwebProvider } from 'thirdweb/react'
+import { AccountProvider } from './context/AccountContext.jsx'
 import './App.css'
 
 const IwsdkImmersive = React.lazy(() => import('./pages/IwsdkImmersive.jsx'))
@@ -75,6 +77,8 @@ function IwsdkAgentRedirect() {
 const rootElement = document.getElementById('root')
 const appTree = (
   <React.StrictMode>
+    <ThirdwebProvider>
+    <AccountProvider>
     <BrowserRouter>
       <IwsdkAgentRedirect />
       <Routes>
@@ -113,6 +117,8 @@ const appTree = (
         <Route path="/*" element={<App />} />
       </Routes>
     </BrowserRouter>
+    </AccountProvider>
+    </ThirdwebProvider>
   </React.StrictMode>
 )
 

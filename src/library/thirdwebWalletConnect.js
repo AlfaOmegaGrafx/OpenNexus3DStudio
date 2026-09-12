@@ -3,9 +3,9 @@
  * Prefer this over raw window.ethereum so onboarding can grow into branded wallets.
  */
 
-import { createThirdwebClient } from 'thirdweb'
+import { createOpenNexusThirdwebClient, getP0Chain } from './thirdwebClient.js'
 import { createWallet } from 'thirdweb/wallets'
-import { base, ethereum, polygon } from 'thirdweb/chains'
+import { base, baseSepolia, ethereum, polygon } from 'thirdweb/chains'
 import { ethers6Adapter } from 'thirdweb/adapters/ethers6'
 
 /** @typedef {'metamask' | 'thirdweb-smart' | 'thirdweb-inapp'} ThirdwebWalletKind */
@@ -14,26 +14,19 @@ const CHAIN_BY_NETWORK = {
   ethereum,
   polygon,
   base,
+  'base-sepolia': baseSepolia,
+  baseSepolia,
 }
 
 /**
  * @param {string} [network]
  */
-export function resolveThirdwebChain(network = 'polygon') {
+export function resolveThirdwebChain(network = 'base') {
   const key = String(network || 'polygon').toLowerCase()
   return CHAIN_BY_NETWORK[key] || polygon
 }
 
-/**
- * @returns {import('thirdweb').ThirdwebClient}
- */
-export function createOpenNexusThirdwebClient() {
-  const clientId = import.meta.env.VITE_THIRDWEB_CLIENT_ID
-  if (!clientId) {
-    throw new Error('VITE_THIRDWEB_CLIENT_ID is not set')
-  }
-  return createThirdwebClient({ clientId })
-}
+export { createOpenNexusThirdwebClient } from './thirdwebClient.js'
 
 /**
  * Connect via Thirdweb.
@@ -52,7 +45,7 @@ export function createOpenNexusThirdwebClient() {
  */
 export async function connectWithThirdweb(options = {}) {
   const walletKind = options.walletKind || 'metamask'
-  const network = options.network || 'polygon'
+  const network = options.network || 'base'
   const chain = resolveThirdwebChain(network)
   const client = createOpenNexusThirdwebClient()
 

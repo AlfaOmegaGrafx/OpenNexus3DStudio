@@ -78,7 +78,7 @@ export const STUDIO_NODE_KINDS = Object.freeze({
   },
   appearance_clothing: {
     id: 'appearance_clothing',
-    label: 'Clothing Fit',
+    label: 'Clothing Slot Fit',
     stage: 'rig',
     runnable: true,
     taskType: 'auto-rigging',
@@ -196,9 +196,10 @@ const LEGACY_STUDIO_NODE_LABELS = Object.freeze({
   'Image to 3D': 'Image to 3D Mesh',
   Rig: 'Auto Rigging',
   Wrap: 'Wrap Auto Rig',
-  Clothing: 'Clothing Fit',
+  Clothing: 'Clothing Slot Fit',
+  'Clothing Fit': 'Clothing Slot Fit',
   Viewport: 'Open in Viewport',
-  'Appearance Clothing': 'Clothing Fit',
+  'Appearance Clothing': 'Clothing Slot Fit',
 });
 
 export const STUDIO_GRAPH_LAYOUT = Object.freeze({
@@ -873,6 +874,28 @@ export function formatStudioNodeTiming(node) {
   return parts.join(' • ');
 }
 
+/**
+ * Started/Completed line for Body+Cloth "Generated image" (garbed preview).
+ * @param {object} [imageNode] text_to_image node
+ * @returns {string}
+ */
+export function formatStudioGarbedTiming(imageNode) {
+  const data = imageNode?.data || {};
+  const started = data.garbedStartedAt;
+  const completed = data.garbedCompletedAt;
+  if (!started && !completed) return '';
+  const parts = [];
+  if (started) parts.push(`Started ${formatTaskTimestamp(started)}`);
+  if (completed) parts.push(`Completed ${formatTaskTimestamp(completed)}`);
+  const elapsedMs = getTaskElapsedMs({
+    startedAt: started,
+    createdAt: started,
+    completedAt: completed,
+  });
+  if (elapsedMs != null) parts.push(`${formatTaskDurationMs(elapsedMs)} elapsed`);
+  return parts.join(' • ');
+}
+
 export function updateNode(project, nodeId, patch) {
   return {
     ...project,
@@ -1191,8 +1214,13 @@ export function setTextToImagePromptOptions(project, options) {
 }
 
 /**
- * Clear orphaned `running` statuses left in localStorage when a pipeline was
- * interrupted (refresh / hung poll). Artifacts keep the node `completed`.
+ * Soft-heal orphaned `running` after refresh / hung poll.
+ *
+ * IMPORTANT: `createAndStartTask` only writes `jobId` onto the Studio node when the
+ * API poll finishes — so mid-job refresh usually has `startedAt` + `statusMessage`
+ * but no `jobId` yet. Never clear those, and never auto-complete just because a
+ * previous artifact URL is still on the node (re-runs).
+ *
  * @param {object} project
  */
 export function recoverInterruptedStudioNodes(project) {
@@ -1200,13 +1228,24 @@ export function recoverInterruptedStudioNodes(project) {
   let changed = false;
   const nodes = project.nodes.map((n) => {
     if (n.status !== 'running') return n;
+
+    const hasJobLink =
+      Boolean(n.data?.jobId) ||
+      Boolean(n.data?.garbedJobId) ||
+      (Array.isArray(n.data?.results) && n.data.results.some((r) => r?.jobId));
+    const openClock = Boolean(n.data?.startedAt) && !n.data?.completedAt;
+    const hasStatusMsg = Boolean(String(n.data?.statusMessage || '').trim());
+
+    // Mid-poll hard refresh — keep Running + progress bar.
+    if (hasJobLink || openClock || hasStatusMsg) {
+      return n;
+    }
+
     changed = true;
-    const hasImage =
-      Boolean(n.data?.imageUrl) ||
-      (Array.isArray(n.data?.views) && n.data.views.some((v) => v?.imageUrl));
-    const hasMesh = Boolean(n.data?.meshUrl);
-    const hasClothing = Array.isArray(n.data?.results) && n.data.results.length > 0;
-    if (hasImage || hasMesh || hasClothing) {
+    if (n.kind === 'text_prompt') {
+      return { ...n, status: n.data?.prompt?.trim() ? 'ready' : 'idle' };
+    }
+    if (nodeHasStudioArtifact(n)) {
       const completedAt = n.data?.completedAt || new Date().toISOString();
       return {
         ...n,
@@ -1218,16 +1257,101 @@ export function recoverInterruptedStudioNodes(project) {
         },
       };
     }
-    // Keep job-linked nodes recoverable instead of idle-black-hole.
-    if (n.data?.jobId) {
-      return { ...n, status: 'ready' };
-    }
-    if (n.kind === 'text_prompt') {
-      return { ...n, status: n.data?.prompt?.trim() ? 'ready' : 'idle' };
-    }
     return { ...n, status: 'idle' };
   });
   return changed ? { ...project, nodes } : project;
+}
+
+function taskInFlight(task) {
+  if (!task) return false;
+  const status = String(task.status || '').toLowerCase();
+  const resultStatus = String(task.result?.status || '').toLowerCase();
+  const inflight = new Set([
+    'pending',
+    'queued',
+    'running',
+    'processing',
+    'submitted',
+    'in_progress',
+    'in-progress',
+  ]);
+  return inflight.has(status) || inflight.has(resultStatus);
+}
+
+/**
+ * After heal hydrate, re-attach Running UI for API jobs still in flight
+ * (covers localStorage that was cleared by older recover logic).
+ * @param {object} project
+ * @param {object[]} [tasks]
+ */
+export function restoreInFlightStudioNodes(project, tasks = []) {
+  if (!project?.nodes || !Array.isArray(tasks) || !tasks.length) return project;
+  let next = project;
+  for (const node of project.nodes) {
+    if (node.status === 'running') continue;
+    const jobId =
+      node.data?.jobId ||
+      jobIdFromArtifactUrl(node.data?.imageUrl || node.data?.meshUrl);
+    if (!jobId) continue;
+    const task = findTaskByJobId(tasks, jobId);
+    if (!taskInFlight(task)) continue;
+    next = updateNode(next, node.id, {
+      status: 'running',
+      data: {
+        jobId,
+        completedAt: null,
+        statusMessage:
+          node.data?.statusMessage ||
+          task.statusMessage ||
+          `Job ${jobId} still running…`,
+        ...timingFieldsFromTask(task, {
+          startedAt: node.data?.startedAt,
+          completedAt: null,
+        }),
+      },
+    });
+  }
+  return next;
+}
+
+/**
+ * True when Clothing Studio should show the page progress banner after refresh
+ * (nodes persist `running`; React `runningById` does not).
+ * @param {object} [project]
+ */
+export function studioProjectHasInFlightWork(project) {
+  if (!project?.nodes?.length) return false;
+  return project.nodes.some((n) => {
+    if (n.status === 'running') return true;
+    if (n.kind !== 'appearance_clothing' || !Array.isArray(n.data?.results)) {
+      return false;
+    }
+    return n.data.results.some((r) => {
+      if (!r || r.traitUrl || r.meshUrl) return false;
+      if (String(r.status || '').toLowerCase() === 'running') return true;
+      return Boolean(r.startedAt) && !r.completedAt && Boolean(r.jobId || r.imageJobId || r.meshJobId);
+    });
+  });
+}
+
+/**
+ * Status copy for the sticky Studio banner when React statusById was wiped by refresh.
+ * @param {object} [project]
+ * @returns {string}
+ */
+export function getStudioInFlightStatusMessage(project) {
+  if (!project?.nodes?.length) return 'Pipeline in progress…';
+  const runningNode = project.nodes.find((n) => n.status === 'running');
+  if (runningNode) {
+    const msg = String(runningNode.data?.statusMessage || '').trim();
+    if (msg) return msg;
+    return `${runningNode.label || runningNode.kind} in progress…`;
+  }
+  const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
+  if (clothing && studioProjectHasInFlightWork(project)) {
+    return clothing.data?.statusMessage || 'Clothing generation in progress…';
+  }
+  return 'Pipeline in progress…';
 }
 
 function taskTerminalSuccess(task) {
@@ -1551,6 +1675,26 @@ function fillStudioTimestampsFromTasks(project, tasks = []) {
     });
     if (changed) {
       next = updateNode(next, clothing.id, { data: { results } });
+    }
+  }
+
+  // Body+Cloth clothed preview uses garbedJobId (separate from nude image job).
+  const imageNode = next.nodes.find((n) => n.kind === 'text_to_image');
+  if (imageNode?.data?.garbedJobId) {
+    const garbedTask = findTaskByJobId(tasks, imageNode.data.garbedJobId);
+    if (garbedTask) {
+      const fields = timingFieldsFromTask(garbedTask, {
+        startedAt: imageNode.data.garbedStartedAt,
+        completedAt: imageNode.data.garbedCompletedAt,
+      });
+      if (fields.startedAt || fields.completedAt) {
+        next = updateNode(next, imageNode.id, {
+          data: {
+            ...(fields.startedAt ? { garbedStartedAt: fields.startedAt } : {}),
+            ...(fields.completedAt ? { garbedCompletedAt: fields.completedAt } : {}),
+          },
+        });
+      }
     }
   }
   return next;
@@ -2113,6 +2257,7 @@ export function healStudioWorkspaceChain(project, tasks = [], opts = {}) {
     resolveImageUrl: opts.resolveImageUrl,
   });
   next = recoverInterruptedStudioNodes(next);
+  next = restoreInFlightStudioNodes(next, tasks);
   return next;
 }
 
