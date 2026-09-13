@@ -23,6 +23,7 @@ import {
   hydrateStudioProjectFromTasks,
   healStudioWorkspaceChain,
   getStudioInFlightStatusMessage,
+  getStudioStickyBannerMessage,
   loadWorkspaceStore,
   reconcileStudioChainArtifacts,
   saveWorkspaceStore,
@@ -108,6 +109,8 @@ function StudioPageInner() {
   const activeIdRef = useRef(store.activeId);
   /** When true, in-flight createAndStartTask polls should abort for this workspace. */
   const pipelineCancelRef = useRef({ aborted: false });
+  /** mesh jobId/url already auto-continued into Body+Cloth wrap+clothing */
+  const bodyClothAutoContinueRef = useRef(new Set());
   const deepLinkTemplateAppliedRef = useRef(false);
   const { scrollRef: studioScrollRef, scrollHandlers: studioScrollHandlers } = useDragToScroll({
     axis: 'y',
@@ -122,9 +125,7 @@ function StudioPageInner() {
   const running = Boolean(runningById[activeId]) || projectInFlight;
   const stopping = Boolean(stoppingById[activeId]);
   const statusLine =
-    statusById[activeId] ||
-    (projectInFlight ? getStudioInFlightStatusMessage(project) : '') ||
-    '';
+    getStudioStickyBannerMessage(project, statusById[activeId]) || '';
   const error = errorById[activeId] || null;
 
   useEffect(() => {
@@ -741,7 +742,13 @@ function StudioPageInner() {
           setStatusById((prev) => ({ ...prev, [wsId]: 'Stopped by user' }));
         } else {
           console.error('Studio pipeline failed', err);
-          setErrorById((prev) => ({ ...prev, [wsId]: err?.message || String(err) }));
+          const detail =
+            err?.response?.data?.detail ||
+            err?.response?.data?.message ||
+            err?.message ||
+            String(err);
+          const displayErr = typeof detail === 'string' ? detail : JSON.stringify(detail);
+          setErrorById((prev) => ({ ...prev, [wsId]: displayErr }));
           setStatusById((prev) => ({ ...prev, [wsId]: 'Pipeline failed' }));
         }
       } finally {
@@ -760,6 +767,43 @@ function StudioPageInner() {
       patchWorkspaceProject,
     ],
   );
+
+
+  // Body+Cloth: if mesh finished (incl. after refresh / lost JS await) but wrap
+  // never started, continue template_wrap + clothing once per mesh job.
+  useEffect(() => {
+    if (!isComposableBody || !isConnected || running) return undefined;
+    if (!meshReady || !meshNode) return undefined;
+    const rig = project.nodes.find((n) => n.kind === 'auto_rigging');
+    const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
+    if (!rig || rig.status === 'completed' || rig.status === 'running' || rig.status === 'failed') {
+      return undefined;
+    }
+    if (clothing?.status === 'running' || clothing?.status === 'completed') {
+      return undefined;
+    }
+    if (studioProjectHasInFlightWork(project)) return undefined;
+    const key = String(meshNode.data?.jobId || meshNode.data?.meshUrl || meshNode.id);
+    if (!key || bodyClothAutoContinueRef.current.has(key)) return undefined;
+    bodyClothAutoContinueRef.current.add(key);
+    const t = setTimeout(() => {
+      setStatusById((prev) => ({
+        ...prev,
+        [activeId]: 'Mesh ready — continuing wrap + clothing…',
+      }));
+      void runPipeline('rig');
+    }, 600);
+    return () => clearTimeout(t);
+  }, [
+    isComposableBody,
+    isConnected,
+    running,
+    meshReady,
+    meshNode,
+    project,
+    activeId,
+    runPipeline,
+  ]);
 
   const rerunClothingGarment = useCallback(
     async (accessoryIndex) => {
@@ -831,112 +875,111 @@ function StudioPageInner() {
             <Link to="/" className="studio-page-back">
               ← Viewport
             </Link>
-            <h1>OpenNexus Studio</h1>
+            <h1>Clothing Studio</h1>
             <span className="studio-page-sub">
               Prompt · Canvas · Asset — local DGX via 3DAIGC-API
             </span>
+            <span
+              className={`studio-api-pill ${isConnected ? 'ok' : 'down'}`}
+              title="3DAIGC-API connection"
+            >
+              {isConnected ? 'API connected' : 'API offline'}
+            </span>
           </div>
-          <nav className="studio-page-nav" aria-label="Labs">
-            <Link to={BODY_CLOTH_STUDIO_PATH}>Clothing Studio</Link>
-            <Link to="/xr">XR Lab</Link>
-            <Link to="/companion">AI Companion Studio</Link>
-          </nav>
-        </div>
-        <div className="studio-page-toolbar">
-          <span
-            className={`studio-api-pill ${isConnected ? 'ok' : 'down'}`}
-            title="3DAIGC-API connection"
-          >
-            {isConnected ? 'API connected' : 'API offline'}
-          </span>
-          <div className="studio-page-actions">
-            <div className="studio-view-toggle" role="group" aria-label="View mode">
-              <button
-                type="button"
-                className={viewMode === 'graph' ? 'active' : ''}
-                onClick={() => setViewMode('graph')}
-              >
-                Graph
+          <div className="studio-page-toolbar">
+            <nav className="studio-page-nav" aria-label="Labs">
+              <Link to="/xr">XR Lab</Link>
+              <Link to="/companion">AI Companion Studio</Link>
+            </nav>
+            <div className="studio-page-actions">
+              <div className="studio-view-toggle" role="group" aria-label="View mode">
+                <button
+                  type="button"
+                  className={viewMode === 'graph' ? 'active' : ''}
+                  onClick={() => setViewMode('graph')}
+                >
+                  Graph
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === 'kanban' ? 'active' : ''}
+                  onClick={() => setViewMode('kanban')}
+                >
+                  Kanban
+                </button>
+              </div>
+              <button type="button" className="studio-btn ghost" onClick={handleReset} disabled={running}>
+                Reset template
               </button>
-              <button
-                type="button"
-                className={viewMode === 'kanban' ? 'active' : ''}
-                onClick={() => setViewMode('kanban')}
+              <span className="studio-btn-wrap" title={promptGatedTitle('Generate image')}>
+                <button
+                  type="button"
+                  className="studio-btn"
+                  onClick={() => void runPipeline('image')}
+                  disabled={running || !isConnected || !prompt.trim()}
+                >
+                  {running ? 'Running…' : 'Generate image'}
+                </button>
+              </span>
+              <span
+                className="studio-btn-wrap"
+                title={
+                  running
+                    ? 'Pipeline already running in this workspace'
+                    : !isConnected
+                      ? 'Connect the API (API Status) first'
+                      : imageReady
+                        ? isComposableBody
+                          ? 'Mesh body, then template wrap + clothing fan-out'
+                          : isMultiview
+                            ? 'Send turnaround views to Multiview Image to 3D Mesh'
+                            : 'Send reviewed image to Image to 3D Mesh'
+                        : 'Generate and review an image first'
+                }
               >
-                Kanban
-              </button>
+                <button
+                  type="button"
+                  className="studio-btn"
+                  onClick={() => void runPipeline('mesh')}
+                  disabled={running || !isConnected || !imageReady}
+                >
+                  {isComposableBody ? 'Generate mesh + clothing' : 'Generate mesh'}
+                </button>
+              </span>
+              <span
+                className="studio-btn-wrap"
+                title={
+                  running
+                    ? 'Pipeline already running in this workspace'
+                    : !isConnected
+                      ? 'Connect the API (API Status) first'
+                      : meshReady
+                        ? isComposableBody
+                          ? 'Auto-rig body (template wrap), then clothing fan-out'
+                          : 'Auto-rig the completed mesh'
+                        : 'Generate a mesh first'
+                }
+              >
+                <button
+                  type="button"
+                  className="studio-btn"
+                  onClick={() => void runPipeline('rig')}
+                  disabled={running || !isConnected || !meshReady}
+                >
+                  Auto-rig mesh
+                </button>
+              </span>
+              <span className="studio-btn-wrap" title={promptGatedTitle('Run full pipeline')}>
+                <button
+                  type="button"
+                  className="studio-btn primary"
+                  onClick={() => void runPipeline('full')}
+                  disabled={running || !isConnected || !prompt.trim()}
+                >
+                  {running ? 'Running…' : 'Run full pipeline'}
+                </button>
+              </span>
             </div>
-            <button type="button" className="studio-btn ghost" onClick={handleReset} disabled={running}>
-              Reset template
-            </button>
-            <span className="studio-btn-wrap" title={promptGatedTitle('Generate image')}>
-              <button
-                type="button"
-                className="studio-btn"
-                onClick={() => void runPipeline('image')}
-                disabled={running || !isConnected || !prompt.trim()}
-              >
-                {running ? 'Running…' : 'Generate image'}
-              </button>
-            </span>
-            <span
-              className="studio-btn-wrap"
-              title={
-                running
-                  ? 'Pipeline already running in this workspace'
-                  : !isConnected
-                    ? 'Connect the API (API Status) first'
-                    : imageReady
-                      ? isComposableBody
-                        ? 'Mesh body, then template wrap + clothing fan-out'
-                        : isMultiview
-                          ? 'Send turnaround views to Multiview Image to 3D Mesh'
-                          : 'Send reviewed image to Image to 3D Mesh'
-                      : 'Generate and review an image first'
-              }
-            >
-              <button
-                type="button"
-                className="studio-btn"
-                onClick={() => void runPipeline('mesh')}
-                disabled={running || !isConnected || !imageReady}
-              >
-                {isComposableBody ? 'Generate mesh + clothing' : 'Generate mesh'}
-              </button>
-            </span>
-            <span
-              className="studio-btn-wrap"
-              title={
-                running
-                  ? 'Pipeline already running in this workspace'
-                  : !isConnected
-                    ? 'Connect the API (API Status) first'
-                    : meshReady
-                      ? isComposableBody
-                        ? 'Auto-rig body (template wrap), then clothing fan-out'
-                        : 'Auto-rig the completed mesh'
-                      : 'Generate a mesh first'
-              }
-            >
-              <button
-                type="button"
-                className="studio-btn"
-                onClick={() => void runPipeline('rig')}
-                disabled={running || !isConnected || !meshReady}
-              >
-                Auto-rig mesh
-              </button>
-            </span>
-            <span className="studio-btn-wrap" title={promptGatedTitle('Run full pipeline')}>
-              <button
-                type="button"
-                className="studio-btn primary"
-                onClick={() => void runPipeline('full')}
-                disabled={running || !isConnected || !prompt.trim()}
-              >
-                {running ? 'Running…' : 'Run full pipeline'}
-              </button>
-            </span>
           </div>
         </div>
       </header>

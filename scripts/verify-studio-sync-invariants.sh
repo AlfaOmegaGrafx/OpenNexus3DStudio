@@ -142,6 +142,16 @@ need "src/pages/StudioPage.jsx" 'useDragToScroll' "Studio page imports useDragTo
 need "src/pages/StudioPage.jsx" 'studioScrollRef|studio-page-body' "Studio body drag-scroll wiring"
 need "src/pages/StudioPage.css" 'studio-page-body' "Studio scroll body CSS"
 need "src/pages/StudioPage.css" 'is-drag-scrolling' "Studio drag-scrolling cursor CSS"
+need "src/hooks/useDragToScroll.js" "'canvas'" \
+  "Grab-scroll skips canvas (OrbitControls in Clothing Studio)"
+need "src/hooks/useDragToScroll.js" '\.task-mesh-preview|\.react-flow|\.studio-graph-host' \
+  "Grab-scroll skips mesh preview + React Flow hosts"
+need "src/components/TaskMeshPreview.jsx" 'data-no-drag-scroll' \
+  "TaskMeshPreview opts out of parent grab-scroll"
+need "src/components/studio/StudioGraphView.jsx" 'data-no-drag-scroll' \
+  "Studio graph host opts out of page grab-scroll"
+need "src/components/TaskMeshPreview.css" 'touch-action: none' \
+  "Mesh preview canvas touch-action none for orbit"
 need "src/components/studio/StudioAuthenticatedThumb.jsx" 'Image URL returned HTML|text/html' \
   "Studio thumbs reject SPA HTML"
 need "vite.config.js" 'DEV_API_PROXY_TARGET' "Vite reads DEV_API_PROXY_TARGET"
@@ -169,25 +179,34 @@ need "src/library/studioGraph.js" "meshModel: 'pixal3d_image_to_textured_mesh'" 
 need "src/library/aiModelsCatalog.js" "image_to_textured_mesh: 'pixal3d_image_to_textured_mesh'" \
   "Task Manager image→mesh default is Pixel3D"
 need "src/pages/LoadSimple.jsx" 'useConnectModal' "Load Smart/In-app open Connect modal"
-need "src/pages/StudioPage.jsx" 'studio-page-toolbar' "Studio toolbar: API left, actions right"
-need "src/pages/StudioPage.jsx" 'studio-page-header-main' "Studio header brand+nav row"
+need "src/pages/StudioPage.jsx" 'studio-page-toolbar' "Studio toolbar: nav + actions on the right"
+need "src/pages/StudioPage.jsx" 'studio-page-header-main' "Studio header brand+toolbar row"
+need "src/pages/StudioPage.jsx" '<h1>Clothing Studio</h1>' "Studio page title is Clothing Studio"
 need "src/pages/StudioPage.css" 'studio-page-toolbar' "Studio toolbar CSS present"
-need "src/pages/StudioPage.css" 'justify-content: space-between' "Studio toolbar uses space-between"
+need "src/pages/StudioPage.css" 'studio-page-header-main' "Studio header main row CSS"
 if [[ -f "${ROOT}/src/pages/StudioPage.jsx" ]]; then
   ROOT_JSX="${ROOT}/src/pages/StudioPage.jsx" python3 - <<'PY' || fail=1
 from pathlib import Path
 import os, re
 jsx = Path(os.environ["ROOT_JSX"]).read_text()
-m = re.search(r'className="studio-page-toolbar"[^>]*>(.*?)</div>\s*</header>', jsx, re.S)
-block = m.group(1) if m else ""
-pill = block.find("studio-api-pill")
-actions = block.find("studio-page-actions")
-ok = pill != -1 and actions != -1 and pill < actions and "studio-api-pill" not in block[actions:]
-if ok:
-    print("OK  API pill is left of studio-page-actions (not inside actions)")
+# API pill lives under brand (left); actions live in toolbar (right) — never inside actions.
+brand = re.search(r'className="studio-page-brand"[^>]*>(.*?)</div>\s*<div className="studio-page-toolbar"', jsx, re.S)
+toolbar = re.search(r'className="studio-page-toolbar"[^>]*>(.*?)</div>\s*</div>\s*</header>', jsx, re.S)
+brand_block = brand.group(1) if brand else ""
+toolbar_block = toolbar.group(1) if toolbar else ""
+pill_in_brand = "studio-api-pill" in brand_block
+actions_in_toolbar = "studio-page-actions" in toolbar_block
+pill_in_actions = "studio-api-pill" in (re.search(r'className="studio-page-actions"[^>]*>(.*)', toolbar_block, re.S).group(1) if re.search(r'className="studio-page-actions"', toolbar_block) else "")
+nav_has_clothing_self = bool(re.search(r'className="studio-page-nav"[^>]*>.*?Clothing Studio.*?</nav>', jsx, re.S))
+if pill_in_brand and actions_in_toolbar and not pill_in_actions:
+    print("OK  API pill under brand (left); actions in toolbar (right)")
 else:
-    print("FAIL: API pill must be a direct toolbar child LEFT of studio-page-actions", flush=True)
+    print("FAIL: API pill must be under studio-page-brand LEFT; actions in toolbar RIGHT (not inside actions)", flush=True)
     raise SystemExit(1)
+if nav_has_clothing_self:
+    print("FAIL: Clothing Studio page nav must omit Clothing Studio self-link", flush=True)
+    raise SystemExit(1)
+print("OK  Studio nav omits Clothing Studio self-link")
 PY
 fi
 need "src/App.css" 'title-xr-lab-link:not\(:last-child\)::after' "Main lab links use header-style dividers"
@@ -196,7 +215,7 @@ need "src/pages/StudioPage.css" 'background: #2a2410' "Clothing Studio running b
 forbid "src/pages/StudioPage.css" 'rgba\(240, 180, 41, 0.08\)' \
   "Running status banner must not use translucent amber rgba"
 need "src/App.jsx" 'title-xr-lab-links' "Main title wraps lab links for dividers"
-need "src/pages/StudioPage.jsx" 'BODY_CLOTH_STUDIO_PATH' "Studio nav Clothing Studio uses Body+Cloth path"
+need "src/pages/StudioPage.jsx" 'BODY_CLOTH_STUDIO_PATH' "Studio keeps Body+Cloth path constant"
 forbid "src/library/thirdwebInAppWallet.js" "strategy: 'inApp'" \
   "In-app wallet must not use invalid strategy inApp"
 forbid "src/library/thirdwebSmartWallet.js" "strategy: 'inApp'" \
