@@ -55,6 +55,7 @@ import {
   DEFAULT_CREATURE_TEMPLATE_ID,
   normalizeCreatureTemplateId,
 } from './creaturePipelineCatalog.js';
+import { paidPostJson, getPaymentWallet } from './paidApiClient.js';
 import {
   applyJobTimestampsToTask,
   isApiJobStale,
@@ -542,6 +543,16 @@ export class TaskManager {
       if (result && result.job_id) {
         console.log('Job queued, polling for job_id:', result.job_id);
         this.tasks.get(taskId).job_id = result.job_id;
+
+        // Studio (and others) can stamp jobId onto UI state before the long poll.
+        const onJobQueued = task.options?.onJobQueued;
+        if (typeof onJobQueued === 'function') {
+          try {
+            onJobQueued(result.job_id, { taskId, taskType: task.type });
+          } catch (hookErr) {
+            console.warn('onJobQueued hook failed', hookErr);
+          }
+        }
 
         const pollOptions =
           task.type === 'image-to-3d' ||
@@ -1221,11 +1232,26 @@ export class TaskManager {
         };
 
     try {
-      const response = await axios.post(endpoint, payload, {
-        headers: { 'Content-Type': 'application/json', ...get3daigcAuthHeaders() },
-        timeout: 300000,
-        onUploadProgress: () => this.emitTaskProgress( { progress: imageFileId ? 55 : 10 })
-      });
+      const usePaid = Boolean(options?.requirePayment || options?.payBeforeGenerate || options?.pipeline === 'avatar-from-image');
+      let response;
+      if (usePaid) {
+        if (!getPaymentWallet()) {
+          throw new Error('Connect a wallet (header Connect button) before paid avatar-from-image generate.');
+        }
+        response = await paidPostJson(endpoint, payload, {
+          headers: {
+            "Content-Type": "application/json",
+            ...get3daigcAuthHeaders(),
+            ...(options?.headers || {}),
+          },
+        });
+      } else {
+        response = await axios.post(endpoint, payload, {
+          headers: { 'Content-Type': 'application/json', ...get3daigcAuthHeaders() },
+          timeout: 300000,
+          onUploadProgress: () => this.emitTaskProgress({ progress: imageFileId ? 55 : 10 }),
+        });
+      }
       const data = response.data;
       if (data?.job_id) {
         return { job_id: data.job_id, status: 'queued', message: 'Job queued. Processing...', ...data };
@@ -1694,16 +1720,23 @@ export class TaskManager {
         indeterminate: true,
         status: 'Reusing completed mesh job (no GLB re-download)…',
       });
+      let isCompletedJob = false;
       try {
         const jobStatus = await this.checkJobStatus(meshJobId);
-        meshPath = extractServerMeshPathFromJob(jobStatus);
+        const st = String(jobStatus?.status || '').toLowerCase();
+        isCompletedJob = ['completed', 'success', 'done', 'succeeded'].includes(st);
+        if (isCompletedJob) {
+          meshPath = extractServerMeshPathFromJob(jobStatus);
+        }
       } catch (err) {
         logger.warn('Could not read mesh path from job status', {
           meshJobId,
           error: err?.message || String(err),
         });
       }
-      if (!meshPath) {
+      if (meshPath) {
+        // Direct server mesh path
+      } else if (isCompletedJob) {
         resolvedMeshJobId = meshJobId;
       }
     }
@@ -1819,33 +1852,51 @@ export class TaskManager {
       return response.data;
     } catch (error) {
       const status = error?.response?.status;
-      const detail = JSON.stringify(error?.response?.data || '');
+      const apiDetail =
+        error?.response?.data?.detail ||
+        error?.response?.data?.message ||
+        error?.message ||
+        '';
+      const detailStr = typeof apiDetail === 'string' ? apiDetail : JSON.stringify(apiDetail);
       const unknownMeshJobId =
         Boolean(resolvedMeshJobId) &&
         !modelData &&
         !options?._skipMeshJobIdFallback &&
         (status === 422 ||
-          (status === 400 && /mesh_path|mesh_file_id|mesh_job_id/i.test(detail)));
-      if (!unknownMeshJobId) {
-        throw error;
+          status === 404 ||
+          (status === 400 &&
+            /mesh_path|mesh_file_id|mesh_job_id|Source mesh job/i.test(detailStr)));
+      if (unknownMeshJobId) {
+        try {
+          logger.warn('mesh_job_id not accepted by API; downloading mesh once as fallback', {
+            meshJobId: resolvedMeshJobId,
+            status,
+            detail: detailStr,
+          });
+          const meshFile = await this.fetchJobDownloadBlob(
+            `/api/v1/system/jobs/${resolvedMeshJobId}/download`,
+            'model.glb',
+          );
+          return await this.executeAutoRigging(
+            {
+              ...options,
+              mesh_job_id: undefined,
+              studio_input_mesh_job_id: undefined,
+              _skipMeshJobIdFallback: true,
+            },
+            meshFile,
+          );
+        } catch (fallbackErr) {
+          logger.warn('Mesh fallback download failed', {
+            meshJobId: resolvedMeshJobId,
+            error: fallbackErr?.message,
+          });
+        }
       }
-      logger.warn('mesh_job_id not accepted by API; downloading mesh once as fallback', {
-        meshJobId: resolvedMeshJobId,
-        status,
-      });
-      const meshFile = await this.fetchJobDownloadBlob(
-        `/api/v1/system/jobs/${resolvedMeshJobId}/download`,
-        'model.glb',
-      );
-      return this.executeAutoRigging(
-        {
-          ...options,
-          mesh_job_id: undefined,
-          studio_input_mesh_job_id: undefined,
-          _skipMeshJobIdFallback: true,
-        },
-        meshFile,
-      );
+      if (detailStr && !error.message.includes(detailStr)) {
+        error.message = `${error.message}: ${detailStr}`;
+      }
+      throw error;
     }
   }
 
@@ -2056,6 +2107,8 @@ export class TaskManager {
 
     this.emitTaskProgress({ indeterminate: true, status: 'Generating textured mesh…' });
     const meshJob = await this.executeImageTo3D(prompt, imageFile, {
+      payBeforeGenerate: true,
+      pipeline: 'avatar-from-image',
       ...options,
       model_preference: meshModel,
       use_multiview_mesh: options?.use_multiview_mesh !== false,
@@ -2913,12 +2966,21 @@ export class TaskManager {
       }
       const mapped = taskFromApiJob(jobStatus, existing);
       if (!mapped) continue;
-      if (mapped.status === 'completed' || mapped.status === 'failed') {
+      if (mapped.status === 'completed') {
         mapped.result = this._buildCompletedTaskResult(
           jobStatus,
           jobId,
           mapped.type,
         );
+      } else if (mapped.status === 'failed') {
+        mapped.result = {
+          ...(mapped.result || {}),
+          status: 'failed',
+          error: mapped.error || jobStatus?.error || jobStatus?.error_message || 'Job failed',
+          modelUrl: null,
+          downloadUrl: null,
+          mesh_url: null,
+        };
       }
       const loadUrl = getTaskResultModelUrl(mapped.result);
       console.log(
@@ -3222,5 +3284,6 @@ export class TaskManager {
     }
     this.persistTasks();
     this.eventListeners.clear();
+    this.tasks.clear();
   }
 }

@@ -12,6 +12,15 @@ const DEFAULT_INTERACTIVE_SELECTOR = [
   '[contenteditable="true"]',
   '[role="slider"]',
   '[data-no-drag-scroll]',
+  // Clothing Studio / Task Manager 3D OrbitControls + React Flow pan/node drag
+  'canvas',
+  '.task-mesh-preview',
+  '.task-mesh-preview-canvas',
+  '.react-flow',
+  '.react-flow__pane',
+  '.react-flow__node',
+  '.react-flow__minimap',
+  '.studio-graph-host',
 ].join(', ');
 
 const TEXT_SELECT_TAGS = new Set([

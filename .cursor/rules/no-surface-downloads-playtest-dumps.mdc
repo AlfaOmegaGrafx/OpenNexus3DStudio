@@ -1,0 +1,30 @@
+---
+description: HARD — never dump playtest/QA artifacts to Surface Downloads
+alwaysApply: true
+---
+
+# HARD — No playtest dumps in Surface Downloads / random folders
+
+**User locked 2026-09-12** after Playtest Operator cluttered `%USERPROFILE%\Downloads` with ICT/Body+Cloth scratch (ict-*, pw-*, wrap-cont-verdict.json).
+
+## Never
+
+- Write QA/playtest scripts, JSON, screenshots, or logs to Surface **Downloads** (or any user Downloads folder)
+- Browser-download evidence onto Surface as a “convenient dump”
+- Dump scratch into random non-functional folders on DGX (`/tmp` one-offs OK briefly; durable evidence must be named under playtest-qa)
+
+## Always
+
+- Put Clothing Studio / ICT / Body+Cloth playtest evidence on **DGX only** under:
+
+  `~/playtest-qa/<run-name>/`
+
+  Example: `~/playtest-qa/ict-head-facing/wrap-cont/`
+
+- Cite those DGX paths in findings packs — do not mirror to Surface Downloads
+
+## Related bots
+
+- Playtest Operator (`3592772c-…`)
+- Clothing Studio E2E (`de8ceeeb-…`)
+---

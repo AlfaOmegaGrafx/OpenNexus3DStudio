@@ -21,6 +21,9 @@ describe('TaskManager', () => {
   let taskManager;
 
   beforeEach(() => {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.clear();
+    }
     taskManager = new TaskManager('http://api.example.com');
   });
 

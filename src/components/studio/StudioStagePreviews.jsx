@@ -6,6 +6,7 @@ import {
   getClothingProgress,
   nodeHasStudioArtifact,
   formatStudioNodeTiming,
+  formatStudioGarbedTiming,
 } from '../../library/studioGraph.js';
 import { formatTaskTimestamp } from '../../library/taskPersistence.js';
 
@@ -129,6 +130,9 @@ export default function StudioStagePreviews({
             <h2>Generated image</h2>
             <span>Fully clothed preview (not used for mesh)</span>
           </header>
+          {formatStudioGarbedTiming(imageNode) ? (
+            <p className="studio-node-timing">{formatStudioGarbedTiming(imageNode)}</p>
+          ) : null}
           {garbedImageUrl ? (
             <StudioAuthenticatedThumb
               imageUrl={garbedImageUrl}
@@ -308,7 +312,7 @@ export default function StudioStagePreviews({
                         rows={2}
                         value={editPrompt}
                         disabled={running}
-                        placeholder="e.g. change clothes and accessories"
+                        placeholder="e.g. make this jacket longer / change this accessory color"
                         onChange={(e) =>
                           onClothingEditPromptChange(resolvedIndex, e.target.value)
                         }

@@ -30,6 +30,7 @@ import {
   setHeadJobId,
   setHeadSplatUrl,
   jobIdFromArtifactUrl,
+  nodeHasStudioArtifact,
 } from './studioGraph.js';
 import { get3daigcAuthHeaders } from './taskManager.js';
 import { buildStudioObjectName } from './studioOutputId.js';
@@ -209,6 +210,7 @@ async function runSingleTextToImageView(createAndStartTask, deps, {
   seed,
   viewId,
   studioScope = {},
+  onJobQueued = null,
 }) {
   const negativePrompt = buildTextToImageNegativePrompt(promptOptions);
   const modelParameters = {};
@@ -227,6 +229,7 @@ async function runSingleTextToImageView(createAndStartTask, deps, {
       text_to_image_prompt_options: promptOptions,
       model_parameters: Object.keys(modelParameters).length ? modelParameters : undefined,
       ...studioScope,
+      ...(typeof onJobQueued === 'function' ? { onJobQueued } : {}),
     },
   });
   const jobId = apiResult?.job_id || null;
@@ -342,6 +345,22 @@ export async function runStudioPipeline(project, deps, opts = {}) {
     current = next;
     onProjectChange?.(current);
   };
+  /** Persist API job id as soon as queued so hard refresh keeps the progress bar. */
+  const stampNodeJobQueued = (nodeId) => (jobId) => {
+    if (!jobId || !nodeId) return;
+    emit(
+      updateNode(current, nodeId, {
+        status: 'running',
+        data: {
+          jobId,
+          completedAt: null,
+          statusMessage:
+            current.nodes.find((n) => n.id === nodeId)?.data?.statusMessage ||
+            `Job ${jobId} queued…`,
+        },
+      }),
+    );
+  };
 
   const prompt = getPromptText(current).trim();
   if (!prompt) {
@@ -371,8 +390,32 @@ export async function runStudioPipeline(project, deps, opts = {}) {
   }
 
   const runnable = getRunnablePipelineOrder(current).filter((n) => !skipKinds.has(n.kind));
+  const forceKinds = new Set(opts.forceKinds || []);
 
   for (const node of runnable) {
+    // Body+Cloth resume: skip finished image/mesh stages so wrap can start
+    // without re-queueing. Do not skip clothing/edit/rig (force-rerun paths).
+    if (
+      (node.kind === 'text_to_image' || node.kind === 'image_to_3d') &&
+      node.status === 'completed' &&
+      nodeHasStudioArtifact(node) &&
+      !forceKinds.has(node.kind)
+    ) {
+      if (node.kind === 'image_to_3d') {
+        const jobId = node.data?.jobId || jobIdFromArtifactUrl(node.data?.meshUrl);
+        const task = jobId
+          ? deps.getTask?.(jobId) ||
+            deps.listTasks?.()?.find?.((t) => (t.job_id || t.id) === jobId)
+          : null;
+        if (task && (task.status === 'failed' || task.result?.status === 'failed')) {
+          // Do not skip a failed mesh stage
+        } else {
+          continue;
+        }
+      } else {
+        continue;
+      }
+    }
     if (node.kind === 'image_edit' && until === 'text_to_image') {
       break;
     }
@@ -503,6 +546,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
             seed: null,
             viewId: promptOptions.camera_view || 'front',
             studioScope,
+            onJobQueued: stampNodeJobQueued(node.id),
           });
           emit(
             updateNode(current, node.id, {
@@ -538,6 +582,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
             });
             const garbedComposed = buildTextToImagePrompt(garbedSubject, garbedOpts);
             onStatus?.('Generating fully clothed preview image…');
+            const garbedStartedAt = new Date().toISOString();
             const garbed = await runSingleTextToImageView(createAndStartTask, deps, {
               prompt: garbedComposed,
               promptOptions: garbedOpts,
@@ -546,6 +591,19 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               seed: null,
               viewId: 'front',
               studioScope,
+              onJobQueued: (jobId) => {
+                if (!jobId) return;
+                emit(
+                  updateNode(current, node.id, {
+                    data: {
+                      garbedJobId: jobId,
+                      garbedStartedAt,
+                      garbedCompletedAt: null,
+                      garbedStatusMessage: 'Generating clothed preview…',
+                    },
+                  }),
+                );
+              },
             });
             emit(
               updateNode(current, node.id, {
@@ -555,6 +613,8 @@ export async function runStudioPipeline(project, deps, opts = {}) {
                   garbedTaskId: garbed.taskId,
                   garbedStatusMessage: 'Fully clothed preview (not used for body mesh)',
                   composedGarbedPrompt: garbedComposed,
+                  garbedStartedAt,
+                  garbedCompletedAt: new Date().toISOString(),
                 },
               }),
             );
@@ -635,6 +695,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               max_size: 1024,
             },
             ...studioScope,
+            onJobQueued: stampNodeJobQueued(node.id),
           },
         });
         const jobId = apiResult?.job_id || null;
@@ -773,6 +834,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               reference_image_files: referenceFiles,
               use_multiview_mesh: referenceFiles.length > 0,
               ...studioScope,
+              onJobQueued: stampNodeJobQueued(node.id),
             },
           },
           null,
@@ -850,8 +912,15 @@ export async function runStudioPipeline(project, deps, opts = {}) {
       onStatus?.(`Auto-rigging ${objectName} with ${modelPreference} (${rigMode})…`);
 
       try {
-        const inputMeshJobId =
+        const rawMeshJobId =
           meshNode?.data?.jobId || jobIdFromArtifactUrl(meshUrl) || null;
+        const meshTask = rawMeshJobId
+          ? deps.getTask?.(rawMeshJobId) ||
+            deps.listTasks?.()?.find?.((t) => (t.job_id || t.id) === rawMeshJobId)
+          : null;
+        const meshJobFailed =
+          meshTask && (meshTask.status === 'failed' || meshTask.result?.status === 'failed');
+        const inputMeshJobId = meshJobFailed ? null : rawMeshJobId;
         let meshFile = null;
         if (!inputMeshJobId) {
           meshFile = await fetchImageAsFile(
@@ -942,7 +1011,10 @@ export async function runStudioPipeline(project, deps, opts = {}) {
             type: 'auto-rigging',
             prompt: `Studio auto-rig ${objectName}`,
             imageFile: null,
-            options,
+            options: {
+              ...options,
+              onJobQueued: stampNodeJobQueued(node.id),
+            },
           },
           meshFile,
         );

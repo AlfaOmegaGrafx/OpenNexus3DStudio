@@ -1,0 +1,11 @@
+---
+description: HARD — never guess; research and verify facts before acting or instructing
+alwaysApply: true
+---
+
+# Never guess — research first (HARD)
+
+Mirror of `~/.cursor/rules/never-guess-research-first.mdc`.
+
+**User locked 2026-09-11.** Do not invent UI paths, status, or instructions. Check live evidence (code, config, logs, user screenshots, current product strings/docs) and cite it before acting. If unverified: say you don’t know yet — never guess.
+---

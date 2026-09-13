@@ -21,6 +21,7 @@ import {
   recoverInterruptedStudioNodes,
   studioProjectHasInFlightWork,
   getStudioInFlightStatusMessage,
+  getStudioStickyBannerMessage,
   hydrateStudioImageFromTasks,
   hydrateStudioClothingFromTasks,
   hydrateStudioProjectFromTasks,
@@ -352,6 +353,27 @@ describe('studioGraph', () => {
     project = recoverInterruptedStudioNodes(project);
     expect(studioProjectHasInFlightWork(project)).toBe(true);
     expect(getStudioInFlightStatusMessage(project)).toMatch(/Generating textured mesh/i);
+  });
+
+
+  it('sticky banner prefers in-flight wrap node over stale Image→3D statusById', () => {
+    let project = createKreaComposableAvatarBodyTemplate({ prompt: 'x' });
+    const rig = project.nodes.find((n) => n.kind === 'auto_rigging');
+    project = updateNode(project, rig.id, {
+      status: 'running',
+      data: {
+        startedAt: '2026-09-12T08:27:28.000Z',
+        completedAt: null,
+        statusMessage: 'Auto-rigging studio_bc_body with unirig_auto_rig (template_wrap)…',
+      },
+    });
+    expect(studioProjectHasInFlightWork(project)).toBe(true);
+    expect(
+      getStudioStickyBannerMessage(
+        project,
+        'Building Standard Image to Textured 3D Mesh mesh…',
+      ),
+    ).toMatch(/template_wrap|Auto-rigging/i);
   });
 
   it('studioProjectHasInFlightWork is false when all nodes idle', () => {
@@ -1300,5 +1322,25 @@ describe('studioGraph', () => {
     expect(clothingAfter).toBeTruthy();
     expect(clothingAfter.data.results[0].traitUrl).toBe('/vest.glb');
     expect(restored.nodes.find((n) => n.kind === 'image_to_3d').data.meshUrl).toContain('body');
+  });
+
+  it('hydrateStudioProjectFromTasks ignores failed image-to-3d tasks and does not mark mesh completed', () => {
+    let project = createKreaTrellisTemplate({ prompt: 'test runner', projectName: 'Runner' });
+    const failedTask = {
+      id: 'task_failed_mesh',
+      job_id: 'job_failed_123',
+      type: 'image-to-3d',
+      status: 'failed',
+      error: 'CUDA out of memory',
+      result: {
+        status: 'failed',
+        error: 'CUDA out of memory',
+        modelUrl: '/api/v1/system/jobs/job_failed_123/download',
+      },
+    };
+    const hydrated = hydrateStudioProjectFromTasks(project, [failedTask]);
+    const meshNode = hydrated.nodes.find((n) => n.kind === 'image_to_3d');
+    expect(meshNode.status).not.toBe('completed');
+    expect(meshNode.data.meshUrl).toBeFalsy();
   });
 });

@@ -106,7 +106,7 @@ function StudioGraphViewInner({
   }, [project?.id, project?.templateId, project?.name, fitView]);
 
   return (
-    <div className="studio-graph-host">
+    <div className="studio-graph-host" data-no-drag-scroll>
       <ReactFlow
         nodes={nodes}
         edges={edges}

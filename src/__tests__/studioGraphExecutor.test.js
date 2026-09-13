@@ -8,6 +8,7 @@ import {
   setEditPrompt,
   setClothingText,
   setClothingEditPrompt,
+  updateNode,
 } from '../library/studioGraph.js';
 import { runStudioPipeline, fetchImageAsFile } from '../library/studioGraphExecutor.js';
 
@@ -242,6 +243,52 @@ describe('studioGraphExecutor', () => {
     );
     expect(createAndStartTask).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
+  });
+
+
+  it('skips completed mesh and continues to auto_rigging for Body+Cloth resume', async () => {
+    const project = createKreaComposableAvatarBodyTemplate({ prompt: 'athlete in briefs' });
+    const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+    const withMesh = updateNode(project, mesh.id, {
+      status: 'completed',
+      data: {
+        jobId: 'job-mesh-done',
+        meshUrl: '/api/v1/system/jobs/job-mesh-done/download',
+        completedAt: '2026-09-12T12:00:00.000Z',
+      },
+    });
+    const createAndStartTask = vi.fn(async (taskData) => {
+      if (taskData.type === 'image-to-3d') {
+        throw new Error('should not re-queue mesh');
+      }
+      if (taskData.type === 'auto-rigging') {
+        return {
+          job_id: 'job-wrap',
+          status: 'completed',
+          result: {
+            feature: 'template_wrap',
+            mesh_url: '/api/v1/system/jobs/job-wrap/download',
+          },
+        };
+      }
+      if (taskData.type === 'text-to-image' || taskData.type?.includes('image')) {
+        return {
+          job_id: 'job-cloth',
+          status: 'completed',
+          result: { image_url: '/api/v1/system/jobs/job-cloth/download' },
+        };
+      }
+      return { job_id: 'job-x', status: 'completed', result: {} };
+    });
+    const next = await runStudioPipeline(
+      withMesh,
+      { createAndStartTask, apiEndpoint: '/__dev_dgx_proxy', onProjectChange: () => {} },
+      { skipKinds: ['text_to_image'], skipArc2AvatarHead: true },
+    );
+    expect(createAndStartTask.mock.calls.some((c) => c[0]?.type === 'image-to-3d')).toBe(false);
+    expect(createAndStartTask.mock.calls.some((c) => c[0]?.type === 'auto-rigging')).toBe(true);
+    const rig = next.nodes.find((n) => n.kind === 'auto_rigging');
+    expect(rig.status).toBe('completed');
   });
 
   it('runStudioPipeline continues to auto_rigging after mesh', async () => {

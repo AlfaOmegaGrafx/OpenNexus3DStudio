@@ -13,13 +13,25 @@ const STATUS_CLASS = {
   failed: 'studio-status-failed',
 };
 
+/** Keep long studio object tokens from blowing out the card. */
+function shortenStatusMessage(message) {
+  const raw = String(message || '').trim();
+  if (!raw) return '';
+  return raw.replace(/\b([A-Za-z0-9]+(?:_[A-Za-z0-9]+){3,})\b/g, (token) => {
+    if (token.length <= 36) return token;
+    return `${token.slice(0, 16)}…${token.slice(-12)}`;
+  });
+}
+
 function StudioFlowNode({ data }) {
   const status = data?.status || 'idle';
   const displayStatus = data?.displayStatus || status;
   const kind = data?.kind;
   const payload = data?.payload || {};
-  const apiEndpoint = data?.apiEndpoint || '/__dev_dgx_proxy';
+  const apiEndpoint =
+    data?.apiEndpoint || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
   const statusMessage = payload.statusMessage || data?.statusMessage || '';
+  const statusMessageShort = shortenStatusMessage(statusMessage);
   const clothingProgress = data?.clothingProgress;
   const hasArtifact = nodeHasStudioArtifact({
     kind,
@@ -59,20 +71,28 @@ function StudioFlowNode({ data }) {
           <>
             <span className="studio-running-dot" aria-hidden />
             Running
-            {statusMessage ? ` · ${statusMessage}` : ''}
+            {statusMessageShort ? (
+              <span className="studio-flow-node-status-msg" title={statusMessage}>
+                {` · ${statusMessageShort}`}
+              </span>
+            ) : null}
           </>
         ) : (
           <>
             {statusLabel}
-            {statusMessage && displayStatus !== 'completed' && displayStatus !== 'partial'
-              ? ` · ${statusMessage}`
-              : ''}
+            {statusMessageShort &&
+            displayStatus !== 'completed' &&
+            displayStatus !== 'partial' ? (
+              <span className="studio-flow-node-status-msg" title={statusMessage}>
+                {` · ${statusMessageShort}`}
+              </span>
+            ) : null}
           </>
         )}
       </div>
       {timingLine ? <div className="studio-node-timing">{timingLine}</div> : null}
 
-      {status === 'running' ? (
+      {status === 'running' || displayStatus === 'running' ? (
         <div className="studio-flow-node-progress" role="progressbar" aria-valuetext="Job running">
           <div className="studio-flow-node-progress-bar" />
         </div>

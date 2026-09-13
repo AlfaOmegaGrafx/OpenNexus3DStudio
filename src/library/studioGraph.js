@@ -1355,6 +1355,20 @@ export function getStudioInFlightStatusMessage(project) {
   return 'Pipeline in progress…';
 }
 
+/**
+ * Sticky Clothing Studio banner: prefer the real in-flight node over a stale
+ * React statusById left over from Image→3D polling.
+ * @param {object} [project]
+ * @param {string} [liveStatus]
+ * @returns {string}
+ */
+export function getStudioStickyBannerMessage(project, liveStatus) {
+  if (studioProjectHasInFlightWork(project)) {
+    return getStudioInFlightStatusMessage(project);
+  }
+  return String(liveStatus || '').trim();
+}
+
 function taskTerminalSuccess(task) {
   if (!task) return false;
   const status = String(task.status || '').toLowerCase();
@@ -1592,7 +1606,7 @@ function pickTaskByObjectName(
 }
 
 function meshUrlFromTask(task) {
-  if (!task) return null;
+  if (!task || !taskTerminalSuccess(task)) return null;
   const result = task.result || task;
   return (
     result.mesh_url ||

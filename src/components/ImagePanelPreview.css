@@ -85,10 +85,13 @@
   min-height: var(--expand-modal-image-preview-min-height);
 }
 
-.image-panel-preview-modal-frame img {
+.image-panel-preview-modal-frame img,
+.image-panel-preview-expanded {
   display: block;
   max-width: 100%;
   max-height: var(--expand-modal-image-preview-max-height);
+  width: auto;
+  height: auto;
   object-fit: contain;
   border-radius: 4px;
 }

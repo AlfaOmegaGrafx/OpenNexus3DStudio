@@ -166,15 +166,6 @@
   margin-bottom: 10px;
   background-color: #1e2530;
 }
-
-button.arrow-button {
-  appearance: none;
-  border: none;
-  font: inherit;
-  color: inherit;
-  padding: 0;
-  cursor: pointer;
-}
 .left-button {
   background: url('./ui/backButton_small.png');
   background-position: center;

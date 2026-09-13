@@ -113,7 +113,9 @@ export default function TaskMeshPreview({
     <div
       ref={hostRef}
       className={`task-mesh-preview ${className}`.trim()}
+      data-no-drag-scroll
       onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
     >
       {(label || boneToggle) && (
         <div className="task-mesh-preview-toolbar">

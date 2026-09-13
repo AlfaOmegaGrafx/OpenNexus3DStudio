@@ -44,6 +44,9 @@
   overflow: hidden;
   background: #2a2a2e;
   position: relative;
+  /* OrbitControls — do not let Studio page grab-scroll / pan-y steal the pointer */
+  touch-action: none;
+  cursor: grab;
 }
 
 .task-mesh-preview.studio-stage-preview-viewer .task-mesh-preview-canvas {
@@ -54,6 +57,8 @@
   display: block;
   width: 100% !important;
   height: 100% !important;
+  touch-action: none;
+  cursor: grab;
 }
 
 .task-mesh-preview-fallback {
