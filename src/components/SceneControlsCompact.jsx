@@ -58,6 +58,7 @@ const SceneControlsCompact = ({
   const [autoTone, setAutoToneState] = useState(false);
   const [toneMapping, setToneMappingState] = useState('ACES');
   const [exposure, setExposureState] = useState(1.0);
+  const [backgroundVisible, setBackgroundVisible] = useState(true);
   const xrControlsRef = useRef(null);
   const { scrollRef, scrollHandlers } = useDragToScroll({
     axis: 'x',
@@ -72,6 +73,27 @@ const SceneControlsCompact = ({
     setExposure(1.0);
     setExposureState(1.0);
   }, [isInitialized, setLightIntensity, setExposure]);
+
+  // Keep Tools rail + scene-controls background buttons in lockstep.
+  useEffect(() => {
+    if (!sceneManager?.on) return undefined;
+    const syncBackground = (data) => {
+      const visible =
+        data && typeof data.visible === 'boolean'
+          ? data.visible
+          : sceneManager.isViewportBackgroundVisible?.() !== false;
+      setBackgroundVisible(visible);
+    };
+    syncBackground();
+    sceneManager.on('viewportBackgroundVisibilityChanged', syncBackground);
+    return () => sceneManager.off('viewportBackgroundVisibilityChanged', syncBackground);
+  }, [sceneManager]);
+
+  const handleToggleViewportBackground = () => {
+    if (!sceneManager?.setViewportBackgroundVisible) return;
+    const next = !(sceneManager.isViewportBackgroundVisible?.() !== false);
+    sceneManager.setViewportBackgroundVisible(next);
+  };
 
   const handleRenderModeChange = (mode) => {
     console.log(`🎨 Render mode changed to: ${mode}`);
@@ -496,6 +518,15 @@ const SceneControlsCompact = ({
           title="Fullscreen"
         >
           🖥️
+        </button>
+        <button
+          type="button"
+          className={`control-button ${!backgroundVisible ? 'active' : ''}`}
+          onClick={handleToggleViewportBackground}
+          data-testid="scene-toggle-viewport-background"
+          title={backgroundVisible ? 'Turn off viewport background' : 'Turn on viewport background'}
+        >
+          {backgroundVisible ? '🌄' : '⬛'}
         </button>
       </div>
 

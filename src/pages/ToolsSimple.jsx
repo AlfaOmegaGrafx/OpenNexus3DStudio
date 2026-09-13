@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChromePicker } from 'react-color';
 import { useScene } from '../context/SceneContext';
 import { useCore3D } from '../context/Core3DContext';
 import { bootstrapLootCharacter, resolveLootModelsManifestUrl } from '../library/lootAssetsConfig';
+import colorPickerIcon from '../images/color-palette.png';
 import backButtonIcon from '/ui/backButton_white.png';
 import styles from './Tools.module.css';
 
@@ -41,6 +43,63 @@ const ToolsSimple = ({ onNavigate }) => {
   });
 
   const [isExporting, setIsExporting] = useState(false);
+  const [backgroundVisible, setBackgroundVisible] = useState(() =>
+    sceneManager?.isViewportBackgroundVisible?.() !== false,
+  );
+  const [solidBgColor, setSolidBgColor] = useState(
+    () => sceneManager?.getViewportSolidBackgroundColor?.() || '#1a1a1a',
+  );
+  const [colorPickerOpen, setColorPickerOpen] = useState(false);
+  const colorPickerRef = useRef(null);
+
+  useEffect(() => {
+    if (!colorPickerOpen) return undefined;
+    const onDocDown = (event) => {
+      if (colorPickerRef.current && !colorPickerRef.current.contains(event.target)) {
+        setColorPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [colorPickerOpen]);
+
+  // Keep side-panel Tools + scene-controls Tools background buttons in lockstep.
+  useEffect(() => {
+    if (!sceneManager?.on) return undefined;
+    const syncBackground = (data) => {
+      const visible =
+        data && typeof data.visible === 'boolean'
+          ? data.visible
+          : sceneManager.isViewportBackgroundVisible?.() !== false;
+      setBackgroundVisible(visible);
+      if (visible) setColorPickerOpen(false);
+    };
+    const syncColor = (data) => {
+      if (data?.color) setSolidBgColor(data.color);
+    };
+    syncBackground();
+    setSolidBgColor(sceneManager.getViewportSolidBackgroundColor?.() || '#1a1a1a');
+    sceneManager.on('viewportBackgroundVisibilityChanged', syncBackground);
+    sceneManager.on('viewportSolidBackgroundColorChanged', syncColor);
+    return () => {
+      sceneManager.off('viewportBackgroundVisibilityChanged', syncBackground);
+      sceneManager.off('viewportSolidBackgroundColorChanged', syncColor);
+    };
+  }, [sceneManager]);
+
+  const handleToggleViewportBackground = () => {
+    if (!sceneManager?.setViewportBackgroundVisible) {
+      alert('Viewport is not ready yet');
+      return;
+    }
+    const next = !(sceneManager.isViewportBackgroundVisible?.() !== false);
+    sceneManager.setViewportBackgroundVisible(next);
+  };
+
+  const handleSolidBgColorChange = (color) => {
+    const hex = color?.hex || solidBgColor;
+    sceneManager?.setViewportSolidBackgroundColor?.(hex);
+  };
 
   // Handle export with selected options
   const handleExport = async () => {
@@ -326,6 +385,64 @@ const ToolsSimple = ({ onNavigate }) => {
       </div>
 
       <div className={styles.content}>
+        {/* Viewport */}
+        <div className={styles.section}>
+          <h3 className={styles.sectionTitle}>Viewport</h3>
+          <div className={styles.viewportBgRow}>
+            <button
+              type="button"
+              onClick={handleToggleViewportBackground}
+              className={`${styles.button} ${styles.vrmButton} ${styles.viewportBgToggle}`}
+              data-testid="tools-toggle-viewport-background"
+              title={
+                backgroundVisible
+                  ? 'Hide the sky background in the 3D viewport'
+                  : 'Show the sky background in the 3D viewport'
+              }
+            >
+              {backgroundVisible ? 'Turn off background' : 'Turn on background'}
+            </button>
+            <div className={styles.viewportColorWrap} ref={colorPickerRef}>
+              <button
+                type="button"
+                className={styles.viewportColorBtn}
+                disabled={backgroundVisible}
+                aria-expanded={colorPickerOpen && !backgroundVisible}
+                data-testid="tools-viewport-background-color"
+                title={
+                  backgroundVisible
+                    ? 'Turn off the sky background to pick a solid color'
+                    : 'Background color'
+                }
+                onClick={() => {
+                  if (backgroundVisible) return;
+                  setColorPickerOpen((open) => !open);
+                }}
+              >
+                <img
+                  className={styles.viewportColorBtnImg}
+                  src={colorPickerIcon}
+                  alt=""
+                />
+                <span
+                  className={styles.viewportColorSwatch}
+                  style={{ backgroundColor: solidBgColor }}
+                  aria-hidden
+                />
+              </button>
+              {colorPickerOpen && !backgroundVisible ? (
+                <div className={styles.viewportColorPanel}>
+                  <ChromePicker
+                    color={solidBgColor}
+                    onChange={handleSolidBgColorChange}
+                    disableAlpha
+                  />
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
         {/* Export Configuration Section */}
         <div className={styles.section}>
           <h3 className={styles.sectionTitle}>Export Configuration</h3>

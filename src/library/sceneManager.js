@@ -138,7 +138,8 @@ export function loadSkyBackgroundTexture() {
         (texture) => {
           texture.mapping = THREE.EquirectangularReflectionMapping;
           texture.colorSpace = THREE.SRGBColorSpace;
-          texture.flipY = false;
+          // Equirect JPG is authored upright; Three's default-false path showed the sky inverted.
+          texture.flipY = true;
           texture.needsUpdate = true;
           resolve(texture);
         },
@@ -261,6 +262,10 @@ export class SceneManager {
     this.originalXRSetSession = null; // Original setSession function for restoration
     this.originalSceneBackground = undefined; // Original scene background for AR pass-through restoration
     this.preXRBackgroundSnapshot = null; // Full snapshot of background state before XR (for exact restoration)
+    /** Desktop/viewer sky image visibility (Tools panel). AR pass-through still forces null. */
+    this.viewportBackgroundVisible = true;
+    /** Solid clear color when sky texture is off (CSS hex). */
+    this.viewportSolidBackgroundColor = '#1a1a1a';
     this.originalClearColor = undefined; // Original renderer clear color for AR pass-through restoration
     this.originalClearAlpha = undefined; // Original renderer clear alpha for AR pass-through restoration
     
@@ -1772,11 +1777,124 @@ export class SceneManager {
       this.scene.background = null;
       this.scene.environment = texture;
       console.log('📱 AR active: sky texture loaded, background suppressed (pass-through).');
+    } else if (this.viewportBackgroundVisible === false) {
+      this.scene.background = null;
+      if (this.renderer) {
+        this.renderer.setClearColor(this._viewportSolidClearHex(), 1);
+      }
+      console.log('🖼️ Viewport background hidden (Tools toggle).');
     } else {
       this.scene.background = texture;
     }
 
     console.log('✅ Sky background texture loaded and set:', texture);
+  }
+
+  /**
+   * @returns {number} THREE-compatible hex int for solid clear color
+   */
+  _viewportSolidClearHex() {
+    const raw = (this.viewportSolidBackgroundColor || '#1a1a1a').replace('#', '');
+    const n = Number.parseInt(raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw, 16);
+    return Number.isFinite(n) ? n : 0x1a1a1a;
+  }
+
+  /**
+   * Whether the equirectangular sky / clear backdrop is shown in the desktop viewport.
+   * @returns {boolean}
+   */
+  isViewportBackgroundVisible() {
+    return this.viewportBackgroundVisible !== false;
+  }
+
+  /**
+   * Solid backdrop color used when sky texture is off.
+   * @returns {string} CSS hex e.g. #1a1a1a
+   */
+  getViewportSolidBackgroundColor() {
+    return this.viewportSolidBackgroundColor || '#1a1a1a';
+  }
+
+  /**
+   * Set solid backdrop color (applies immediately if texture is off).
+   * @param {string} cssHex
+   * @returns {string}
+   */
+  setViewportSolidBackgroundColor(cssHex) {
+    const hex = typeof cssHex === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(cssHex.trim())
+      ? cssHex.trim()
+      : '#1a1a1a';
+    this.viewportSolidBackgroundColor = hex;
+    if (this.scene && this.viewportBackgroundVisible === false && this.renderer) {
+      const isPresenting = !!this.renderer?.xr?.isPresenting;
+      const blendMode = this.xrSession?.environmentBlendMode;
+      const isAR =
+        isPresenting &&
+        (blendMode === 'alpha-blend' ||
+          blendMode === 'additive' ||
+          this.xrSession?.mode === 'immersive-ar' ||
+          this.xrMode === 'ar');
+      if (!isAR) {
+        this.scene.background = null;
+        this.renderer.setClearColor(this._viewportSolidClearHex(), 1);
+      }
+    }
+    this.emit('viewportSolidBackgroundColorChanged', { color: hex });
+    return hex;
+  }
+
+  /**
+   * Show or hide the viewport sky background (Tools panel).
+   * Does not dispose the sky texture — restore is instant. XR AR pass-through still wins while presenting.
+   * @param {boolean} visible
+   * @returns {boolean}
+   */
+  setViewportBackgroundVisible(visible) {
+    this.viewportBackgroundVisible = Boolean(visible);
+    if (!this.scene) return this.viewportBackgroundVisible;
+
+    const isPresenting = !!this.renderer?.xr?.isPresenting;
+    const blendMode = this.xrSession?.environmentBlendMode;
+    const isAR =
+      isPresenting &&
+      (blendMode === 'alpha-blend' ||
+        blendMode === 'additive' ||
+        this.xrSession?.mode === 'immersive-ar' ||
+        this.xrMode === 'ar');
+
+    if (isAR) {
+      this.scene.background = null;
+      this.emit('viewportBackgroundVisibilityChanged', {
+        visible: this.viewportBackgroundVisible,
+      });
+      return this.viewportBackgroundVisible;
+    }
+
+    if (this.viewportBackgroundVisible) {
+      const stored = this.originalSceneBackground;
+      if (stored instanceof THREE.Texture) {
+        this.configureSceneBackgroundTexture(stored);
+        this.scene.background = stored;
+      } else if (stored instanceof THREE.Color) {
+        this.scene.background = stored.clone();
+      } else if (this.originalClearColor != null && this.renderer) {
+        this.scene.background = new THREE.Color(this.originalClearColor);
+        this.renderer.setClearColor(this.originalClearColor, 1);
+      } else {
+        this.scene.background = new THREE.Color(SKY_FALLBACK_COLOR);
+        this.renderer?.setClearColor(SKY_FALLBACK_COLOR, 1);
+      }
+      if (this.vrSkybox) this.vrSkybox.visible = true;
+    } else {
+      this.scene.background = null;
+      this.renderer?.setClearColor(this._viewportSolidClearHex(), 1);
+      if (this.vrSkybox) this.vrSkybox.visible = false;
+    }
+
+    this.emit('viewportBackgroundVisibilityChanged', {
+      visible: this.viewportBackgroundVisible,
+    });
+    return this.viewportBackgroundVisible;
   }
 
   /**
@@ -1787,7 +1905,8 @@ export class SceneManager {
     if (!texture || !(texture instanceof THREE.Texture)) return;
     texture.mapping = THREE.EquirectangularReflectionMapping;
     texture.colorSpace = THREE.SRGBColorSpace;
-    texture.flipY = false;
+    // Match authored orientation of /assets/backgrounds/background4.jpg (was upside-down with false).
+    texture.flipY = true;
     texture.needsUpdate = true;
   }
 
@@ -7064,7 +7183,7 @@ export class SceneManager {
               // Ensure texture is properly configured for XR rendering
               this.scene.background.mapping = THREE.EquirectangularReflectionMapping;
               this.scene.background.colorSpace = THREE.SRGBColorSpace;
-              this.scene.background.flipY = false;
+              this.scene.background.flipY = true;
               this.scene.background.needsUpdate = true; // Force texture update
               
               console.log('✅ VR: Background texture image is loaded and configured:', {

@@ -127,6 +127,82 @@
   border-bottom: 1px solid #3a3a3a;
 }
 
+.viewportBgRow {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.viewportBgToggle {
+  width: auto !important;
+  flex: 0 0 auto;
+  max-width: none;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+}
+
+.viewportColorWrap {
+  position: relative;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.viewportColorBtn {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid #555;
+  background: rgba(5, 11, 14, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.viewportColorBtn:hover:not(:disabled) {
+  border-color: #888;
+  background: rgba(20, 28, 34, 0.95);
+}
+
+.viewportColorBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.viewportColorBtnImg {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.viewportColorSwatch {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+}
+
+.viewportColorPanel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
 .buttonGrid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

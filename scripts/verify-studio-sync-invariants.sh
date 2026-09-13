@@ -136,8 +136,12 @@ need "src/components/TaskManager.jsx" 'completedNestedScrollHandlers|stopPropaga
 need "src/components/TaskManager.jsx" 'TaskMeshPreview' "Completed tasks mount mesh preview"
 need "src/components/TaskManager.jsx" 'TaskImagePreview|ImagePanelPreview' "Completed image preview path"
 need "src/components/TaskMeshPreview.jsx" 'Mesh URL returned HTML' "Mesh preview rejects SPA HTML"
-need "src/components/TaskMeshPreview.jsx" 'markVisible|nearest overflow' \
+need "src/components/TaskMeshPreview.jsx" 'markVisible|nearest overflow|findNearestOverflowRoot' \
   "TaskMeshPreview visibility fallback (no stuck Waiting)"
+need "src/components/TaskMeshPreview.jsx" 'MAX_LIVE_TASK_MESH_PREVIEWS' \
+  "TaskMeshPreview caps concurrent WebGL contexts"
+forbid "src/components/TaskMeshPreview.jsx" 'setTimeout\(markVisible,\s*1200\)' \
+  "TaskMeshPreview must not force-all-visible after 1.2s (WebGL context storm)"
 need "src/pages/StudioPage.jsx" 'useDragToScroll' "Studio page imports useDragToScroll"
 need "src/pages/StudioPage.jsx" 'studioScrollRef|studio-page-body' "Studio body drag-scroll wiring"
 need "src/pages/StudioPage.css" 'studio-page-body' "Studio scroll body CSS"
@@ -249,6 +253,42 @@ forbid "src/library/textToImagePromptOptions.js" "label: 'White'" \
   "Ethnicity chip must be European not White"
 forbid "src/library/studioGraph.js" "label: 'Krea → TRELLIS" \
   "Studio templates must stay generic (no Krea → TRELLIS labels)"
+
+# --- Viewport / Tools UI (2026-09-13 user lock) ---
+need "src/App.css" 'appearance-btn-emoji' "Appearance deep-purple glyph class"
+need "src/components/App.css" 'appearance-btn-emoji' "Appearance glyph class twin App.css"
+need "src/App.jsx" 'appearance-btn-emoji' "Appearance button uses purple glyph class"
+need "src/App.css" 'hue-rotate\(262deg\)' "Appearance glyph deep-purple filter"
+forbid "src/components/SceneControlsCompact.jsx" 'Focus on Face[\s\S]{0,120}appearance-btn-emoji' \
+  "Focus on Face must not use Appearance purple glyph class"
+need "src/components/SceneControlsCompact.jsx" 'viewportBackgroundVisibilityChanged' \
+  "Scene-controls Tools listens for background visibility sync"
+need "src/pages/ToolsSimple.jsx" 'viewportBackgroundVisibilityChanged' \
+  "Side Tools listens for background visibility sync"
+need "src/pages/ToolsSimple.jsx" 'viewportColorSwatch' "Tools color wheel keeps corner swatch"
+need "src/pages/Tools.module.css" 'viewportColorSwatch' "Tools color swatch CSS present"
+need "src/library/sceneManager.js" 'configureSceneBackgroundTexture' "Sky background configure helper"
+# Equirect sky must stay upright (flipY true) for desktop scene.background
+if [[ -f "${ROOT}/src/library/sceneManager.js" ]]; then
+  ROOT_SM="${ROOT}/src/library/sceneManager.js" python3 - <<'PY' || fail=1
+from pathlib import Path
+import os, re
+text = Path(os.environ["ROOT_SM"]).read_text()
+# Prefer the configure helper body
+m = re.search(
+    r"configureSceneBackgroundTexture\s*\([^)]*\)\s*\{(.{0,400})\}",
+    text,
+    re.S,
+)
+block = m.group(1) if m else ""
+ok = "flipY = true" in block or "flipY=true" in block
+if ok:
+    print("OK  Sky configureSceneBackgroundTexture flipY true (upright)")
+else:
+    print("FAIL: configureSceneBackgroundTexture must set flipY = true", flush=True)
+    raise SystemExit(1)
+PY
+fi
 
 # --- API cancel route (DGX API tree; warn-only if missing checkout) ---
 API_SYSTEM="${API_SYSTEM:-${HOME}/3DAIGC-API/api/routers/system.py}"

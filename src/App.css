@@ -2683,6 +2683,15 @@ button,
   flex-shrink: 0;
 }
 
+/* Deep purple Character Appearance glyph; contrasts vs blue selected highlight */
+.appearance-btn-emoji {
+  display: inline-block;
+  line-height: inherit;
+  font-size: 1em;
+  /* Color emojis ignore CSS color; recolor the glyph only via filter (~#5b21b6). */
+  filter: brightness(0) saturate(100%) invert(17%) sepia(80%) saturate(4200%) hue-rotate(262deg) brightness(88%) contrast(115%);
+}
+
 /* OpenNexus3DStudio Overlay Styles */
 .opennexus-overlay {
   position: absolute;

@@ -1418,7 +1418,7 @@ function AppContent() {
                 }}
                 title="Character Appearance"
               >
-                👤
+                <span className="appearance-btn-emoji" aria-hidden="true">👤</span>
               </button>
               <button 
                 className={`header-btn studio-btn ${currentPanel === 'save' ? 'active' : ''}`}
@@ -1545,7 +1545,7 @@ function AppContent() {
               data-tooltip="Character Appearance"
               title="Character Appearance"
             >
-              👤
+              <span className="appearance-btn-emoji" aria-hidden="true">👤</span>
             </button>
             <button
               type="button"
