@@ -31,6 +31,10 @@ function nodeVisualKey(node) {
     p.meshUrl || '',
     p.garbedImageUrl || '',
     Array.isArray(p.results) ? p.results.length : 0,
+    Array.isArray(d.clothingAccessories)
+      ? d.clothingAccessories.map((a) => a?.editPrompt || '').join('^')
+      : '',
+    typeof d.onClothingEditPromptChange === 'function' ? '1' : '0',
   ].join('|');
 }
 
@@ -45,11 +49,17 @@ function StudioGraphViewInner({
   apiEndpoint,
   running = false,
   onRerunClothing,
+  onClothingEditPromptChange,
 }) {
   const onRerunRef = useRef(onRerunClothing);
   onRerunRef.current = onRerunClothing;
   const stableRerun = useCallback((...args) => {
     onRerunRef.current?.(...args);
+  }, []);
+  const onEditRef = useRef(onClothingEditPromptChange);
+  onEditRef.current = onClothingEditPromptChange;
+  const stableEdit = useCallback((...args) => {
+    onEditRef.current?.(...args);
   }, []);
 
   const elements = useMemo(
@@ -58,8 +68,9 @@ function StudioGraphViewInner({
         apiEndpoint,
         running,
         onRerunClothing: stableRerun,
+        onClothingEditPromptChange: stableEdit,
       }),
-    [project, apiEndpoint, running, stableRerun],
+    [project, apiEndpoint, running, stableRerun, stableEdit],
   );
 
   const [nodes, setNodes, onNodesChange] = useNodesState(elements.nodes);

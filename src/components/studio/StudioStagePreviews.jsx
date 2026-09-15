@@ -51,13 +51,16 @@ export default function StudioStagePreviews({
   const completedNodes = project.nodes.filter((n) => nodeHasStudioArtifact(n));
   const showPipelineSummary = completedNodes.length > 0;
 
+  const hasClothingCards =
+    clothingResults.length > 0 || (isComposable && clothingAccessories.length > 0);
+
   if (
     !imageUrl &&
     !garbedImageUrl &&
     !editImageUrl &&
     !meshUrl &&
     !rigUrl &&
-    clothingResults.length === 0
+    !hasClothingCards
   ) {
     return null;
   }
@@ -258,14 +261,14 @@ export default function StudioStagePreviews({
         </div>
       ) : null}
 
-      {clothingResults.length > 0 || (isComposable && clothingAccessories.length > 0) ? (
+      {hasClothingCards ? (
         <div className="studio-stage-preview-card studio-stage-preview-card--clothing">
           <header className="studio-stage-preview-header">
             <h2>Clothing</h2>
             <span>
               {clothingProgress?.total
                 ? `${clothingProgress.done}/${clothingProgress.total} rigged garments`
-                : 'Rigged garment per slot — edit then Re-run'}
+                : 'Rigged garment per slot — Mage Edit then Re-run'}
             </span>
           </header>
           {formatStudioNodeTiming(clothingNode) ? (
@@ -307,7 +310,7 @@ export default function StudioStagePreviews({
                   </div>
                   {typeof onClothingEditPromptChange === 'function' && resolvedIndex >= 0 ? (
                     <label className="studio-clothing-mage-field">
-                      <span>Edit instruction</span>
+                      <span>Mage Edit</span>
                       <textarea
                         rows={2}
                         value={editPrompt}

@@ -1,0 +1,36 @@
+---
+description: HARD — Mage Edit on Clothing Studio garment cards is user-locked
+alwaysApply: true
+---
+
+# Mage Edit on clothing cards — user-locked (2026-09-14)
+
+**User:** Lock Mage Edit on Clothing Studio garment cards. Do not drive-by remove or rename.
+
+Unlock only if the user says **`Unlock mage-edit-clothing-cards`** in this turn.
+
+## Locked scope
+
+| Area | Paths | Invariant |
+|------|-------|-----------|
+| Stage preview cards | `src/components/studio/StudioStagePreviews.jsx` | Each clothing garment card has **Mage Edit** textarea (`.studio-clothing-mage-field`) when `onClothingEditPromptChange` is wired |
+| Graph clothing cards | `src/components/studio/StudioFlowNode.jsx` | Same Mage Edit field on graph clothing items |
+| Wiring | `src/pages/StudioPage.jsx`, `src/components/studio/StudioGraphView.jsx`, `src/library/studioGraph.js` | `onClothingEditPromptChange` → `setClothingEditPrompt`; graph gets the handler via `toReactFlowElements` |
+| CSS | `src/pages/StudioPage.css` | `.studio-clothing-mage-field` styles present |
+| Label | UI | User-facing **Mage Edit** (not bare “Edit instruction”) |
+
+## Do not
+
+- Drop `onClothingEditPromptChange` from `StudioStagePreviews` / `StudioGraphView` / `StudioPage`
+- Hide Mage Edit behind conditions that require a completed mesh only (accessories-only cards must still show the field)
+- Rename the control away from **Mage Edit** without an explicit user ask
+
+## Mechanical check
+
+`bash scripts/verify-studio-sync-invariants.sh` — Mage Edit / `onClothingEditPromptChange` / `setClothingEditPrompt` guards.
+
+## Related
+
+- Claim id: `lock-mage-edit-clothing-cards`
+- `user-lock-do-not-touch.mdc`
+---

@@ -1128,6 +1128,115 @@ export function setClothingAccessoryCut(project, index, cut) {
 }
 
 /**
+ * Stage kinds cleared when starting a job at/after this entry point.
+ * Full/new image runs clear everything. Auto-rig must keep image + mesh cards
+ * (and meshUrl) so skipKinds re-runs still have an input.
+ */
+const CLEAR_STAGE_CARDS_FROM = {
+  text_to_image: new Set([
+    'text_to_image',
+    'image_edit',
+    'image_to_3d',
+    'auto_rigging',
+    'export_asset',
+    'appearance_clothing',
+  ]),
+  image_to_3d: new Set([
+    'image_to_3d',
+    'auto_rigging',
+    'export_asset',
+    'appearance_clothing',
+  ]),
+  auto_rigging: new Set(['auto_rigging', 'export_asset', 'appearance_clothing']),
+};
+
+/**
+ * Wipe produced Studio stage cards when the user starts a pipeline job.
+ * Keeps prompt / clothing accessory lines / Mage edit prompts.
+ * Single-garment Re-run must NOT call this — use clearClothingGarmentResult.
+ *
+ * @param {object} project
+ * @param {{ fromKind?: 'text_to_image'|'image_to_3d'|'auto_rigging' }} [opts]
+ *   Scope which cards to clear. Default `text_to_image` = full wipe (new job).
+ *   Pass `auto_rigging` for Auto-rig re-run so image/mesh cards stay.
+ * @returns {object}
+ */
+export function clearStudioStageCardsForNewRun(project, opts = {}) {
+  if (!project?.nodes) return project;
+  const fromKind = opts.fromKind || 'text_to_image';
+  const clearKinds =
+    CLEAR_STAGE_CARDS_FROM[fromKind] || CLEAR_STAGE_CARDS_FROM.text_to_image;
+  let next = project;
+  for (const node of project.nodes) {
+    if (node.kind === 'text_prompt') continue;
+    if (!clearKinds.has(node.kind)) continue;
+    if (node.kind === 'appearance_clothing') {
+      const accessories = Array.isArray(node.data?.accessories)
+        ? node.data.accessories
+        : [];
+      next = updateNode(next, node.id, {
+        status: accessories.length ? 'ready' : 'idle',
+        data: {
+          accessories,
+          results: [],
+          jobId: null,
+          taskId: null,
+          startedAt: null,
+          completedAt: null,
+          statusMessage: null,
+          error: null,
+        },
+      });
+      continue;
+    }
+    if (node.kind === 'text_to_image' || node.kind === 'image_edit') {
+      next = updateNode(next, node.id, {
+        status: 'idle',
+        data: {
+          imageUrl: null,
+          views: null,
+          garbedImageUrl: null,
+          garbedJobId: null,
+          garbedTaskId: null,
+          garbedStatusMessage: null,
+          garbedStartedAt: null,
+          garbedCompletedAt: null,
+          jobId: null,
+          taskId: null,
+          startedAt: null,
+          completedAt: null,
+          statusMessage: null,
+          error: null,
+        },
+      });
+      continue;
+    }
+    if (
+      node.kind === 'image_to_3d' ||
+      node.kind === 'auto_rigging' ||
+      node.kind === 'export_asset'
+    ) {
+      next = updateNode(next, node.id, {
+        status: 'idle',
+        data: {
+          meshUrl: null,
+          clothingResults: null,
+          inputMeshUrl: null,
+          inputMeshJobId: null,
+          jobId: null,
+          taskId: null,
+          startedAt: null,
+          completedAt: null,
+          statusMessage: null,
+          error: null,
+        },
+      });
+    }
+  }
+  return next;
+}
+
+/**
  * Clear artifacts for one clothing accessory so the next clothing fan-out
  * regenerates it (Krea → TRELLIS → appearance_component).
  * @param {object} project
@@ -1313,6 +1422,164 @@ export function restoreInFlightStudioNodes(project, tasks = []) {
     });
   }
   return next;
+}
+
+/** Grace for createAndStartTask before jobId is stamped / Task Manager sync. */
+export const STUDIO_MID_POLL_GRACE_MS = 3 * 60 * 1000;
+
+function collectStudioNodeJobIds(node) {
+  if (!node?.data) return [];
+  /** @type {string[]} */
+  const ids = [];
+  for (const key of ['jobId', 'garbedJobId', 'imageJobId', 'meshJobId']) {
+    const v = node.data[key];
+    if (v) ids.push(String(v));
+  }
+  if (Array.isArray(node.data.results)) {
+    for (const r of node.data.results) {
+      if (!r) continue;
+      for (const key of ['jobId', 'imageJobId', 'meshJobId']) {
+        const v = r[key];
+        if (v) ids.push(String(v));
+      }
+    }
+  }
+  return [...new Set(ids)];
+}
+
+function taskLooksFailed(task) {
+  if (!task) return false;
+  const status = String(task.status || task.result?.status || '').toLowerCase();
+  return (
+    status === 'failed' ||
+    status === 'error' ||
+    status === 'cancelled' ||
+    status === 'canceled'
+  );
+}
+
+function startedAtAgeMs(startedAt, now = Date.now()) {
+  if (!startedAt) return Number.POSITIVE_INFINITY;
+  const t = Date.parse(String(startedAt));
+  if (!Number.isFinite(t)) return Number.POSITIVE_INFINITY;
+  return Math.max(0, now - t);
+}
+
+/**
+ * Drop persisted `running` / clothing open clocks when no Task Manager job is
+ * still in flight. Progress bar must not stay animated with an empty API queue.
+ *
+ * @param {object} project
+ * @param {object[]} [tasks]
+ * @param {{ now?: number, graceMs?: number }} [opts]
+ */
+export function clearStaleStudioInFlightNodes(project, tasks = [], opts = {}) {
+  if (!project?.nodes) return project;
+  const taskList = Array.isArray(tasks) ? tasks : [];
+  const now = opts.now ?? Date.now();
+  const graceMs = opts.graceMs ?? STUDIO_MID_POLL_GRACE_MS;
+  let changed = false;
+
+  const settleNode = (node, { failed }) => {
+    changed = true;
+    if (failed) {
+      return {
+        ...node,
+        status: 'failed',
+        data: {
+          ...node.data,
+          completedAt: node.data?.completedAt || new Date(now).toISOString(),
+          statusMessage:
+            String(node.data?.statusMessage || '').trim() ||
+            'Job is no longer running',
+        },
+      };
+    }
+    if (nodeHasStudioArtifact(node)) {
+      return {
+        ...node,
+        status: 'completed',
+        data: {
+          ...node.data,
+          completedAt: node.data?.completedAt || new Date(now).toISOString(),
+        },
+      };
+    }
+    return {
+      ...node,
+      status: node.kind === 'text_prompt' && node.data?.prompt?.trim() ? 'ready' : 'idle',
+      data: {
+        ...node.data,
+        completedAt: node.data?.completedAt || new Date(now).toISOString(),
+        statusMessage: null,
+      },
+    };
+  };
+
+  const nodes = project.nodes.map((n) => {
+    let node = n;
+    if (n.kind === 'appearance_clothing' && Array.isArray(n.data?.results)) {
+      let resultsChanged = false;
+      const results = n.data.results.map((r) => {
+        if (!r) return r;
+        const open =
+          String(r.status || '').toLowerCase() === 'running' ||
+          (Boolean(r.startedAt) &&
+            !r.completedAt &&
+            Boolean(r.jobId || r.imageJobId || r.meshJobId));
+        if (!open) return r;
+        const ids = [r.jobId, r.imageJobId, r.meshJobId].filter(Boolean).map(String);
+        const live = ids.some((id) => taskInFlight(findTaskByJobId(taskList, id)));
+        if (live) return r;
+        const age = startedAtAgeMs(r.startedAt, now);
+        if (ids.length === 0 && age < graceMs) return r;
+        if (ids.length > 0) {
+          const found = ids.map((id) => findTaskByJobId(taskList, id)).filter(Boolean);
+          if (!found.length && age < graceMs) return r;
+        }
+        resultsChanged = true;
+        const failed = ids.some((id) => taskLooksFailed(findTaskByJobId(taskList, id)));
+        return {
+          ...r,
+          status: failed
+            ? 'failed'
+            : r.traitUrl || r.meshUrl || r.imageUrl
+              ? 'completed'
+              : 'idle',
+          completedAt: r.completedAt || new Date(now).toISOString(),
+        };
+      });
+      if (resultsChanged) {
+        changed = true;
+        node = { ...n, data: { ...n.data, results } };
+      }
+    }
+
+    if (node.status !== 'running') return node;
+
+    const jobIds = collectStudioNodeJobIds(node);
+    if (jobIds.some((id) => taskInFlight(findTaskByJobId(taskList, id)))) {
+      return node;
+    }
+
+    const age = startedAtAgeMs(node.data?.startedAt, now);
+    if (jobIds.length === 0) {
+      // Mid-poll: keep briefly; otherwise this is a zombie banner.
+      if (age < graceMs) return node;
+      return settleNode(node, { failed: false });
+    }
+
+    const found = jobIds.map((id) => findTaskByJobId(taskList, id)).filter(Boolean);
+    if (!found.length && age < graceMs) {
+      // Job just queued; Task Manager not synced yet.
+      return node;
+    }
+
+    const failed = found.some((t) => taskLooksFailed(t));
+    return settleNode(node, { failed });
+  });
+
+  return changed ? { ...project, nodes } : project;
 }
 
 /**
@@ -1773,9 +2040,9 @@ function clearNodeImageArtifacts(project, nodeId, message) {
 }
 
 /**
- * Produced stage cards persist until the user re-runs that stage or hits Reset.
- * Reload / Task Manager heal must not drop imageUrl/meshUrl/results.
- * Empty nodes still hydrate from this workspace's matching jobs.
+ * Reload / Task Manager heal must not drop imageUrl/meshUrl/results mid-job.
+ * A new pipeline job clears cards via clearStudioStageCardsForNewRun first.
+ * Empty nodes still hydrate from this workspace's matching jobs when idle.
  * @param {object} project
  * @param {object[]} [_tasks]
  */
@@ -1881,6 +2148,75 @@ function findClothingResultForAccessory(results, acc, objectName) {
         (r?.label === acc.label && r?.appearance_slot === acc.appearance_slot),
     ) || null
   );
+}
+
+/**
+ * Keep at most one clothing result per current accessory (current pipeline run).
+ * Orphan hydrate leftovers from prior garments must not spawn extra Studio cards.
+ *
+ * @param {object} project
+ * @param {object[]} [results]
+ * @param {object[]} [accessories]
+ * @returns {object[]}
+ */
+export function pruneClothingResultsToAccessories(project, results, accessories) {
+  const accs = Array.isArray(accessories) ? accessories : [];
+  const list = Array.isArray(results) ? results : [];
+  return accs.map((acc, index) => {
+    const objectName = studioClothingObjectName(project, acc, index);
+    const existing = findClothingResultForAccessory(list, acc, objectName);
+    if (existing) {
+      return {
+        ...existing,
+        label: existing.label || acc.label,
+        appearance_slot: existing.appearance_slot || acc.appearance_slot,
+        objectName: existing.objectName || objectName,
+      };
+    }
+    return {
+      label: acc.label,
+      appearance_slot: acc.appearance_slot,
+      objectName,
+      imageUrl: null,
+      meshUrl: null,
+      traitUrl: null,
+      jobId: null,
+    };
+  });
+}
+
+/**
+ * Rewrite appearance_clothing.results to match current accessories only.
+ * @param {object} project
+ */
+export function syncClothingResultsToAccessories(project) {
+  if (!project?.nodes) return project;
+  const clothingNode = project.nodes.find((n) => n.kind === 'appearance_clothing');
+  if (!clothingNode) return project;
+  const accessories = Array.isArray(clothingNode.data?.accessories)
+    ? clothingNode.data.accessories
+    : [];
+  const prev = Array.isArray(clothingNode.data?.results) ? clothingNode.data.results : [];
+  const nextResults = pruneClothingResultsToAccessories(project, prev, accessories);
+  const sameLen = prev.length === nextResults.length;
+  const sameIds =
+    sameLen &&
+    prev.every((r, i) => {
+      const n = nextResults[i];
+      return (
+        (r?.objectName || '') === (n?.objectName || '') &&
+        (r?.traitUrl || '') === (n?.traitUrl || '') &&
+        (r?.meshUrl || '') === (n?.meshUrl || '') &&
+        (r?.imageUrl || '') === (n?.imageUrl || '')
+      );
+    });
+  if (sameIds) return project;
+  const done = nextResults.filter((r) => clothingResultHasTrait(r)).length;
+  const total = accessories.length;
+  return updateNode(project, clothingNode.id, {
+    status: total > 0 && done >= total ? 'completed' : clothingNode.status,
+    data: { accessories, results: nextResults },
+  });
 }
 
 function upsertClothingHydrateResult(results, entry) {
@@ -2273,6 +2609,10 @@ export function healStudioWorkspaceChain(project, tasks = [], opts = {}) {
   });
   next = recoverInterruptedStudioNodes(next);
   next = restoreInFlightStudioNodes(next, tasks);
+  next = clearStaleStudioInFlightNodes(next, tasks, {
+    now: opts.now,
+    graceMs: opts.graceMs,
+  });
   return next;
 }
 
@@ -2307,12 +2647,18 @@ export function nodeHasStudioArtifact(node) {
  * @returns {{ done: number, total: number, results: object[] }}
  */
 export function getClothingProgress(node) {
-  const results = Array.isArray(node?.data?.results) ? node.data.results : [];
-  const total = Array.isArray(node?.data?.accessories)
-    ? node.data.accessories.length
-    : results.length;
-  const done = results.filter((r) => r?.traitUrl || r?.meshUrl).length;
-  return { done, total, results };
+  const accessories = Array.isArray(node?.data?.accessories) ? node.data.accessories : [];
+  const raw = Array.isArray(node?.data?.results) ? node.data.results : [];
+  const total = accessories.length || raw.length;
+  // Prefer accessory-aligned count so orphan hydrate rows do not inflate done/total.
+  if (accessories.length > 0) {
+    const done = accessories.filter((acc) =>
+      clothingResultHasTrait(findClothingResultForAccessory(raw, acc, null)),
+    ).length;
+    return { done, total, results: raw };
+  }
+  const done = raw.filter((r) => clothingResultHasTrait(r)).length;
+  return { done, total, results: raw };
 }
 
 /**
@@ -2365,7 +2711,10 @@ export function isStudioEdgePending(project, edge) {
   return !(isStudioNodeSatisfied(source) && isStudioNodeSatisfied(target));
 }
 
-export function toReactFlowElements(project, { apiEndpoint, running, onRerunClothing } = {}) {
+export function toReactFlowElements(
+  project,
+  { apiEndpoint, running, onRerunClothing, onClothingEditPromptChange } = {},
+) {
   const creatureMotion = projectIsCreatureMotion(project);
   const nodes = project.nodes.map((n) => ({
     id: n.id,
@@ -2416,6 +2765,11 @@ export function toReactFlowElements(project, { apiEndpoint, running, onRerunClot
       onRerunClothing:
         n.kind === 'appearance_clothing' && typeof onRerunClothing === 'function'
           ? onRerunClothing
+          : undefined,
+      onClothingEditPromptChange:
+        n.kind === 'appearance_clothing' &&
+        typeof onClothingEditPromptChange === 'function'
+          ? onClothingEditPromptChange
           : undefined,
       clothingAccessories:
         n.kind === 'appearance_clothing' ? n.data?.accessories || [] : undefined,

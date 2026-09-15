@@ -12,6 +12,7 @@ import {
   applyStudioTemplate,
   createStudioWorkspace,
   clearClothingGarmentResult,
+  clearStudioStageCardsForNewRun,
   DEFAULT_STUDIO_TEMPLATE_ID,
   getActiveWorkspace,
   getClothingText,
@@ -34,6 +35,7 @@ import {
   setHeadSplatUrl,
   setPromptText,
   setEditPrompt,
+  setClothingEditPrompt,
   setTextToImagePromptOptions,
   STUDIO_TEMPLATES,
   updateNode,
@@ -53,22 +55,32 @@ import StudioGraphView from '../components/studio/StudioGraphView.jsx';
 import StudioKanbanView from '../components/studio/StudioKanbanView.jsx';
 import StudioAuthenticatedThumb from '../components/studio/StudioAuthenticatedThumb.jsx';
 import StudioStagePreviews from '../components/studio/StudioStagePreviews.jsx';
+import { getStudioRouteVisible } from '../library/studioRouteVisibility.js';
 import './StudioPage.css';
 
-function StudioImagePreview({ imageUrl, views, apiEndpoint }) {
+function StudioImagePreview({ imageUrl, views, apiEndpoint, label, emptyHint }) {
   const list =
     Array.isArray(views) && views.length > 0
       ? views
       : imageUrl
         ? [{ viewId: 'front', imageUrl }]
         : [];
-  if (!list.length) return null;
+  if (!list.length) {
+    if (!emptyHint) return null;
+    return (
+      <div className="studio-image-preview studio-image-preview-gallery">
+        <div className="studio-image-preview-label">{label || 'Generated image'}</div>
+        <p className="studio-field-hint">{emptyHint}</p>
+      </div>
+    );
+  }
   return (
     <div className="studio-image-preview studio-image-preview-gallery">
       <div className="studio-image-preview-label">
-        {list.length > 1
-          ? `Turnaround (${list.length} views) — review before mesh`
-          : 'Generated image (review before mesh)'}
+        {label ||
+          (list.length > 1
+            ? `Turnaround (${list.length} views) — review before mesh`
+            : 'Generated image (review before mesh)')}
       </div>
       <div className="studio-view-grid">
         {list.map((view) => (
@@ -262,13 +274,18 @@ function StudioPageInner() {
         let imageReady = false;
         let rigReady = false;
         let changed = false;
+        let stillInFlight = false;
         patchWorkspaceProject(ws.id, (proj) => {
           const next = healStudioWorkspaceChain(proj, taskList, {
             workspaceId: ws.id,
             resolveImageUrl: resolveTextToImageDownloadUrl,
           });
-          if (fingerprint(proj) === fingerprint(next)) return proj;
+          if (fingerprint(proj) === fingerprint(next)) {
+            stillInFlight = studioProjectHasInFlightWork(proj);
+            return proj;
+          }
           changed = true;
+          stillInFlight = studioProjectHasInFlightWork(next);
           const img = next.nodes.find((n) => n.kind === 'text_to_image');
           imageReady = img?.status === 'completed' && Boolean(img?.data?.imageUrl);
           const rig = next.nodes.find((n) => n.kind === 'auto_rigging');
@@ -280,6 +297,20 @@ function StudioPageInner() {
           rigReady = rig?.status === 'completed' && Boolean(rig?.data?.meshUrl);
           return next;
         });
+        if (ws.id === activeIdRef.current && !stillInFlight && !runningById[ws.id]) {
+          setStatusById((prev) => {
+            const cur = String(prev[ws.id] || '');
+            if (!/clothing\s+\d|generating|submitting|in progress…|mesh…|auto-rig/i.test(cur)) {
+              return prev;
+            }
+            return {
+              ...prev,
+              [ws.id]: wrapCleared
+                ? 'Cleared stale wrap — run Auto-rig on this workspace mesh'
+                : 'Idle — no active API job',
+            };
+          });
+        }
         if (!changed || ws.id !== activeIdRef.current) continue;
         if (wrapCleared) {
           setStatusById((prev) => ({
@@ -340,6 +371,8 @@ function StudioPageInner() {
 
     const timer = setInterval(() => {
       void (async () => {
+        // Keep-alive: do not hammer the API while Clothing Studio is hidden.
+        if (!getStudioRouteVisible()) return;
         try {
           if (typeof syncTasksFromApi === 'function') await syncTasksFromApi();
         } catch {
@@ -361,6 +394,14 @@ function StudioPageInner() {
               ...prev,
               [wsId]: prev[wsId] || getStudioInFlightStatusMessage(healed),
             }));
+          } else if (!runningById[wsId]) {
+            setStatusById((prev) => {
+              const cur = String(prev[wsId] || '');
+              if (!/clothing\s+\d|generating|submitting|in progress…|mesh…|auto-rig/i.test(cur)) {
+                return prev;
+              }
+              return { ...prev, [wsId]: 'Idle — no active API job' };
+            });
           }
           const imageNode = healed.nodes.find((n) => n.kind === 'text_to_image');
           if (!imageNode || imageNode.status !== 'running') continue;
@@ -433,6 +474,7 @@ function StudioPageInner() {
   const rigNode = project.nodes.find((n) => n.kind === 'auto_rigging');
   const exportNode = project.nodes.find((n) => n.kind === 'export_asset');
   const imageUrl = imageNode?.data?.imageUrl || null;
+  const garbedImageUrl = imageNode?.data?.garbedImageUrl || null;
   const imageViews = imageNode?.data?.views || null;
   const meshUrl =
     exportNode?.data?.meshUrl || rigNode?.data?.meshUrl || meshNode?.data?.meshUrl;
@@ -629,6 +671,19 @@ function StudioPageInner() {
               : `Running ${tpl.label} pipeline (image → mesh → rig)…`;
       setStatusById((prev) => ({ ...prev, [wsId]: label }));
 
+      // Wipe cards for stages this mode will regenerate — not upstream inputs.
+      // Auto-rig must keep image + mesh cards (meshUrl) or the chain has no input.
+      const clearFromKind =
+        mode === 'rig'
+          ? 'auto_rigging'
+          : mode === 'mesh'
+            ? 'image_to_3d'
+            : 'text_to_image';
+      let next = clearStudioStageCardsForNewRun(currentProject, {
+        fromKind: clearFromKind,
+      });
+      patchWorkspaceProject(wsId, next);
+
       try {
         const endpoint =
           getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
@@ -638,8 +693,8 @@ function StudioPageInner() {
           listTasks: getAllTasks,
           taskManager,
           apiEndpoint: endpoint,
-          onProjectChange: (next) => {
-            patchWorkspaceProject(wsId, next);
+          onProjectChange: (proj) => {
+            patchWorkspaceProject(wsId, proj);
           },
           onStatus: (msg) => {
             setStatusById((prev) => ({ ...prev, [wsId]: msg }));
@@ -655,8 +710,6 @@ function StudioPageInner() {
           faceSelfieFile: composable ? faceSelfieFile : null,
           skinToneSwatch: composable ? faceSkinSwatch : null,
         };
-
-        let next = currentProject;
         if (mode === 'mesh') {
           // Body+Cloth: mesh alone is not a product stop — continue wrap + clothing.
           // Other templates keep mesh-only so the user can review before Auto-rig.
@@ -1251,11 +1304,26 @@ function StudioPageInner() {
         ) : null}
       </section>
 
-      <StudioImagePreview
-        imageUrl={imageUrl}
-        views={imageViews}
-        apiEndpoint={apiEndpoint}
-      />
+      {isComposableBody ? (
+        <StudioImagePreview
+          imageUrl={garbedImageUrl}
+          views={null}
+          apiEndpoint={apiEndpoint}
+          label="Generated image — fully clothed preview"
+          emptyHint={
+            imageReady && !garbedImageUrl
+              ? imageNode?.data?.garbedStatusMessage ||
+                'Clothed preview pending or skipped — nude body still used for mesh'
+              : null
+          }
+        />
+      ) : (
+        <StudioImagePreview
+          imageUrl={imageUrl}
+          views={imageViews}
+          apiEndpoint={apiEndpoint}
+        />
+      )}
 
       <StudioStagePreviews
         project={project}
@@ -1263,6 +1331,9 @@ function StudioPageInner() {
         running={running}
         onRerunStage={(mode) => void runPipeline(mode)}
         onRerunClothing={(index) => void rerunClothingGarment(index)}
+        onClothingEditPromptChange={(index, text) =>
+          setProject((prev) => setClothingEditPrompt(prev, index, text))
+        }
       />
 
       <main className="studio-page-main">
@@ -1272,6 +1343,9 @@ function StudioPageInner() {
             apiEndpoint={apiEndpoint}
             running={running}
             onRerunClothing={(index) => void rerunClothingGarment(index)}
+            onClothingEditPromptChange={(index, text) =>
+              setProject((prev) => setClothingEditPrompt(prev, index, text))
+            }
           />
         ) : (
           <StudioKanbanView project={project} apiEndpoint={apiEndpoint} />

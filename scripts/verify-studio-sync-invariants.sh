@@ -124,9 +124,27 @@ need "src/library/textToImagePromptOptions.js" "label: 'African'" "Ethnicity chi
 need "src/library/textToImagePromptOptions.js" "label: 'European'" "Ethnicity chip European"
 need "src/library/studioGraph.js" "garbedImageUrl" "Body+Cloth clothed preview field"
 need "src/library/studioGraph.js" "krea_mage_pixel3dm" "Edit-then-mesh template id"
+need "src/library/studioGraph.js" "clearStudioStageCardsForNewRun" \
+  "New pipeline job clears prior stage cards"
+need "src/library/studioGraph.js" "CLEAR_STAGE_CARDS_FROM|fromKind" \
+  "Card clear is scoped (Auto-rig keeps image+mesh)"
+need "src/pages/StudioPage.jsx" "clearStudioStageCardsForNewRun" \
+  "Studio runPipeline clears cards at job start"
+need "src/pages/StudioPage.jsx" "fromKind: clearFromKind|mode === 'rig'" \
+  "Auto-rig re-run only clears from auto_rigging"
 need "src/library/studioGraphExecutor.js" "buildGarbedBodySubjectPrompt|garbedImageUrl" "Garbed Krea preview path"
 need "src/library/appearanceClothing.js" "buildGarbedBodySubjectPrompt" "Garbed outfit prompt helper"
 need "src/components/studio/StudioStagePreviews.jsx" "garbedImageUrl" "Stage preview garbed card"
+need "src/components/studio/StudioStagePreviews.jsx" "studio-clothing-mage-field|Mage Edit" \
+  "Clothing stage cards keep Mage Edit field"
+need "src/pages/StudioPage.jsx" "onClothingEditPromptChange" \
+  "Studio wires Mage Edit into stage + graph clothing cards"
+need "src/components/studio/StudioFlowNode.jsx" "studio-clothing-mage-field|Mage Edit" \
+  "Graph clothing cards keep Mage Edit field"
+need "src/components/studio/StudioGraphView.jsx" "onClothingEditPromptChange" \
+  "Graph view passes Mage Edit handler"
+need "src/library/studioGraph.js" "setClothingEditPrompt" \
+  "Per-garment Mage Edit prompt helper"
 
 # --- Grab-scroll + task/studio previews (regressions: HTML SPA for mesh, missing drag) ---
 need "src/components/TaskManager.jsx" 'useDragToScroll' "Task Manager imports useDragToScroll"

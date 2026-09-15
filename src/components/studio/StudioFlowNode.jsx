@@ -39,6 +39,13 @@ function StudioFlowNode({ data }) {
     status,
   });
   const showPreview = hasArtifact && displayStatus !== 'running';
+  const clothingAccessories = Array.isArray(data?.clothingAccessories)
+    ? data.clothingAccessories
+    : [];
+  const showClothingCards =
+    kind === 'appearance_clothing' &&
+    displayStatus !== 'running' &&
+    (showPreview || clothingAccessories.length > 0);
 
   const statusLabel =
     displayStatus === 'partial' && clothingProgress?.total
@@ -131,24 +138,29 @@ function StudioFlowNode({ data }) {
         </div>
       ) : null}
 
-      {kind === 'appearance_clothing' &&
-      Array.isArray(payload.results) &&
-      payload.results.length > 0 &&
-      showPreview ? (
+      {showClothingCards ? (
         <div className="studio-flow-node-clothing-list nodrag nopan">
-          {payload.results.map((item, index) => {
+          {(Array.isArray(payload.results) && payload.results.length > 0
+            ? payload.results
+            : clothingAccessories.map((acc) => ({
+                  label: acc.label,
+                  appearance_slot: acc.appearance_slot,
+                  objectName: acc.object_name,
+                }))
+          ).map((item, index) => {
             const url = item.traitUrl || item.meshUrl;
-            const accessories = Array.isArray(data?.clothingAccessories)
-              ? data.clothingAccessories
-              : [];
+            const accessories = clothingAccessories;
             const accessoryIndex = accessories.findIndex(
               (a) =>
-                a.label === item.label &&
-                a.appearance_slot === item.appearance_slot,
+                (a.label === item.label && a.appearance_slot === item.appearance_slot) ||
+                (item.objectName && a.object_name === item.objectName),
             );
+            const resolvedIndex = accessoryIndex >= 0 ? accessoryIndex : index;
+            const acc = accessories[resolvedIndex] || null;
+            const editPrompt = typeof acc?.editPrompt === 'string' ? acc.editPrompt : '';
             const canRerun =
               typeof data?.onRerunClothing === 'function' &&
-              accessoryIndex >= 0 &&
+              resolvedIndex >= 0 &&
               Boolean(item.traitUrl || item.meshUrl || item.imageUrl);
             return (
               <div
@@ -164,14 +176,36 @@ function StudioFlowNode({ data }) {
                       disabled={Boolean(data?.running)}
                       onClick={(e) => {
                         e.stopPropagation();
-                        data.onRerunClothing(accessoryIndex);
+                        data.onRerunClothing(resolvedIndex);
                       }}
-                      title="Re-generate this garment"
+                      title={
+                        editPrompt.trim()
+                          ? 'Mage Edit this garment image, then remesh + clothing fit'
+                          : 'Re-generate this garment'
+                      }
                     >
                       Re-run
                     </button>
                   ) : null}
                 </div>
+                {typeof data?.onClothingEditPromptChange === 'function' &&
+                resolvedIndex >= 0 ? (
+                  <label className="studio-clothing-mage-field nodrag nopan">
+                    <span>Mage Edit</span>
+                    <textarea
+                      rows={2}
+                      value={editPrompt}
+                      disabled={Boolean(data?.running)}
+                      placeholder="e.g. longer jacket / change color"
+                      onClick={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        e.stopPropagation();
+                        data.onClothingEditPromptChange(resolvedIndex, e.target.value);
+                      }}
+                    />
+                  </label>
+                ) : null}
                 {item.imageUrl && !url ? (
                   <StudioAuthenticatedThumb
                     imageUrl={item.imageUrl}
