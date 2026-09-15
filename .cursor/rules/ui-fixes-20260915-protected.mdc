@@ -1,0 +1,41 @@
+---
+description: HARD — OpenNexus progress Stop + clothing cards UI (2026-09-15) is user-locked
+alwaysApply: true
+---
+
+# UI fixes 2026-09-15 — user-locked
+
+**User:** Lock in all the latest UI fixes (this slice). Do not drive-by edit.
+
+Unlock only if the user says **`Unlock ui-fixes-20260915`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| OpenNexus progress Stop | `src/components/TaskProgressBar.jsx`, `TaskProgressBar.css`, `src/App.jsx` | Top progress bar has **Stop** (`data-testid="task-progress-stop-btn"`) wired via `onStopTask` → `cancelTask` |
+| Task Manager Stop visible | `src/components/TaskManager.css`, `TaskManager.jsx` | Running/pending/queued rows keep Stop; `.task-row-actions` must **not** use `max-width: 38%` (clips Stop) |
+| Clothing cards survive Auto-rig | `src/library/studioGraph.js` | `CLEAR_STAGE_CARDS_FROM.auto_rigging` is only `auto_rigging` + `export_asset` — **keeps** `appearance_clothing` results |
+| Clothing hydrate from DGX sync | `src/library/studioGraph.js`, `src/library/taskPersistence.js` | `taskMatchesExpectedBodyRig` reads `result.inputs.rig_mode` / nested `generation_info`; `taskFromApiJob` copies `inputs.rig_mode` into `options` |
+| Graph clothing cards while running | `src/components/studio/StudioFlowNode.jsx` | Garment / Mage cards stay visible when clothing node `displayStatus === 'running'` |
+| Viewport file drop | `src/App.jsx`, `src/App.css`, `src/components/App.css` | Drop 3D/splat onto `.main-viewport` shows `.viewport-file-drop-overlay` / `.is-file-drag-over` |
+
+## Do not
+
+- Remove progress-bar Stop or drop `onStopTask` / `cancelTask` wiring
+- Re-add `appearance_clothing` to Auto-rig-only card clear
+- Strip API-synced `rig_mode` matching so clothing cards fail to remount
+- Hide graph clothing cards solely because status is `running`
+- Clip Task Manager Stop with `max-width: 38%` on `.task-row-actions`
+- Remove viewport file-drop overlay without an explicit user ask
+
+## Mechanical check
+
+`bash scripts/verify-studio-sync-invariants.sh` — progress Stop, Auto-rig keeps clothing, hydrate `rig_mode`, Task Manager Stop.
+
+## Related
+
+- Claim id: `lock-ui-fixes-20260915`
+- Mage Edit cards remain under `mage-edit-clothing-cards-protected.mdc` (`Unlock mage-edit-clothing-cards`)
+- `user-lock-do-not-touch.mdc`
+---

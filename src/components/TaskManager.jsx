@@ -1552,26 +1552,22 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                 cursor: canOpenInViewport ? 'pointer' : 'default',
                 opacity: viewportLoadingJobId && !isViewportLoading ? 0.75 : 1,
               }}>
-                <div className="flex justify-between items-center mb-0.5">
-                  <div style={{ flex: 1 }}>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-semibold" style={{ fontSize: '0.75rem' }}>{task.name}</span>
-                      <span className={`status ${getStatusColor(task.status)}`} style={{ 
-                        fontSize: '0.6rem', 
-                        padding: '0.1rem 0.3rem',
-                        borderRadius: '3px'
-                      }}>
+                <div className="task-item-top">
+                  <div className="task-item-main">
+                    <div className="task-item-title-row">
+                      <span className="task-item-name">{task.name}</span>
+                      <span className={`status task-item-status ${getStatusColor(task.status)}`}>
                         {task.status}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-400" style={{ fontSize: '0.6rem' }}>
+                    <p className="task-item-meta">
                       {task.type}
                       {task.options?.model_preference
                         ? ` • ${getModelLabel(task.options.model_preference)}`
                         : ''}
                       {renderTaskTiming(task)}
                       {resolveTaskJobId(task) ? (
-                        <span style={{ color: '#666' }}>
+                        <span className="task-item-job">
                           {' '}
                           • job {resolveTaskJobId(task).slice(0, 8)}…
                           {task.handoffSource === 'galaxy-xr' ? ' • XR' : ''}
@@ -1580,7 +1576,7 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                       ) : null}
                     </p>
                   </div>
-                  <div className="task-row-actions" style={{ display: 'flex', gap: '0.25rem', alignItems: 'center' }}>
+                  <div className="task-row-actions">
                     {(task.status === 'running' ||
                       task.status === 'pending' ||
                       task.status === 'queued') && (
@@ -1657,7 +1653,7 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                 )}
 
                 {task.prompt && (
-                  <p className="text-xs text-gray-300 mb-0.5" style={{ fontSize: '0.65rem' }}>
+                  <p className="task-item-prompt">
                     "{task.prompt.length > 60 ? task.prompt.substring(0, 60) + '...' : task.prompt}"
                   </p>
                 )}
@@ -1692,7 +1688,7 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                   });
                   const isPublishing = publishingJobId && taskJobId === publishingJobId;
                   return (
-                  <div className="text-xs text-green-400 mb-0.5" style={{ fontSize: '0.6rem' }}>
+                  <div className="task-item-result-actions text-xs text-green-400 mb-0.5" style={{ fontSize: '0.6rem' }}>
                     {isViewportLoading
                       ? isMotion
                         ? '⏳ Loading animation…'

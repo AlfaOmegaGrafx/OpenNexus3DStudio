@@ -1147,7 +1147,7 @@ const CLEAR_STAGE_CARDS_FROM = {
     'export_asset',
     'appearance_clothing',
   ]),
-  auto_rigging: new Set(['auto_rigging', 'export_asset', 'appearance_clothing']),
+  auto_rigging: new Set(['auto_rigging', 'export_asset']),
 };
 
 /**
@@ -1750,16 +1750,26 @@ function taskStudioWorkspaceId(task) {
  */
 export function taskMatchesExpectedBodyRig(task, expectedRigMode) {
   if (!task || !expectedRigMode) return true;
+  const nestedResult =
+    task?.result?.result && typeof task.result.result === 'object'
+      ? task.result.result
+      : null;
   const mode = String(
     task?.options?.rig_mode ||
+      task?.options?.model_parameters?.rig_mode ||
+      task?.result?.inputs?.rig_mode ||
       task?.result?.rig_mode ||
+      task?.result?.rig_info?.rig_mode ||
       task?.result?.generation_info?.rig_mode ||
+      nestedResult?.rig_info?.rig_mode ||
+      nestedResult?.generation_info?.rig_mode ||
       '',
   ).trim();
   const feature = String(task?.result?.feature || task?.feature || '').trim();
   const model = String(
     task?.options?.model_preference ||
       task?.result?.generation_info?.model ||
+      nestedResult?.generation_info?.model ||
       task?.result?.model_preference ||
       '',
   ).trim();

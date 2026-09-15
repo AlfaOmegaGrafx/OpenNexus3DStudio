@@ -258,9 +258,14 @@
   flex-shrink: 0;
   flex-wrap: wrap;
   gap: 0.25rem;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
-  max-width: 42%;
+  /* Keep Stop+Delete visible — do not clip under long studio_ names */
+  max-width: none;
+}
+
+.task-row-actions .btn {
+  flex: 0 0 auto;
 }
 
 .task-item-result-actions {

@@ -78,6 +78,38 @@ import {
 } from './library/xrHubConfig';
 import './App.css';
 
+/** 3D / splat extensions the viewport can load via sceneManager.loadModel */
+const VIEWPORT_DROP_EXTENSIONS = new Set([
+  'glb',
+  'gltf',
+  'obj',
+  'fbx',
+  'vrm',
+  'ply',
+  'splat',
+  'spz',
+  'ksplat',
+  'sog',
+]);
+
+function dataTransferHasFiles(dataTransfer) {
+  if (!dataTransfer?.types) return false;
+  return Array.from(dataTransfer.types).includes('Files');
+}
+
+function pickViewportDropFile(dataTransfer) {
+  const files = Array.from(dataTransfer?.files || []);
+  return (
+    files.find((file) => {
+      const ext = String(file?.name || '')
+        .split('.')
+        .pop()
+        ?.toLowerCase();
+      return VIEWPORT_DROP_EXTENSIONS.has(ext);
+    }) || null
+  );
+}
+
 /** Electron dialog returns a filesystem path; loaders expect a `file:` URL in the renderer. */
 function filePathToFileUrl(fp) {
   if (!fp || typeof fp !== 'string') return fp;
@@ -102,6 +134,8 @@ function AppContent() {
   const headerRef = useRef(null);
   const sceneControlsRef = useRef(null);
   const appContentRef = useRef(null);
+  const viewportFileDragDepthRef = useRef(0);
+  const [viewportFileDragActive, setViewportFileDragActive] = useState(false);
 
   useLayoutEffect(() => {
     const syncChromeHeights = () => {
@@ -266,6 +300,7 @@ function AppContent() {
     createAndStartTask,
     removeTask,
     clearCompletedTasks,
+    cancelTask,
     adoptJobHandoff,
   } = useTask();
 
@@ -996,6 +1031,49 @@ function AppContent() {
     }
   }, [loadModel]);
 
+  // Drag-and-drop onto the 3D viewport (Import picker still works from the header).
+  const handleViewportDragEnter = useCallback((event) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    viewportFileDragDepthRef.current += 1;
+    setViewportFileDragActive(true);
+  }, []);
+
+  const handleViewportDragOver = useCallback((event) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+  }, []);
+
+  const handleViewportDragLeave = useCallback((event) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    viewportFileDragDepthRef.current = Math.max(0, viewportFileDragDepthRef.current - 1);
+    if (viewportFileDragDepthRef.current === 0) {
+      setViewportFileDragActive(false);
+    }
+  }, []);
+
+  const handleViewportDrop = useCallback(
+    async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      viewportFileDragDepthRef.current = 0;
+      setViewportFileDragActive(false);
+      const file = pickViewportDropFile(event.dataTransfer);
+      if (!file) {
+        alert(
+          'Unsupported file. Drop a 3D model (.glb, .gltf, .obj, .fbx, .vrm) or splat (.ply, .splat, .spz, …).',
+        );
+        return;
+      }
+      await handleFileLoad(file);
+    },
+    [handleFileLoad],
+  );
   const beginAiTaskOrBrowseCatalog = useCallback(
     (taskType) => {
       if (isConnected) return true;
@@ -1515,7 +1593,13 @@ function AppContent() {
         </button>
       </div>
 
-      <TaskProgressBar tasks={tasks} />
+      <TaskProgressBar
+        tasks={tasks}
+        onStopTask={async (task) => {
+          if (!task?.id) return;
+          await cancelTask(task.id);
+        }}
+      />
 
       {/* Avatar Creator sidebar — below scene-controls (XR/tools row); title must stay readable */}
       <div className={`opennexus-sidebar ${openNexusSidebarCollapsed ? 'collapsed' : ''}`}>
@@ -1807,7 +1891,13 @@ function AppContent() {
           )}
         </div>
 
-        <div className="main-viewport">
+        <div
+          className={`main-viewport${viewportFileDragActive ? ' is-file-drag-over' : ''}`}
+          onDragEnterCapture={handleViewportDragEnter}
+          onDragOverCapture={handleViewportDragOver}
+          onDragLeaveCapture={handleViewportDragLeave}
+          onDropCapture={handleViewportDrop}
+        >
           <Scene3D 
             model={currentModel}
             renderMode={renderMode}
@@ -1818,6 +1908,11 @@ function AppContent() {
             <BottomDisplayMenu />
           </div>
           <NativeFaceRelayHud />
+          {viewportFileDragActive ? (
+            <div className="viewport-file-drop-overlay" aria-hidden="true">
+              Drop to load in viewport
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

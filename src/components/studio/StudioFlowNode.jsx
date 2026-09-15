@@ -42,10 +42,10 @@ function StudioFlowNode({ data }) {
   const clothingAccessories = Array.isArray(data?.clothingAccessories)
     ? data.clothingAccessories
     : [];
+  // Keep Mage / garment cards visible while clothing is running (same as stage previews).
   const showClothingCards =
     kind === 'appearance_clothing' &&
-    displayStatus !== 'running' &&
-    (showPreview || clothingAccessories.length > 0);
+    (showPreview || clothingAccessories.length > 0 || Boolean(clothingProgress?.total));
 
   const statusLabel =
     displayStatus === 'partial' && clothingProgress?.total

@@ -217,6 +217,39 @@ export function partitionStaleTasks(tasks) {
   return { kept, removed };
 }
 
+const TERMINAL_TASK_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+
+/**
+ * Drop terminal local tasks whose job_id is absent from a *complete* API history
+ * snapshot. Incomplete pages must not prune (would delete jobs beyond the page).
+ *
+ * @param {object[]} tasks
+ * @param {Iterable<string>} historyJobIds
+ * @param {{ historyComplete?: boolean }} [options]
+ * @returns {{ kept: object[], removed: object[] }}
+ */
+export function partitionTasksMissingFromApiHistory(tasks, historyJobIds, options = {}) {
+  const { historyComplete = false } = options;
+  if (!historyComplete) {
+    return { kept: [...(tasks || [])], removed: [] };
+  }
+  const present = new Set(
+    [...(historyJobIds || [])].filter((id) => typeof id === 'string' && id.trim()),
+  );
+  const kept = [];
+  const removed = [];
+  for (const task of tasks || []) {
+    const jobId = resolveTaskJobId(task);
+    if (!jobId || !TERMINAL_TASK_STATUSES.has(task?.status)) {
+      kept.push(task);
+      continue;
+    }
+    if (present.has(jobId)) kept.push(task);
+    else removed.push(task);
+  }
+  return { kept, removed };
+}
+
 /**
  * @param {number} ms
  * @returns {string}
@@ -486,6 +519,17 @@ export function taskFromApiJob(jobStatus, existing = null) {
   const objectName = resolveObjectNameFromJob(jobStatus);
   const mergedOptions = { ...(existing?.options || {}) };
   if (objectName) mergedOptions.object_name = objectName;
+  const inputs =
+    jobStatus?.inputs && typeof jobStatus.inputs === 'object' ? jobStatus.inputs : {};
+  if (inputs.rig_mode && !mergedOptions.rig_mode) {
+    mergedOptions.rig_mode = inputs.rig_mode;
+  }
+  if (inputs.appearance_slot && !mergedOptions.appearance_slot) {
+    mergedOptions.appearance_slot = inputs.appearance_slot;
+  }
+  if (inputs.model_preference && !mergedOptions.model_preference) {
+    mergedOptions.model_preference = inputs.model_preference;
+  }
 
   return {
     id: existing?.id || `job_${jobId}`,

@@ -20,6 +20,7 @@ import {
   writeTaskStorageSnapshot,
   markJobDeletedLocally,
   isJobDeletedLocally,
+  partitionTasksMissingFromApiHistory,
 } from '../library/taskPersistence.js';
 
 describe('taskPersistence', () => {
@@ -83,6 +84,43 @@ describe('taskPersistence', () => {
     expect(isJobDeletedLocally('job-b')).toBe(false);
   });
 
+  it('prunes terminal local tasks missing from a complete API history', () => {
+    const now = new Date();
+    const tasks = [
+      {
+        id: 'keep',
+        status: 'completed',
+        job_id: 'alive-1',
+        createdAt: now,
+        completedAt: now,
+      },
+      {
+        id: 'drop',
+        status: 'completed',
+        job_id: 'deleted-on-dgx',
+        createdAt: now,
+        completedAt: now,
+      },
+      {
+        id: 'running',
+        status: 'running',
+        job_id: 'not-in-history-yet',
+        createdAt: now,
+      },
+    ];
+    const incomplete = partitionTasksMissingFromApiHistory(tasks, ['alive-1'], {
+      historyComplete: false,
+    });
+    expect(incomplete.removed).toHaveLength(0);
+    expect(incomplete.kept).toHaveLength(3);
+
+    const complete = partitionTasksMissingFromApiHistory(tasks, ['alive-1'], {
+      historyComplete: true,
+    });
+    expect(complete.kept.map((t) => t.id).sort()).toEqual(['keep', 'running']);
+    expect(complete.removed.map((t) => t.id)).toEqual(['drop']);
+  });
+
   it('maps API jobs to UI tasks', () => {
     const task = taskFromApiJob({
       job_id: '07da4284-e8be-4aca-938a-d5e4f9777582',
@@ -103,6 +141,31 @@ describe('taskPersistence', () => {
     expect(task.startedAt).toBeInstanceOf(Date);
     expect(task.completedAt).toBeInstanceOf(Date);
     expect(getTaskElapsedMs(task)).toBe(10005);
+  });
+
+  it('taskFromApiJob copies clothing rig_mode from inputs into options', () => {
+    const task = taskFromApiJob({
+      job_id: 'e19159cc-8bcc-4340-8085-3b2ff3a13901',
+      feature: 'auto_rig',
+      status: 'completed',
+      created_at: '2026-09-14T15:22:37.629511-04:00',
+      inputs: {
+        rig_mode: 'appearance_component',
+        appearance_slot: 'Chest',
+        object_name: 'studio_bc_sweatshirt',
+      },
+      result: {
+        mesh_url: '/api/v1/system/jobs/e19159cc-8bcc-4340-8085-3b2ff3a13901/download',
+        generation_info: {
+          model: 'appearance_component_auto_rig',
+          rig_mode: 'appearance_component',
+        },
+      },
+    });
+    expect(task.type).toBe('auto-rigging');
+    expect(task.options.rig_mode).toBe('appearance_component');
+    expect(task.options.appearance_slot).toBe('Chest');
+    expect(task.options.object_name).toContain('sweatshirt');
   });
 
   it('formats elapsed durations for task rows', () => {

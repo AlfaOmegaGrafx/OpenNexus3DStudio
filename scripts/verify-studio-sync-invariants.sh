@@ -59,6 +59,13 @@ need "src/library/taskManager.js" 'async cancelActiveTasks' "taskManager.cancelA
 need "src/library/taskManager.js" '_cancelledJobIds' "poll abort set"
 need "src/context/TaskContext.jsx" 'cancelActiveTasks' "TaskContext exports cancelActiveTasks"
 need "src/components/TaskManager.jsx" 'data-testid="task-stop-btn"' "Task Manager Stop button"
+need "src/components/TaskProgressBar.jsx" 'data-testid="task-progress-stop-btn"' "OpenNexus progress bar Stop"
+need "src/App.jsx" 'onStopTask|cancelTask' "App wires progress bar Stop to cancelTask"
+need "src/App.jsx" 'viewport-file-drop-overlay|is-file-drag-over' "Viewport file-drop overlay"
+need "src/App.css" 'viewport-file-drop-overlay' "Viewport drop overlay CSS"
+need "src/components/App.css" 'viewport-file-drop-overlay' "Viewport drop overlay CSS twin"
+forbid "src/components/TaskManager.css" 'task-row-actions[^}]*max-width:\s*38%' \
+  "Task Manager actions must not clip Stop at max-width 38%"
 need "src/pages/StudioPage.css" 'studio-btn-stop' "Stop button styles"
 
 # --- Thirdweb ConnectButton (P0 revenue / wallet chrome) ---
@@ -128,6 +135,10 @@ need "src/library/studioGraph.js" "clearStudioStageCardsForNewRun" \
   "New pipeline job clears prior stage cards"
 need "src/library/studioGraph.js" "CLEAR_STAGE_CARDS_FROM|fromKind" \
   "Card clear is scoped (Auto-rig keeps image+mesh)"
+need "src/library/studioGraph.js" "auto_rigging: new Set\\(\\['auto_rigging', 'export_asset'\\]\\)" \
+  "Auto-rig clear keeps clothing cards"
+need "src/library/studioGraph.js" "result\\?\\.inputs\\?\\.rig_mode|inputs\\.rig_mode" \
+  "Clothing hydrate matches API-synced appearance_component jobs"
 need "src/pages/StudioPage.jsx" "clearStudioStageCardsForNewRun" \
   "Studio runPipeline clears cards at job start"
 need "src/pages/StudioPage.jsx" "fromKind: clearFromKind|mode === 'rig'" \

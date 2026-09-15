@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import './TaskProgressBar.css';
 
-const TaskProgressBar = ({ tasks }) => {
-  const runningTasks = tasks.filter(
-    (task) => task.status === 'running' || task.status === 'pending',
+const ACTIVE_STATUSES = new Set(['running', 'pending', 'queued']);
+
+const TaskProgressBar = ({ tasks, onStopTask }) => {
+  const [stopping, setStopping] = useState(false);
+  const runningTasks = (tasks || []).filter((task) =>
+    ACTIVE_STATUSES.has(task.status),
   );
   const currentTask =
     runningTasks.length > 0
@@ -32,6 +35,17 @@ const TaskProgressBar = ({ tasks }) => {
     : indeterminate
       ? 'Working…'
       : 'Starting…';
+  const canStop = typeof onStopTask === 'function';
+
+  const handleStop = async () => {
+    if (!canStop || stopping) return;
+    setStopping(true);
+    try {
+      await onStopTask(currentTask);
+    } finally {
+      setStopping(false);
+    }
+  };
 
   return (
     <div className="task-progress-bar">
@@ -43,7 +57,21 @@ const TaskProgressBar = ({ tasks }) => {
               <span className="task-status-message"> — {statusMessage}</span>
             ) : null}
           </span>
-          <span className="progress-percentage">{percentLabel}</span>
+          <div className="progress-info-actions">
+            <span className="progress-percentage">{percentLabel}</span>
+            {canStop ? (
+              <button
+                type="button"
+                className="task-progress-stop"
+                onClick={() => void handleStop()}
+                disabled={stopping}
+                title="Stop this job where it is — do not proceed further"
+                data-testid="task-progress-stop-btn"
+              >
+                {stopping ? '…' : 'Stop'}
+              </button>
+            ) : null}
+          </div>
         </div>
         <div
           className={`progress-track${indeterminate || !hasPercent ? ' progress-track-indeterminate' : ''}`}

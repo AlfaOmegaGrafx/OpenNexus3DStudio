@@ -1295,6 +1295,29 @@
   overscroll-behavior: none;
 }
 
+/* File drag-drop hint — pointer-events none so OrbitControls keep working */
+.viewport-file-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: rgba(0, 40, 80, 0.35);
+  border: 2px dashed rgba(120, 190, 255, 0.85);
+  color: #e8f4ff;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  box-sizing: border-box;
+}
+
+.main-viewport.is-file-drag-over {
+  outline: none;
+}
+
 /* Bottom menu: BottomDisplayMenu pins itself to .main-viewport via JS (see component). */
 .main-viewport .bottom-menu-overlay {
   position: absolute;

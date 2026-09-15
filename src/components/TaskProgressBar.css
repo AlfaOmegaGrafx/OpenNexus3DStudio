@@ -43,11 +43,40 @@
   margin-right: 10px;
 }
 
+.progress-info-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .progress-percentage {
   font-weight: 600;
   color: #28a745;
   flex-shrink: 0;
   font-size: 13px;
+}
+
+.task-progress-stop {
+  flex-shrink: 0;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.2;
+  border-radius: 4px;
+  cursor: pointer;
+  background: #5a2a2a;
+  color: #fcc;
+  border: 1px solid #844;
+}
+
+.task-progress-stop:hover:not(:disabled) {
+  background: #6e3333;
+}
+
+.task-progress-stop:disabled {
+  opacity: 0.7;
+  cursor: default;
 }
 
 .task-status-message {
