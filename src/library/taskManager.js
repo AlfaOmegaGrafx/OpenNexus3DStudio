@@ -66,6 +66,7 @@ import {
   mapApiJobStatusToTaskStatus,
   markJobDeletedLocally,
   partitionStaleTasks,
+  partitionTasksMissingFromApiHistory,
   resolveTaskJobId,
   sortTasksForDisplay,
   STALE_RUNNING_TASK_ERROR,
@@ -2925,12 +2926,13 @@ export class TaskManager {
     return task;
   }
 
-  async syncTasksWithApiHistory(limit = 100) {
+  async syncTasksWithApiHistory(limit = 500) {
     if (!this.isConnected || !this.apiEndpoint) return [];
     await this._reconcileDetachedRunningTasks();
     const base = this.apiEndpoint.replace(/\/$/, '');
+    const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 500);
     const response = await axios.get(`${base}/api/v1/system/jobs/history`, {
-      params: { limit },
+      params: { limit: safeLimit },
       headers: {
         Accept: 'application/json',
         ...get3daigcAuthHeaders(),
@@ -2938,13 +2940,20 @@ export class TaskManager {
       timeout: 15000,
     });
     const jobs = Array.isArray(response.data?.jobs) ? response.data.jobs : [];
+    const pagination = response.data?.pagination || {};
+    const historyTotal = Number(pagination.total);
+    const historyComplete =
+      pagination.has_more === false &&
+      (!Number.isFinite(historyTotal) || jobs.length >= historyTotal);
     const byJobId = this._indexTasksByJobId();
+    const seenJobIds = new Set();
 
     const updated = [];
     for (const job of jobs) {
       const jobId = job?.job_id;
       if (!jobId || isJobDeletedLocally(jobId)) continue;
       if (isApiJobStale(job)) continue;
+      seenJobIds.add(jobId);
       const existing = byJobId.get(jobId) || null;
       let jobStatus = job;
       if (
@@ -3002,6 +3011,28 @@ export class TaskManager {
         this.emit('taskCreated', { task: mapped });
       }
       updated.push(mapped);
+    }
+
+    // LocalStorage used to keep ghost completed rows after DGX job/file cleanup.
+    // When history is complete, drop terminal tasks missing from the API.
+    if (historyComplete) {
+      const { removed: missing } = partitionTasksMissingFromApiHistory(
+        this.getAllTasks(),
+        seenJobIds,
+        { historyComplete: true },
+      );
+      for (const task of missing) {
+        const jobId = resolveTaskJobId(task);
+        if (jobId) markJobDeletedLocally(jobId);
+        this.tasks.delete(task.id);
+        this.emit('taskRemoved', { task, reason: 'missing-from-api' });
+      }
+      if (missing.length) {
+        console.log(
+          `[TaskManager] Pruned ${missing.length} local task(s) missing from DGX job history`,
+        );
+        this.emit('tasksPruned', { count: missing.length, tasks: missing, reason: 'missing-from-api' });
+      }
     }
 
     this._pruneStaleTasks({ silent: true });

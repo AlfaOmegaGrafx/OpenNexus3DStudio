@@ -9,7 +9,139 @@ import {
   getPrimarySkeletonBones,
   getSkeletonJointSphereRadius,
 } from '../library/rigBoneUtils.js';
+import {
+  getStudioRouteVisible,
+  subscribeStudioRouteVisible,
+} from '../library/studioRouteVisibility.js';
 import './TaskMeshPreview.css';
+
+/**
+ * Chrome / ANGLE typically allow ~8–16 WebGL contexts per process. Task Manager
+ * can list 100+ completed mesh jobs — never mount that many Orbit canvases or the
+ * main OpenNexus viewport loses context (`THREE.WebGLRenderer: Context Lost`).
+ * Clothing Studio stage grid (mesh + rig + garments) needs a higher cap while the
+ * Studio route is visible — otherwise on-screen thumbs stay on "Preview queued…"
+ * forever because nothing scrolls out of view to free a slot.
+ */
+export const MAX_LIVE_TASK_MESH_PREVIEWS = 3;
+/** Studio stage: body mesh + rig + up to 8 default garments (App unmounted on /studio). */
+export const MAX_LIVE_TASK_MESH_PREVIEWS_STUDIO = 10;
+
+let livePreviewCount = 0;
+/** @type {Array<() => void>} */
+const previewSlotWaiters = [];
+
+function maxLiveTaskMeshPreviews() {
+  return getStudioRouteVisible()
+    ? MAX_LIVE_TASK_MESH_PREVIEWS_STUDIO
+    : MAX_LIVE_TASK_MESH_PREVIEWS;
+}
+
+function tryGrantPreviewWaiters() {
+  while (previewSlotWaiters.length > 0 && livePreviewCount < maxLiveTaskMeshPreviews()) {
+    const next = previewSlotWaiters.shift();
+    if (next) next();
+  }
+}
+
+/** In-memory GLB bytes so remount / keep-alive resume skips a second network fetch. */
+const MESH_BUFFER_CACHE_MAX = 12;
+/** @type {Map<string, ArrayBuffer>} */
+const meshBufferCache = new Map();
+
+function cacheMeshBuffer(key, buffer) {
+  if (!key || !buffer) return;
+  if (meshBufferCache.has(key)) meshBufferCache.delete(key);
+  meshBufferCache.set(key, buffer);
+  while (meshBufferCache.size > MESH_BUFFER_CACHE_MAX) {
+    const oldest = meshBufferCache.keys().next().value;
+    meshBufferCache.delete(oldest);
+  }
+}
+
+function getCachedMeshBuffer(key) {
+  if (!key || !meshBufferCache.has(key)) return null;
+  const buf = meshBufferCache.get(key);
+  // Refresh LRU order.
+  meshBufferCache.delete(key);
+  meshBufferCache.set(key, buf);
+  return buf;
+}
+
+function acquireTaskMeshPreviewSlot() {
+  let settled = false;
+  /** @type {(ok: boolean) => void} */
+  let resolveFn = () => {};
+  const promise = new Promise((resolve) => {
+    resolveFn = resolve;
+  });
+
+  const grant = () => {
+    if (settled) return;
+    settled = true;
+    livePreviewCount += 1;
+    resolveFn(true);
+  };
+
+  if (livePreviewCount < maxLiveTaskMeshPreviews()) {
+    grant();
+  } else {
+    previewSlotWaiters.push(grant);
+  }
+
+  return {
+    promise,
+    cancel() {
+      if (!settled) {
+        const idx = previewSlotWaiters.indexOf(grant);
+        if (idx >= 0) previewSlotWaiters.splice(idx, 1);
+        settled = true;
+        resolveFn(false);
+        return;
+      }
+      releaseTaskMeshPreviewSlot();
+    },
+  };
+}
+
+function releaseTaskMeshPreviewSlot() {
+  livePreviewCount = Math.max(0, livePreviewCount - 1);
+  tryGrantPreviewWaiters();
+}
+
+// When Clothing Studio becomes visible, raise the cap and drain the queue.
+subscribeStudioRouteVisible(() => {
+  tryGrantPreviewWaiters();
+});
+
+function findNearestOverflowRoot(el) {
+  // Prefer the nearest overflow scroll parent (Completed subbar / sidebar).
+  // root:null + nested overflow often never reports intersecting after layout
+  // changes, which leaves thumbnails stuck on "Waiting for preview…".
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const style = window.getComputedStyle(node);
+    const oy = style.overflowY;
+    const ox = style.overflowX;
+    if (
+      oy === 'auto' ||
+      oy === 'scroll' ||
+      oy === 'overlay' ||
+      ox === 'auto' ||
+      ox === 'scroll' ||
+      ox === 'overlay'
+    ) {
+      return node;
+    }
+  }
+  return null;
+}
+
+function rectIntersectsViewport(rect) {
+  if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+  const vh = window.innerHeight || 0;
+  const vw = window.innerWidth || 0;
+  return rect.bottom > 0 && rect.top < vh && rect.right > 0 && rect.left < vw;
+}
 
 /**
  * Compact OrbitControls GLB preview for Task Manager / Studio.
@@ -36,6 +168,7 @@ export default function TaskMeshPreview({
 }) {
   const hostRef = useRef(null);
   const [inView, setInView] = useState(false);
+  const [slotReady, setSlotReady] = useState(false);
   const [meshStatus, setMeshStatus] = useState('idle');
   const [meshError, setMeshError] = useState(null);
   const [bonesOn, setBonesOn] = useState(
@@ -56,57 +189,71 @@ export default function TaskMeshPreview({
       return undefined;
     }
 
-    // Prefer the nearest overflow scroll parent (Completed subbar / sidebar).
-    // root:null + nested overflow often never reports intersecting after layout
-    // changes, which leaves thumbnails stuck on "Waiting for preview…".
-    let root = null;
-    for (let node = el.parentElement; node; node = node.parentElement) {
-      const style = window.getComputedStyle(node);
-      const oy = style.overflowY;
-      const ox = style.overflowX;
-      if (
-        oy === 'auto' ||
-        oy === 'scroll' ||
-        oy === 'overlay' ||
-        ox === 'auto' ||
-        ox === 'scroll' ||
-        ox === 'overlay'
-      ) {
-        root = node;
-        break;
+    const inStudioKeepAlive = Boolean(el.closest('.studio-route-keepalive'));
+    const root = findNearestOverflowRoot(el);
+    const markVisible = (visible) => {
+      // Clothing Studio keep-alive must not hold WebGL while the route is hidden
+      // (full-size visibility:hidden still "intersects" and starved OpenNexus).
+      if (inStudioKeepAlive && !getStudioRouteVisible()) {
+        setInView(false);
+        return;
       }
-    }
+      setInView(Boolean(visible));
+    };
 
-    const markVisible = () => setInView(true);
+    // Stay connected: leaving the scrollport must drop inView so WebGL disposes.
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting || e.intersectionRatio > 0)) {
-          markVisible();
-          io.disconnect();
-        }
+        const hit = entries.some((e) => e.isIntersecting || e.intersectionRatio > 0);
+        markVisible(hit);
       },
-      { root, rootMargin: '120px', threshold: [0, 0.01, 0.05] },
+      { root, rootMargin: '80px', threshold: [0, 0.01, 0.05] },
     );
     io.observe(el);
 
-    // Immediate + delayed fallbacks so hard-refresh never leaves blank thumbs.
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      const vh = window.innerHeight || 0;
-      const vw = window.innerWidth || 0;
-      if (rect.bottom > 0 && rect.top < vh && rect.right > 0 && rect.left < vw) {
-        markVisible();
-      }
+    // One-shot: only thumbs already on-screen (not every row after a timer).
+    if (rectIntersectsViewport(el.getBoundingClientRect())) {
+      markVisible(true);
     }
-    const fallbackId = window.setTimeout(markVisible, 1200);
+
+    const unsubStudio = inStudioKeepAlive
+      ? subscribeStudioRouteVisible((studioVisible) => {
+          if (!studioVisible) {
+            setInView(false);
+            return;
+          }
+          if (rectIntersectsViewport(el.getBoundingClientRect())) {
+            setInView(true);
+          }
+        })
+      : () => {};
 
     return () => {
       io.disconnect();
-      window.clearTimeout(fallbackId);
+      unsubStudio();
     };
   }, []);
 
-  const shouldLoad = Boolean(autoLoad3d && meshUrl && inView);
+  // Cap concurrent WebGL contexts across all TaskMeshPreview instances.
+  useEffect(() => {
+    if (!inView) {
+      setSlotReady(false);
+      return undefined;
+    }
+    const slot = acquireTaskMeshPreviewSlot();
+    let active = true;
+    slot.promise.then((ok) => {
+      if (!active) return;
+      setSlotReady(Boolean(ok));
+    });
+    return () => {
+      active = false;
+      setSlotReady(false);
+      slot.cancel();
+    };
+  }, [inView]);
+
+  const shouldLoad = Boolean(autoLoad3d && meshUrl && inView && slotReady);
   const effectiveBones = boneToggle ? bonesOn : Boolean(showBones);
 
   return (
@@ -134,8 +281,10 @@ export default function TaskMeshPreview({
       )}
       {!meshUrl ? (
         <div className="task-mesh-preview-hint">Preview unavailable</div>
-      ) : !shouldLoad ? (
+      ) : !inView ? (
         <div className="task-mesh-preview-hint">Waiting for preview…</div>
+      ) : !slotReady ? (
+        <div className="task-mesh-preview-hint">Preview queued…</div>
       ) : (
         <>
           <TaskMeshOrbitCanvas
@@ -359,9 +508,13 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
 
     const animate = () => {
       if (cancelled) return;
+      animationId = requestAnimationFrame(animate);
+      // Pause when the browser tab is backgrounded (Studio hide unmounts this canvas).
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
       controls.update();
       renderer.render(scene, camera);
-      animationId = requestAnimationFrame(animate);
     };
     animate();
 
@@ -369,15 +522,23 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
     onErrorRef.current?.(null);
 
     const abs = resolveTaskModelUrl(meshUrl, apiEndpoint);
-    fetch(abs, { headers: get3daigcAuthHeaders() })
-      .then((response) => {
+    const loadBuffer = () => {
+      const cached = getCachedMeshBuffer(abs);
+      if (cached) return Promise.resolve(cached);
+      return fetch(abs, { headers: get3daigcAuthHeaders() }).then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const type = response.headers.get('content-type') || '';
         if (type.includes('text/html')) {
           throw new Error('Mesh URL returned HTML (check API proxy)');
         }
-        return response.arrayBuffer();
-      })
+        return response.arrayBuffer().then((buffer) => {
+          cacheMeshBuffer(abs, buffer);
+          return buffer;
+        });
+      });
+    };
+
+    loadBuffer()
       .then(
         (buffer) =>
           new Promise((resolve, reject) => {
@@ -385,8 +546,10 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
               reject(new Error('Empty mesh download'));
               return;
             }
+            // GLTFLoader.parse may detach/transfer the buffer — clone cached bytes.
+            const parseBuf = buffer.slice(0);
             const loader = new GLTFLoader();
-            loader.parse(buffer, '', resolve, reject);
+            loader.parse(parseBuf, '', resolve, reject);
           }),
       )
       .then((gltf) => {
@@ -437,6 +600,11 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
           if (Array.isArray(mat)) mat.forEach((m) => m.dispose?.());
           else mat?.dispose?.();
         });
+      }
+      try {
+        renderer?.forceContextLoss?.();
+      } catch {
+        /* ignore */
       }
       renderer?.dispose();
       if (renderer?.domElement?.parentNode === mount) {

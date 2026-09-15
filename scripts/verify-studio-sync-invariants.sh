@@ -68,6 +68,13 @@ forbid "src/components/TaskManager.css" 'task-row-actions[^}]*max-width:\s*38%' 
   "Task Manager actions must not clip Stop at max-width 38%"
 need "src/pages/StudioPage.css" 'studio-btn-stop' "Stop button styles"
 
+# --- Studio WebGL keep-alive + DGX task history prune (2026-09-15) ---
+need "src/Main.jsx" 'StudioKeepAlive|StudioAwareMainApp' "Clothing Studio keep-alive routing"
+need "src/Main.jsx" 'setStudioRouteVisible' "Main notifies previews when /studio hidden"
+need "src/library/studioRouteVisibility.js" 'subscribeStudioRouteVisible' "Studio route visibility bus"
+need "src/library/taskManager.js" 'partitionTasksMissingFromApiHistory' "Prune ghost tasks missing from API history"
+need "src/library/taskManager.js" 'historyComplete' "Only prune when job history snapshot is complete"
+
 # --- Thirdweb ConnectButton (P0 revenue / wallet chrome) ---
 need "src/components/ConnectWalletButton.jsx" 'ConnectButton' "Thirdweb ConnectButton component"
 need "src/components/ConnectWalletButton.jsx" 'getThirdwebClientId' "Connect reads VITE_THIRDWEB_CLIENT_ID"

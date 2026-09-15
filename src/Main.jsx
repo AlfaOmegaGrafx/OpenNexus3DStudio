@@ -14,6 +14,7 @@ import { initRemoteLogClient } from './library/remoteLogClient.js'
 import { initNativeFaceBridge } from './library/nativeFaceBridge.js'
 import { initNativeFaceRelayFromUrl } from './library/nativeFaceRelay.js'
 import { initNativeFacePlaybackFromUrl } from './library/nativeFacePlayback.js'
+import { setStudioRouteVisible } from './library/studioRouteVisibility.js'
 
 // Remote logging (opt-in):
 // - Set env: VITE_REMOTE_LOG=1
@@ -74,6 +75,58 @@ function IwsdkAgentRedirect() {
   return null
 }
 
+function isStudioPath(pathname) {
+  return pathname === '/studio' || pathname.startsWith('/studio/')
+}
+
+/**
+ * Keep Clothing Studio React state mounted after first visit.
+ * When leaving /studio, hide with display:none so TaskMeshPreview IntersectionObserver
+ * drops inView and **releases WebGL** (Intel Iris ~8–16 contexts — keeping 3 live
+ * previews while OpenNexus remounts starves the main viewport).
+ * Mesh bytes stay in TaskMeshPreview's in-memory cache for a fast remount.
+ */
+function StudioKeepAlive() {
+  const location = useLocation()
+  const visible = isStudioPath(location.pathname)
+  const [mounted, setMounted] = React.useState(visible)
+
+  React.useEffect(() => {
+    if (visible) setMounted(true)
+  }, [visible])
+
+  React.useEffect(() => {
+    setStudioRouteVisible(visible)
+  }, [visible])
+
+  if (!mounted) return null
+
+  return (
+    <div
+      className="studio-route-keepalive"
+      aria-hidden={!visible}
+      style={
+        visible
+          ? { minHeight: '100vh' }
+          : {
+              display: 'none',
+            }
+      }
+    >
+      <Suspense fallback={<div style={{ padding: 16, color: '#ccc' }}>Loading Studio…</div>}>
+        <StudioPage />
+      </Suspense>
+    </div>
+  )
+}
+
+/** Guard: never mount main App under /studio (keep-alive owns that route). */
+function StudioAwareMainApp() {
+  const location = useLocation()
+  if (isStudioPath(location.pathname)) return null
+  return <App />
+}
+
 const rootElement = document.getElementById('root')
 const appTree = (
   <React.StrictMode>
@@ -81,6 +134,7 @@ const appTree = (
     <AccountProvider>
     <BrowserRouter>
       <IwsdkAgentRedirect />
+      <StudioKeepAlive />
       <Routes>
         <Route
           path="/xr"
@@ -98,14 +152,8 @@ const appTree = (
             </Suspense>
           }
         />
-        <Route
-          path="/studio"
-          element={
-            <Suspense fallback={<div style={{ padding: 16, color: '#ccc' }}>Loading Studio…</div>}>
-              <StudioPage />
-            </Suspense>
-          }
-        />
+        {/* Studio is keep-alive mounted above; route keeps /studio URL matching. */}
+        <Route path="/studio" element={null} />
         <Route
           path="/companion"
           element={
@@ -114,7 +162,12 @@ const appTree = (
             </Suspense>
           }
         />
-        <Route path="/*" element={<App />} />
+        <Route
+          path="/*"
+          element={
+            <StudioAwareMainApp />
+          }
+        />
       </Routes>
     </BrowserRouter>
     </AccountProvider>

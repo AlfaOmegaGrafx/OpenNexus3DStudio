@@ -1,0 +1,38 @@
+---
+description: HARD — Studio WebGL keep-alive + preview slot cap + DGX task history prune (2026-09-15)
+alwaysApply: true
+---
+
+# Studio WebGL keep-alive + task sync — user-locked (2026-09-15)
+
+**User:** Lock remaining dirty Studio preview / routing / Task Manager sync work.
+
+Unlock only if the user says **`Unlock studio-webgl-keepalive-20260915`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Studio keep-alive routing | `src/Main.jsx` | `StudioKeepAlive` mounts `/studio` once; hides with `display:none` off-route; `StudioAwareMainApp` prevents double-mount of main `App` on `/studio`; `setStudioRouteVisible` wired |
+| Route visibility bus | `src/library/studioRouteVisibility.js` | `setStudioRouteVisible` / `subscribeStudioRouteVisible` notify previews when Studio hidden |
+| WebGL preview cap + release | `src/components/TaskMeshPreview.jsx` | `MAX_LIVE_TASK_MESH_PREVIEWS` (main) + `MAX_LIVE_TASK_MESH_PREVIEWS_STUDIO`; slot acquire/release; **no** `setTimeout(markVisible, 1200)`; IO stays connected; mesh buffer cache; subscribes to studio route visibility |
+| DGX history ghost prune | `src/library/taskManager.js` | `syncTasksWithApiHistory` uses limit ≤500; when history complete, `partitionTasksMissingFromApiHistory` drops terminal local rows missing from API |
+| Tests | `src/__tests__/studioRouteVisibility.test.js`, `src/__tests__/taskMeshPreviewWebglCap.test.js` | Guards above stay enforced |
+
+## Do not
+
+- Remount full Studio on every `/studio` navigation (drops state / spawns WebGL storm)
+- Force all TaskMeshPreview rows visible via delayed timer
+- Disconnect IntersectionObserver on first intersect (leaks contexts while scrolling)
+- Revert history-complete prune (ghost completed tasks after DGX cleanup)
+
+## Mechanical check
+
+`bash scripts/verify-studio-sync-invariants.sh` — Studio keep-alive, route visibility module, task history prune.
+
+## Related
+
+- Claim id: `lock-studio-webgl-keepalive-20260915`
+- UI Stop/clothing lock: `ui-fixes-20260915-protected.mdc`
+- Mage Edit: `mage-edit-clothing-cards-protected.mdc`
+- `user-lock-do-not-touch.mdc`
