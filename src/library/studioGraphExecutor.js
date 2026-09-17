@@ -211,6 +211,8 @@ async function runSingleTextToImageView(createAndStartTask, deps, {
   viewId,
   studioScope = {},
   onJobQueued = null,
+  clothingLabel = null,
+  appearanceSlot = null,
 }) {
   const negativePrompt = buildTextToImageNegativePrompt(promptOptions);
   const modelParameters = {};
@@ -228,6 +230,8 @@ async function runSingleTextToImageView(createAndStartTask, deps, {
       object_name: objectName,
       text_to_image_prompt_options: promptOptions,
       model_parameters: Object.keys(modelParameters).length ? modelParameters : undefined,
+      ...(clothingLabel ? { clothing_label: clothingLabel } : {}),
+      ...(appearanceSlot ? { appearance_slot: appearanceSlot } : {}),
       ...studioScope,
       ...(typeof onJobQueued === 'function' ? { onJobQueued } : {}),
     },
@@ -327,6 +331,18 @@ async function queueStudioArc2AvatarHead(current, deps, faceSelfieFile) {
   return current;
 }
 
+function throwIfStudioPipelineAborted(opts) {
+  const aborted =
+    typeof opts?.isAborted === 'function'
+      ? Boolean(opts.isAborted())
+      : Boolean(opts?.signal?.aborted);
+  if (!aborted) return;
+  const err = new Error('Stopped by user');
+  err.code = 'JOB_CANCELLED';
+  err.cancelled = true;
+  throw err;
+}
+
 export async function runStudioPipeline(project, deps, opts = {}) {
   const { createAndStartTask, apiEndpoint, onProjectChange, onStatus, characterManager } = deps;
   const until = opts.until || 'appearance_clothing';
@@ -393,6 +409,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
   const forceKinds = new Set(opts.forceKinds || []);
 
   for (const node of runnable) {
+    throwIfStudioPipelineAborted(opts);
     // Body+Cloth resume: skip finished image/mesh stages so wrap can start
     // without re-queueing. Do not skip clothing/edit/rig (force-rerun paths).
     if (
@@ -590,7 +607,10 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               objectName: studioObjectNameFor(current, { role: 'garbed' }),
               seed: null,
               viewId: 'front',
-              studioScope,
+              studioScope: {
+                ...studioScope,
+                studio_preview_role: 'garbed',
+              },
               onJobQueued: (jobId) => {
                 if (!jobId) return;
                 emit(
@@ -1184,6 +1204,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
             continue;
           }
           const acc = accessories[i];
+          throwIfStudioPipelineAborted(opts);
           const objectName = studioClothingObjectName(current, acc, i);
           let existing = findClothingResultEntry(results, acc, objectName);
           const force = forceClothingIndexes.has(i);
@@ -1253,6 +1274,8 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               options: {
                 model_preference: 'mage_flow_edit_turbo',
                 object_name: `${objectName}_edit`,
+                clothing_label: acc.label,
+                appearance_slot: acc.appearance_slot,
                 model_parameters: {
                   num_inference_steps: 4,
                   guidance_scale: 1.0,
@@ -1301,9 +1324,35 @@ export async function runStudioPipeline(project, deps, opts = {}) {
                 seed: null,
                 viewId: 'front',
                 studioScope,
+                clothingLabel: acc.label,
+                appearanceSlot: acc.appearance_slot,
               });
             }
           }
+
+          // Emit image ASAP so Clothing cards show a 2D thumb while mesh/rig run.
+          results = upsertClothingResultEntry(results, {
+            label: acc.label,
+            appearance_slot: acc.appearance_slot,
+            objectName,
+            imageUrl: imageResult.imageUrl,
+            imageJobId: imageResult.jobId || existing?.imageJobId || null,
+            meshUrl: force ? null : existing?.meshUrl || null,
+            meshJobId: force ? null : existing?.meshJobId || null,
+            traitUrl: force ? null : existing?.traitUrl || null,
+            jobId: force ? null : existing?.jobId || null,
+            equipped: Boolean(existing?.equipped),
+            equipSlot: existing?.equipSlot || null,
+            error: null,
+            startedAt: existing?.startedAt || new Date().toISOString(),
+            completedAt: null,
+          });
+          emit(
+            updateNode(current, node.id, {
+              status: 'running',
+              data: { accessories, results },
+            }),
+          );
 
           let meshUrl = force ? null : existing?.meshUrl || null;
           let meshApi = !force && existing?.meshJobId ? { job_id: existing.meshJobId } : null;
@@ -1334,6 +1383,8 @@ export async function runStudioPipeline(project, deps, opts = {}) {
                 options: {
                   model_preference: clothingMeshModel,
                   object_name: objectName,
+                  clothing_label: acc.label,
+                  appearance_slot: acc.appearance_slot,
                   ...studioScope,
                 },
               },
@@ -1349,6 +1400,31 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               throw new Error(`Clothing mesh failed for ${acc.label}`);
             }
           }
+
+          // Emit mesh preview as soon as Pixel3D finishes (before appearance_component).
+          results = upsertClothingResultEntry(results, {
+            label: acc.label,
+            appearance_slot: acc.appearance_slot,
+            objectName,
+            imageUrl: imageResult.imageUrl,
+            imageJobId: imageResult.jobId || existing?.imageJobId || null,
+            meshUrl,
+            meshJobId:
+              meshApi?.job_id || existing?.meshJobId || resolveStudioMeshJobId(meshApi, meshUrl, existing),
+            traitUrl: force ? null : existing?.traitUrl || null,
+            jobId: force ? null : existing?.jobId || null,
+            equipped: Boolean(existing?.equipped),
+            equipSlot: existing?.equipSlot || null,
+            error: null,
+            startedAt: existing?.startedAt || new Date().toISOString(),
+            completedAt: null,
+          });
+          emit(
+            updateNode(current, node.id, {
+              status: 'running',
+              data: { accessories, results },
+            }),
+          );
 
           const meshJobId = resolveStudioMeshJobId(meshApi, meshUrl, existing);
           const rigOpts = buildAppearanceComponentAutoRigOptions({
@@ -1373,6 +1449,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
                 imageFile: null,
                 options: {
                   object_name: objectName,
+                  clothing_label: acc.label,
                   ...rigOpts,
                   ...studioScope,
                   studio_input_mesh_job_id: meshJobId,

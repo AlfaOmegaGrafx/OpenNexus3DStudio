@@ -16,6 +16,7 @@ import {
   mapApiJobStatusToTaskStatus,
   resolveTaskJobId,
   serializeTaskForStorage,
+  summarizeTaskError,
   taskFromApiJob,
   writeTaskStorageSnapshot,
   markJobDeletedLocally,
@@ -168,6 +169,161 @@ describe('taskPersistence', () => {
     expect(task.options.object_name).toContain('sweatshirt');
   });
 
+  it('taskFromApiJob prefers clothing_label for Task Manager title', () => {
+    const task = taskFromApiJob({
+      job_id: '30596c6b-0000-0000-0000-000000000001',
+      feature: 'image_to_textured_mesh',
+      status: 'completed',
+      created_at: '2026-09-15T03:24:25.000Z',
+      inputs: {
+        clothing_label: 'urban washed blue graphic sweatshirt',
+        appearance_slot: 'Chest',
+        object_name: 'studio_bc_sweatshirt',
+        prompt:
+          'urban washed blue graphic sweatshirt, Chest slot wearable for humanoid avatar',
+      },
+      result: {
+        mesh_url: '/api/v1/system/jobs/30596c6b-0000-0000-0000-000000000001/download',
+      },
+    });
+    expect(task.name).toBe('urban washed blue graphic sweatshirt');
+    expect(task.options.clothing_label).toBe('urban washed blue graphic sweatshirt');
+    expect(task.options.appearance_slot).toBe('Chest');
+    expect(task.prompt).toMatch(/urban washed blue graphic sweatshirt/);
+  });
+
+  it('enrichTasksWithClothingLabels backfills mesh jobs from sibling auto_rig', async () => {
+    const {
+      enrichTasksWithClothingLabels,
+      humanizeStudioObjectName,
+      extractGarmentLabelFromPrompt,
+      isApiFeaturePrompt,
+      formatStudioPreviewLabel,
+    } = await import('../library/taskPersistence.js');
+    expect(
+      humanizeStudioObjectName(
+        'studio_bc_20260914T1909_urban_washed_blue_graphic_sweatshirt_Tex',
+      ),
+    ).toBe('urban washed blue graphic sweatshirt');
+    expect(
+      humanizeStudioObjectName(
+        'studio_bc_20260916T0339_studio_bc_20260915T1533_urban_washed_blue_graphic_sweatshirt',
+      ),
+    ).toBe('urban washed blue graphic sweatshirt');
+    expect(
+      extractGarmentLabelFromPrompt(
+        'urban washed blue graphic sweatshirt, Chest slot wearable for humanoid avatar, …',
+      ),
+    ).toEqual({ label: 'urban washed blue graphic sweatshirt', slot: 'Chest' });
+    expect(isApiFeaturePrompt('image_to_textured_mesh')).toBe(true);
+    expect(isApiFeaturePrompt('urban washed blue graphic sweatshirt')).toBe(false);
+    const { isJunkDisplayName, buildTaskNameFromJob } = await import('../library/taskPersistence.js');
+    expect(isJunkDisplayName('202609')).toBe(true);
+    expect(isJunkDisplayName('API job')).toBe(true);
+    expect(isJunkDisplayName('urban washed blue graphic sweatshirt')).toBe(false);
+    expect(humanizeStudioObjectName('studio_bc_202609')).toBe(null);
+    expect(
+      buildTaskNameFromJob({
+        feature: 'auto_rig',
+        inputs: { object_name: 'studio_bc_20260915T0000' },
+      }),
+    ).toBe('Rigged body');
+    expect(
+      formatStudioPreviewLabel({
+        objectName: 'studio_bc_20260916T0345_studio_bc_garbed',
+        prompt: 'muscular male, cyberpunk streetwear silhouette, technowear',
+        role: 'garbed',
+      }),
+    ).toBe('Generated Image Fully Clothed Preview');
+    expect(
+      formatStudioPreviewLabel({
+        objectName: 'studio_bc_20260916T0345_asset_garbed',
+        prompt:
+          'muscular male, full body adult humanoid, wearing a complete outfit, fully dressed and garbed',
+      }),
+    ).toBe('Generated Image Fully Clothed Preview');
+    expect(
+      formatStudioPreviewLabel({
+        objectName:
+          'studio_bc_20260914T1909_urban_washed_blue_graphic_sweatshirt_Tex',
+        role: 'mesh',
+      }),
+    ).toBe('urban washed blue graphic sweatshirt');
+
+    const meshGlb =
+      'outputs/meshes/pixal3d_image_to_textured_mesh_upload_bec499cb-4f34-41ac-9bdc-30ed17e649ea_1789413347.glb';
+    const tasks = [
+      {
+        id: 'job_2a18beaf',
+        type: 'image-to-3d',
+        name: 'Image To 3d',
+        prompt: 'image_to_textured_mesh',
+        options: {},
+        startedAt: new Date('2026-09-14T15:15:47-04:00'),
+        result: {
+          output_mesh_path: meshGlb,
+          inputs: {
+            image_path: 'uploads/image/aa/upload_bec499cb-4f34-41ac-9bdc-30ed17e649ea.png',
+          },
+        },
+      },
+      {
+        id: 'job_e19159cc',
+        type: 'auto-rigging',
+        name: 'studio_bc_20260914T1909_urban_washed_blue_graphic_sweatshirt_Tex',
+        options: {
+          rig_mode: 'appearance_component',
+          appearance_slot: 'Chest',
+          object_name: 'studio_bc_20260914T1909_urban_washed_blue_graphic_sweatshirt_Tex',
+          mesh_path: meshGlb,
+        },
+        result: {
+          inputs: {
+            mesh_path: meshGlb,
+            appearance_slot: 'Chest',
+            object_name: 'studio_bc_20260914T1909_urban_washed_blue_graphic_sweatshirt_Tex',
+            rig_mode: 'appearance_component',
+          },
+        },
+      },
+    ];
+    expect(enrichTasksWithClothingLabels(tasks)).toBeGreaterThanOrEqual(1);
+    expect(tasks[0].options.clothing_label).toBe('urban washed blue graphic sweatshirt');
+    expect(tasks[0].options.appearance_slot).toBe('Chest');
+    expect(tasks[0].name).toBe('urban washed blue graphic sweatshirt');
+    expect(isApiFeaturePrompt(tasks[0].prompt)).toBe(false);
+    // Junk studio_* auto-rig titles get rewritten on the second pass.
+    expect(tasks[1].name).toBe('urban washed blue graphic sweatshirt');
+  });
+
+  it('rewrites numeric/API-job titles to word labels', async () => {
+    const { enrichTasksWithClothingLabels } = await import('../library/taskPersistence.js');
+    const tasks = [
+      {
+        id: 'job_num',
+        type: 'auto-rigging',
+        name: '202609',
+        prompt: '202609',
+        options: { object_name: 'studio_bc_20260915T0000' },
+        startedAt: new Date('2026-09-15T00:00:00Z'),
+      },
+      {
+        id: 'job_api',
+        type: 'image-to-3d',
+        name: 'API job',
+        prompt: 'API job',
+        options: {},
+        startedAt: new Date('2026-09-15T00:01:00Z'),
+        result: { output_mesh_path: 'outputs/meshes/body.glb' },
+      },
+    ];
+    expect(enrichTasksWithClothingLabels(tasks)).toBeGreaterThanOrEqual(1);
+    expect(tasks[0].name).toBe('Rigged body');
+    expect(tasks[0].prompt).toBe('');
+    expect(tasks[1].name).toBe('Body mesh');
+    expect(tasks[1].prompt).toBe('');
+  });
+
   it('formats elapsed durations for task rows', () => {
     expect(formatTaskDurationMs(9500)).toBe('10s');
     expect(formatTaskDurationMs(65000)).toBe('1m 5s');
@@ -195,6 +351,18 @@ describe('taskPersistence', () => {
     expect(mapApiJobStatusToTaskStatus('processing')).toBe('running');
     expect(mapApiJobStatusToTaskStatus('completed')).toBe('completed');
     expect(featureToTaskType('image_to_world')).toBe('image-to-world');
+  });
+
+  it('summarizes failed task errors to one line', () => {
+    expect(summarizeTaskError('Worker process terminated before job completed')).toBe(
+      'Worker process terminated before job completed',
+    );
+    expect(
+      summarizeTaskError(
+        'Pixal3D inference failed (exit -15):\n\n[SPARSE] Conv backend: flex_gemm\nlong stack…',
+      ),
+    ).toBe('Pixal3D inference failed (exit -15):');
+    expect(summarizeTaskError(`Error: ${'x'.repeat(200)}`).endsWith('…')).toBe(true);
   });
 
   it('ignores invalid storage payloads', () => {

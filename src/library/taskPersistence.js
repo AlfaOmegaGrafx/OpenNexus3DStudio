@@ -438,6 +438,480 @@ export function mapApiJobStatusToTaskStatus(status) {
 }
 
 /**
+ * One-line summary for Task Manager failed rows (full text on expand).
+ * @param {unknown} error
+ * @param {{ maxLen?: number }} [opts]
+ * @returns {string}
+ */
+export function summarizeTaskError(error, opts = {}) {
+  const maxLen = Math.max(24, Number(opts.maxLen) || 96);
+  const raw = String(error ?? '').replace(/\r\n/g, '\n').trim();
+  if (!raw) return 'Job failed';
+  const firstLine = raw.split('\n').find((line) => line.trim()) || raw;
+  const cleaned = firstLine.replace(/^Error:\s*/i, '').trim() || 'Job failed';
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+/**
+ * Reject machine leftovers that must never be Task Manager / Studio titles.
+ * @param {string} [raw]
+ * @returns {boolean}
+ */
+export function isJunkDisplayName(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return true;
+  if (isApiFeaturePrompt(s)) return true;
+  if (/^api job$/i.test(s)) return true;
+  if (/^preview$/i.test(s)) return true;
+  // Timestamp / date fragments from peeled studio_bc_202609… ids
+  if (/^\d+$/.test(s)) return true;
+  if (/^20\d{2}(\d{2})?$/i.test(s)) return true; // 2026, 202609
+  if (/^\d{8}T\d{0,6}$/i.test(s)) return true;
+  if (/^studio[_-]/i.test(s)) return true;
+  if (/^job[_-]/i.test(s)) return true;
+  if (/image_to_textured_mesh/i.test(s)) return true;
+  if (/^Image To 3d\b/i.test(s)) return true;
+  return false;
+}
+
+/** Clothing Studio Body+Cloth clothed preview — Task Manager / stage card title. */
+export const GARBED_PREVIEW_DISPLAY_NAME = 'Generated Image Fully Clothed Preview';
+
+/**
+ * True for Body+Cloth fully-clothed Krea preview jobs (not the nude mesh source).
+ * @param {object|null|undefined} taskOrParts
+ * @returns {boolean}
+ */
+export function isGarbedPreviewTask(taskOrParts) {
+  if (!taskOrParts || typeof taskOrParts !== 'object') return false;
+  const opts =
+    taskOrParts.options && typeof taskOrParts.options === 'object'
+      ? taskOrParts.options
+      : taskOrParts;
+  if (opts.studio_preview_role === 'garbed' || taskOrParts.studio_preview_role === 'garbed') {
+    return true;
+  }
+  const objectName = String(
+    opts.object_name || taskOrParts.objectName || taskOrParts.name || '',
+  );
+  if (/_garbed$/i.test(objectName) || /_garbed[_-]/i.test(objectName)) return true;
+  const prompt = String(taskOrParts.prompt || opts.prompt || '');
+  if (/fully dressed and garbed/i.test(prompt)) return true;
+  if (/Fully clothed preview/i.test(String(taskOrParts.name || ''))) return true;
+  return false;
+}
+
+/**
+ * Strip Studio `studio_<code>_<timestamp>_…` wrappers (incl. nested re-exports)
+ * into a readable label.
+ * e.g. studio_bc_20260914T1909_urban_washed_blue_graphic_sweatshirt_Tex
+ *   → urban washed blue graphic sweatshirt
+ * @param {string} [raw]
+ * @returns {string|null}
+ */
+export function humanizeStudioObjectName(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return null;
+  // Peel nested studio_<code>_<YYYYMMDDTHHMM>_ prefixes (Body+Cloth re-exports nest these).
+  let guard = 0;
+  while (guard++ < 10) {
+    const nested = s.match(/^studio[_-]?[a-z0-9]+[_-](\d{8}T\d{3,6})[_-]+(.+)$/i);
+    if (!nested) break;
+    s = nested[2];
+  }
+  s = s.replace(/^studio[_-]?[a-z0-9]+[_-]?/i, '');
+  // Drop leading date stamps even when incomplete (studio_bc_202609 → 202609).
+  s = s.replace(/^\d{8}T\d{0,6}[_-]*/i, '');
+  s = s.replace(/^20\d{4}[_-]*/i, ''); // 202609 / 20260914 leftovers
+  s = s.replace(/^\d{6,8}[_-]*/i, '');
+  // Role suffixes only — do not strip trailing "_body" from names like "composable_body".
+  s = s.replace(/_(Tex|img|mesh|rig|vrm|glb|garbed)$/i, '');
+  s = s.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s || /^(job|garbed|body|asset|studio)\b/i.test(s)) return null;
+  if (isJunkDisplayName(s)) return null;
+  if (/^[a-f0-9-]{16,}$/i.test(s)) return null;
+  // Must contain at least one letter — never return pure digits.
+  if (!/[a-z]/i.test(s)) return null;
+  return s;
+}
+
+/**
+ * Human-readable label for Clothing Studio stage / graph previews
+ * (matches Task Manager clothing card title style).
+ *
+ * @param {{
+ *   objectName?: string|null,
+ *   prompt?: string|null,
+ *   projectName?: string|null,
+ *   role?: 'garbed'|'body'|'mesh'|'rig'|'image'|'edit'|string|null,
+ * }} [opts]
+ * @returns {string}
+ */
+export function formatStudioPreviewLabel(opts = {}) {
+  const objectName = opts.objectName || '';
+  const prompt = opts.prompt || '';
+  const projectName = opts.projectName || '';
+  const role = opts.role || null;
+
+  // Body+Cloth clothed preview — always the Studio product name (not subject prompt).
+  if (
+    role === 'garbed' ||
+    isGarbedPreviewTask({ objectName, prompt, options: { object_name: objectName } })
+  ) {
+    return GARBED_PREVIEW_DISPLAY_NAME;
+  }
+
+  const garment = extractGarmentLabelFromPrompt(prompt);
+  if (garment?.label && !isJunkDisplayName(garment.label)) return garment.label;
+
+  const humanized = humanizeStudioObjectName(objectName);
+  // Prefer a multi-word humanized slug (real garment / subject), not leftover junk.
+  if (humanized && !isJunkDisplayName(humanized) && (/\s/.test(humanized) || humanized.length >= 12)) {
+    return humanized;
+  }
+
+  const promptSubject = (() => {
+    const text = String(prompt || '').trim();
+    if (!text || isApiFeaturePrompt(text) || isJunkDisplayName(text)) return null;
+    const first = text.split(',')[0].trim();
+    if (
+      first.length >= 3 &&
+      first.length <= 96 &&
+      !/^studio[_-]/i.test(first) &&
+      !isJunkDisplayName(first) &&
+      /[a-z]/i.test(first)
+    ) {
+      return first;
+    }
+    if (text.length <= 96 && /[a-z]/i.test(text)) return text;
+    if (/[a-z]/i.test(text)) return `${text.slice(0, 72).trimEnd()}…`;
+    return null;
+  })();
+  if (promptSubject) return promptSubject;
+
+  if (humanized && !isJunkDisplayName(humanized)) return humanized;
+
+  const project = String(projectName || '').trim();
+  if (project && !isJunkDisplayName(project) && !/^studio[_-]/i.test(project) && /[a-z]/i.test(project)) {
+    return project;
+  }
+
+  if (role === 'rig') return 'Rigged body';
+  if (role === 'mesh') return 'Body mesh';
+  if (role === 'edit') return 'Edited image';
+  if (role === 'image') return 'Generated image';
+  return 'Preview';
+}
+
+/**
+ * Garment subject prefix from Appearance / Krea prompts.
+ * @param {string} [prompt]
+ * @returns {{ label: string, slot: string|null }|null}
+ */
+export function extractGarmentLabelFromPrompt(prompt) {
+  const text = String(prompt || '').trim();
+  if (!text) return null;
+  const slotWear = text.match(
+    /^(.+?),\s*(Body|Head|Face|Hair|Chest|Legs|Feet|Shoes|Hands|Waist|Back|Neck|Ears|Eyes|Mouth)\s+slot\s+wearable\b/i,
+  );
+  if (slotWear) {
+    return { label: slotWear[1].trim(), slot: slotWear[2] };
+  }
+  const appearance = text.match(/^Appearance clothing\s+(.+)$/i);
+  if (appearance) {
+    return { label: appearance[1].trim(), slot: null };
+  }
+  return null;
+}
+
+/**
+ * True when the stored "prompt" is just an API feature id (not user text).
+ * @param {string} [prompt]
+ */
+export function isApiFeaturePrompt(prompt) {
+  const p = String(prompt || '').trim();
+  if (!p) return true;
+  return /^(image_to_textured_mesh|image_to_raw_mesh|text_to_image|text_to_textured_mesh|auto_rig|image_to_world)(_[a-z0-9]+)?$/i.test(
+    p,
+  );
+}
+
+/**
+ * Basename for matching mesh_path ↔ Pixel3D output across image-to-3d / auto_rig jobs.
+ * @param {string} [pathOrUrl]
+ */
+export function meshArtifactStem(pathOrUrl) {
+  const raw = String(pathOrUrl || '').trim();
+  if (!raw) return null;
+  const noQuery = raw.split('?')[0];
+  const base = noQuery.split('/').pop() || '';
+  if (!base || base === 'download') return null;
+  return base.replace(/\.(glb|gltf|vrm)$/i, '').toLowerCase();
+}
+
+/**
+ * After DGX sync: copy clothing_label / appearance_slot / prompt onto mesh tasks
+ * that were created before those fields were persisted, by matching sibling
+ * auto_rig (mesh_path) and text_to_image (garment prompt) rows.
+ *
+ * @param {object[]} tasks
+ * @returns {number} number of tasks enriched
+ */
+export function enrichTasksWithClothingLabels(tasks) {
+  if (!Array.isArray(tasks) || tasks.length < 2) return 0;
+  /** @type {Map<string, object>} stem → auto_rig task */
+  const autoRigByStem = new Map();
+  /** @type {Map<string, object>} upload uuid → auto_rig task */
+  const autoRigByUpload = new Map();
+  /** @type {object[]} */
+  const textToImage = [];
+
+  const uploadIdFrom = (path) => {
+    const m = String(path || '').match(/upload_([a-f0-9-]+)/i);
+    return m ? m[1].toLowerCase() : null;
+  };
+
+  for (const task of tasks) {
+    const opts = task?.options && typeof task.options === 'object' ? task.options : {};
+    const inputs =
+      task?.result?.inputs && typeof task.result.inputs === 'object'
+        ? task.result.inputs
+        : {};
+    const isAutoRig =
+      task?.type === 'auto-rigging' ||
+      opts.rig_mode === 'appearance_component' ||
+      inputs.rig_mode === 'appearance_component';
+    if (isAutoRig) {
+      const meshPath =
+        opts.mesh_path ||
+        inputs.mesh_path ||
+        task?.result?.generation_info?.input_mesh ||
+        '';
+      const stem = meshArtifactStem(meshPath);
+      if (stem) autoRigByStem.set(stem, task);
+      const upload = uploadIdFrom(meshPath);
+      if (upload) autoRigByUpload.set(upload, task);
+    }
+    if (task?.type === 'text-to-image') {
+      textToImage.push(task);
+    }
+  }
+
+  let enriched = 0;
+  for (const task of tasks) {
+    if (!task || task.type !== 'image-to-3d') continue;
+    const opts = task.options && typeof task.options === 'object' ? task.options : {};
+    task.options = opts;
+    if (opts.clothing_label && String(opts.clothing_label).trim()) continue;
+
+    const inputs =
+      task.result?.inputs && typeof task.result.inputs === 'object' ? task.result.inputs : {};
+    const meshPath =
+      task.result?.output_mesh_path ||
+      inputs.output_mesh_path ||
+      task.result?.generation_info?.output_mesh_path ||
+      '';
+    const imagePath =
+      inputs.image_path || task.result?.generation_info?.input_image || '';
+    const stem = meshArtifactStem(meshPath);
+    const upload = uploadIdFrom(meshPath) || uploadIdFrom(imagePath);
+
+    let rigTask = (stem && autoRigByStem.get(stem)) || (upload && autoRigByUpload.get(upload)) || null;
+    // Fuzzy: any auto_rig stem containing this upload id
+    if (!rigTask && upload) {
+      for (const [s, t] of autoRigByStem) {
+        if (s.includes(upload)) {
+          rigTask = t;
+          break;
+        }
+      }
+    }
+
+    let label = null;
+    let slot = null;
+    let prompt = null;
+
+    if (rigTask) {
+      const objectName =
+        rigTask.options?.object_name ||
+        rigTask.result?.inputs?.object_name ||
+        rigTask.name ||
+        '';
+      label = humanizeStudioObjectName(objectName);
+      slot =
+        rigTask.options?.appearance_slot ||
+        rigTask.result?.inputs?.appearance_slot ||
+        null;
+    }
+
+    if (!label && textToImage.length) {
+      const meshStart = toDate(task.startedAt || task.createdAt).getTime();
+      let best = null;
+      let bestDt = Infinity;
+      for (const img of textToImage) {
+        const imgDone = toDate(img.completedAt || img.startedAt || img.createdAt).getTime();
+        const dt = meshStart - imgDone;
+        if (dt < -60_000 || dt > 30 * 60_000) continue;
+        const extracted = extractGarmentLabelFromPrompt(img.prompt || img.options?.prompt);
+        if (!extracted?.label) continue;
+        if (dt < bestDt) {
+          bestDt = dt;
+          best = extracted;
+          prompt = img.prompt;
+        }
+      }
+      if (best) {
+        label = best.label;
+        slot = slot || best.slot;
+      }
+    }
+
+    if (!label) {
+      label = humanizeStudioObjectName(opts.object_name || inputs.object_name || task.name);
+    }
+    if (!label) continue;
+
+    opts.clothing_label = label;
+    if (slot) opts.appearance_slot = slot;
+    if (prompt && (!task.prompt || isApiFeaturePrompt(task.prompt))) {
+      task.prompt = prompt;
+    } else if (!task.prompt || isApiFeaturePrompt(task.prompt)) {
+      task.prompt = slot ? `${label}, ${slot} slot wearable for humanoid avatar` : label;
+    }
+    if (
+      !task.name ||
+      isJunkDisplayName(task.name) ||
+      isApiFeaturePrompt(task.name) ||
+      /^Image To 3d/i.test(String(task.name)) ||
+      /image_to_textured_mesh/i.test(String(task.name))
+    ) {
+      task.name = label;
+    }
+    enriched += 1;
+  }
+
+  // Second pass: rewrite junk titles on auto-rig / body mesh / any leftover rows.
+  for (const task of tasks) {
+    if (!task || typeof task !== 'object') continue;
+    const opts = task.options && typeof task.options === 'object' ? task.options : {};
+    task.options = opts;
+    const inputs =
+      task.result?.inputs && typeof task.result.inputs === 'object' ? task.result.inputs : {};
+
+    if (opts.clothing_label && isJunkDisplayName(opts.clothing_label)) {
+      delete opts.clothing_label;
+    }
+    if (task.prompt && isJunkDisplayName(task.prompt)) {
+      task.prompt = '';
+    }
+
+    // Body+Cloth clothed preview → Clothing Studio product title.
+    if (isGarbedPreviewTask(task) && task.name !== GARBED_PREVIEW_DISPLAY_NAME) {
+      task.name = GARBED_PREVIEW_DISPLAY_NAME;
+      if (!opts.studio_preview_role) opts.studio_preview_role = 'garbed';
+      enriched += 1;
+      continue;
+    }
+
+    const needsNameFix =
+      !task.name ||
+      isJunkDisplayName(task.name) ||
+      /\.\.\.\s*$/.test(String(task.name)) ||
+      String(task.name).includes('...');
+    if (!needsNameFix) continue;
+
+    let label =
+      (opts.clothing_label && !isJunkDisplayName(opts.clothing_label)
+        ? String(opts.clothing_label).trim()
+        : null) ||
+      humanizeStudioObjectName(opts.object_name || inputs.object_name || '') ||
+      extractGarmentLabelFromPrompt(task.prompt || inputs.prompt)?.label ||
+      null;
+
+    if (!label && (task.type === 'image-to-3d' || task.type === 'auto-rigging')) {
+      const meshPath =
+        task.result?.output_mesh_path ||
+        inputs.output_mesh_path ||
+        opts.mesh_path ||
+        inputs.mesh_path ||
+        '';
+      const stem = meshArtifactStem(meshPath);
+      const upload = uploadIdFrom(meshPath);
+      const rigTask =
+        task.type === 'auto-rigging'
+          ? null
+          : (stem && autoRigByStem.get(stem)) || (upload && autoRigByUpload.get(upload)) || null;
+      if (rigTask) {
+        label =
+          (rigTask.options?.clothing_label &&
+          !isJunkDisplayName(rigTask.options.clothing_label)
+            ? String(rigTask.options.clothing_label).trim()
+            : null) ||
+          humanizeStudioObjectName(
+            rigTask.options?.object_name ||
+              rigTask.result?.inputs?.object_name ||
+              '',
+          );
+        if (rigTask.options?.appearance_slot && !opts.appearance_slot) {
+          opts.appearance_slot = rigTask.options.appearance_slot;
+        }
+        if (
+          rigTask.options?.clothing_label &&
+          !opts.clothing_label &&
+          !isJunkDisplayName(rigTask.options.clothing_label)
+        ) {
+          opts.clothing_label = rigTask.options.clothing_label;
+        }
+      }
+    }
+
+    if (!label && textToImage.length && (task.type === 'image-to-3d' || task.type === 'auto-rigging')) {
+      const meshStart = toDate(task.startedAt || task.createdAt).getTime();
+      let best = null;
+      let bestDt = Infinity;
+      for (const img of textToImage) {
+        const imgDone = toDate(img.completedAt || img.startedAt || img.createdAt).getTime();
+        const dt = meshStart - imgDone;
+        if (dt < -60_000 || dt > 30 * 60_000) continue;
+        const extracted = extractGarmentLabelFromPrompt(img.prompt || img.options?.prompt);
+        if (!extracted?.label || isJunkDisplayName(extracted.label)) continue;
+        if (dt < bestDt) {
+          bestDt = dt;
+          best = extracted;
+        }
+      }
+      if (best) {
+        label = best.label;
+        if (best.slot && !opts.appearance_slot) opts.appearance_slot = best.slot;
+        if (!opts.clothing_label) opts.clothing_label = best.label;
+      }
+    }
+
+    if (!label) {
+      label = formatStudioPreviewLabel({
+        objectName: opts.object_name || '',
+        prompt: task.prompt,
+        projectName: opts.object_name,
+        role:
+          task.type === 'auto-rigging'
+            ? 'rig'
+            : task.type === 'image-to-3d'
+              ? 'mesh'
+              : task.type === 'text-to-image'
+                ? 'image'
+                : null,
+      });
+    }
+    if (!label || isJunkDisplayName(label) || label === 'Preview') continue;
+
+    task.name = label;
+    enriched += 1;
+  }
+  return enriched;
+}
+
+/**
  * @param {object} job
  * @returns {string}
  */
@@ -448,14 +922,19 @@ export function buildTaskPromptFromJob(job) {
     inputs.prompt,
     inputs.text_prompt,
     inputs.text,
-    job?.metadata?.feature_type,
-    job?.feature,
-    job?.job_id,
+    inputs.clothing_label,
   ];
   for (const value of candidates) {
-    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'string' && value.trim() && !isApiFeaturePrompt(value) && !isJunkDisplayName(value)) {
+      return value.trim();
+    }
   }
-  return 'API job';
+  // Prefer humanized Studio object_name over raw feature ids.
+  const objectName = resolveObjectNameFromJob(job);
+  const humanized = humanizeStudioObjectName(objectName);
+  if (humanized && !isJunkDisplayName(humanized)) return humanized;
+  // Empty — UI hides junk prompts; never surface "API job".
+  return '';
 }
 
 /**
@@ -463,13 +942,49 @@ export function buildTaskPromptFromJob(job) {
  * @returns {string}
  */
 export function buildTaskNameFromJob(job) {
+  const inputs = job?.inputs && typeof job.inputs === 'object' ? job.inputs : {};
+  if (
+    isGarbedPreviewTask({
+      prompt: inputs.prompt || inputs.text_prompt || '',
+      options: {
+        object_name: inputs.object_name,
+        studio_preview_role: inputs.studio_preview_role,
+      },
+      name: inputs.object_name,
+    })
+  ) {
+    return GARBED_PREVIEW_DISPLAY_NAME;
+  }
+  const clothingLabel =
+    typeof inputs.clothing_label === 'string' ? inputs.clothing_label.trim() : '';
+  if (clothingLabel && !isJunkDisplayName(clothingLabel)) return clothingLabel;
+  const garment = extractGarmentLabelFromPrompt(
+    inputs.prompt || inputs.text_prompt || '',
+  );
+  if (garment?.label && !isJunkDisplayName(garment.label)) return garment.label;
   const objectName = resolveObjectNameFromJob(job);
-  if (objectName) return objectName;
+  const humanized = humanizeStudioObjectName(objectName);
+  if (humanized && !isJunkDisplayName(humanized)) return humanized;
   const type = featureToTaskType(job?.feature);
   const label = type.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   const prompt = buildTaskPromptFromJob(job);
-  const shortPrompt = prompt.length > 30 ? `${prompt.slice(0, 30)}...` : prompt;
-  return `${label} - ${shortPrompt}`;
+  // Avoid "Image To 3d - image_to_textured_mesh" when prompt is just the feature id.
+  if (prompt && prompt !== job?.feature && prompt !== job?.metadata?.feature_type) {
+    const promptGarment = extractGarmentLabelFromPrompt(prompt);
+    if (promptGarment?.label && !isJunkDisplayName(promptGarment.label)) {
+      return promptGarment.label;
+    }
+    if (!isApiFeaturePrompt(prompt) && !isJunkDisplayName(prompt) && !/^studio[_-]/i.test(prompt)) {
+      const first = prompt.split(',')[0].trim();
+      if (first.length >= 3 && first.length <= 96 && !isJunkDisplayName(first)) return first;
+      if (!isJunkDisplayName(prompt)) return `${label} - ${prompt}`;
+    }
+  }
+  // Word fallbacks by type — never numbers / "API job".
+  if (type === 'auto-rigging') return 'Rigged body';
+  if (type === 'image-to-3d') return 'Body mesh';
+  if (type === 'text-to-image') return 'Generated image';
+  return label;
 }
 
 /**
@@ -527,15 +1042,76 @@ export function taskFromApiJob(jobStatus, existing = null) {
   if (inputs.appearance_slot && !mergedOptions.appearance_slot) {
     mergedOptions.appearance_slot = inputs.appearance_slot;
   }
+  if (inputs.clothing_label && !mergedOptions.clothing_label) {
+    mergedOptions.clothing_label = inputs.clothing_label;
+  }
+  if (inputs.studio_preview_role && !mergedOptions.studio_preview_role) {
+    mergedOptions.studio_preview_role = inputs.studio_preview_role;
+  }
   if (inputs.model_preference && !mergedOptions.model_preference) {
     mergedOptions.model_preference = inputs.model_preference;
   }
+  if (inputs.mesh_path && !mergedOptions.mesh_path) {
+    mergedOptions.mesh_path = inputs.mesh_path;
+  }
+  if (inputs.object_name && !mergedOptions.object_name) {
+    mergedOptions.object_name = inputs.object_name;
+  }
+  // Keep raw inputs on result so clothing enrichment can match mesh↔auto_rig.
+  if (completedResult && inputs && typeof inputs === 'object') {
+    if (!completedResult.inputs) completedResult.inputs = { ...inputs };
+    if (jobStatus.output_mesh_path && !completedResult.output_mesh_path) {
+      completedResult.output_mesh_path = jobStatus.output_mesh_path;
+    }
+    if (
+      jobStatus.result?.output_mesh_path &&
+      !completedResult.output_mesh_path
+    ) {
+      completedResult.output_mesh_path = jobStatus.result.output_mesh_path;
+    }
+  }
+  const clothingPrompt =
+    typeof inputs.prompt === 'string' && inputs.prompt.trim() ? inputs.prompt.trim() : '';
+  const textPrompt =
+    typeof inputs.text_prompt === 'string' && inputs.text_prompt.trim()
+      ? inputs.text_prompt.trim()
+      : '';
+  const resolvedPrompt = clothingPrompt || textPrompt || prompt;
+  const resolvedPromptClean = isApiFeaturePrompt(resolvedPrompt)
+    ? humanizeStudioObjectName(objectName) || resolvedPrompt
+    : resolvedPrompt;
 
   return {
     id: existing?.id || `job_${jobId}`,
     type,
-    name: existing?.name || buildTaskNameFromJob(jobStatus),
-    prompt,
+    // Refresh ellipsis-truncated / feature-id titles from clothing_label / object_name.
+    name: (() => {
+      const nextName = buildTaskNameFromJob(jobStatus);
+      const prev = existing?.name;
+      if (!prev || isJunkDisplayName(prev)) return nextName;
+      if (/\.\.\.\s*$/.test(String(prev)) || String(prev).includes('...')) return nextName;
+      if (/image_to_textured_mesh/i.test(String(prev)) && nextName !== prev) return nextName;
+      if (inputs.clothing_label && nextName === String(inputs.clothing_label).trim()) {
+        return nextName;
+      }
+      // Prefer freshly humanized names over stale timestamp leftovers.
+      if (nextName && !isJunkDisplayName(nextName) && nextName !== prev) {
+        const prevHuman = humanizeStudioObjectName(prev);
+        if (!prevHuman || isJunkDisplayName(prevHuman) || prevHuman === prev) {
+          return nextName;
+        }
+      }
+      return prev;
+    })(),
+    prompt: (() => {
+      const prev = existing?.prompt;
+      if (prev && !isApiFeaturePrompt(prev) && !isJunkDisplayName(prev)) return prev;
+      if (resolvedPromptClean && !isApiFeaturePrompt(resolvedPromptClean) && !isJunkDisplayName(resolvedPromptClean)) {
+        return resolvedPromptClean;
+      }
+      // Never persist junk prompts ("202609", "API job").
+      return '';
+    })(),
     imageFile: null,
     options: mergedOptions,
     status,

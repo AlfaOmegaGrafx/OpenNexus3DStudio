@@ -72,6 +72,7 @@ import {
   STALE_RUNNING_TASK_ERROR,
   taskFromApiJob,
   writeTaskStorageSnapshot,
+  enrichTasksWithClothingLabels,
 } from './taskPersistence.js';
 
 /** Transient poll failures — keep waiting; do not fail the task. */
@@ -424,6 +425,9 @@ export class TaskManager {
    */
   createTask(taskData) {
     console.log('TaskManager: Creating task with data:', taskData);
+
+    // Failed rows are history clutter — drop them as soon as a new job starts.
+    this._autoDeleteFailedTasksForNewJob();
     
     const {
       type,
@@ -1224,6 +1228,16 @@ export class TaskManager {
       modelParameters.decimation_target,
     );
     basePayload.model_parameters = modelParameters;
+
+    if (options?.clothing_label) {
+      basePayload.clothing_label = String(options.clothing_label).trim();
+    }
+    if (options?.appearance_slot) {
+      basePayload.appearance_slot = String(options.appearance_slot).trim();
+    }
+    if (typeof prompt === 'string' && prompt.trim()) {
+      basePayload.prompt = prompt.trim();
+    }
 
     const payload = imageFileId
       ? { ...basePayload, image_file_id: imageFileId }
@@ -2547,6 +2561,7 @@ export class TaskManager {
       this.tasks.set(task.id, task);
     }
     this._pruneStaleTasks({ silent: true });
+    enrichTasksWithClothingLabels(this.getAllTasks());
     if (this.tasks.size > 0) {
       this.emit('tasksRestored', { tasks: this.getAllTasks() });
     }
@@ -2793,6 +2808,35 @@ export class TaskManager {
     return { deletedLocally: true, deletedRemotely, jobId };
   }
 
+  /**
+   * Drop every failed Task Manager row when a new job is created.
+   * Local removal is immediate; API delete is best-effort in the background.
+   */
+  _autoDeleteFailedTasksForNewJob() {
+    const failed = Array.from(this.tasks.values()).filter(
+      (task) => String(task?.status || '') === 'failed',
+    );
+    if (!failed.length) return;
+
+    for (const task of failed) {
+      const jobId = resolveTaskJobId(task);
+      if (jobId) markJobDeletedLocally(jobId);
+      this.tasks.delete(task.id);
+      this.emit('taskRemoved', { task, reason: 'auto-delete-failed-on-new-job' });
+      if (jobId && this.isConnected && this.apiEndpoint) {
+        void this.deleteJobOnApi(jobId).catch((error) => {
+          if (error?.response?.status === 404) return;
+          logger.warn('Auto-delete failed job on API', {
+            jobId,
+            error: error?.message || String(error),
+          });
+        });
+      }
+    }
+    this.schedulePersist();
+    logger.info(`Auto-deleted ${failed.length} failed task(s) for new job`);
+  }
+
   _dispatchAutoLoadIfNeeded(task, completedResult, source = 'taskCompleted') {
     if (
       task?.type === 'text-to-motion' ||
@@ -2996,9 +3040,17 @@ export class TaskManager {
         `[TaskManager] Synced job ${jobId} (${mapped.type}): loadUrl=${loadUrl || 'none'}`,
       );
       if (existing) {
-        const wasRunning = existing.status === 'running' || existing.status === 'pending';
+        const wasRunning =
+          existing.status === 'running' ||
+          existing.status === 'pending' ||
+          existing.status === 'queued';
         Object.assign(existing, mapped);
-        if (wasRunning && mapped.status === 'failed') {
+        if (wasRunning && mapped.status === 'completed') {
+          this.emit('taskCompleted', {
+            task: existing,
+            result: mapped.result,
+          });
+        } else if (wasRunning && mapped.status === 'failed') {
           this.emit('taskFailed', {
             task: existing,
             error: mapped.error || jobStatus?.error || jobStatus?.message || 'Job failed',
@@ -3009,6 +3061,9 @@ export class TaskManager {
         this.tasks.set(mapped.id, mapped);
         byJobId.set(jobId, mapped);
         this.emit('taskCreated', { task: mapped });
+        if (mapped.status === 'completed' && mapped.result) {
+          this.emit('taskCompleted', { task: mapped, result: mapped.result });
+        }
       }
       updated.push(mapped);
     }
@@ -3036,6 +3091,12 @@ export class TaskManager {
     }
 
     this._pruneStaleTasks({ silent: true });
+    const clothingEnriched = enrichTasksWithClothingLabels(this.getAllTasks());
+    if (clothingEnriched > 0) {
+      console.log(
+        `[TaskManager] Enriched ${clothingEnriched} image-to-3d task(s) with clothing labels from related jobs`,
+      );
+    }
     this.schedulePersist();
     this.emit('tasksSynced', { tasks: sortTasksForDisplay(this.getAllTasks()) });
     return updated;

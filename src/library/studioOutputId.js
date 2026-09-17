@@ -101,14 +101,29 @@ const STUDIO_CODE_LABEL = Object.freeze({
 });
 
 /**
- * Compact sidebar title for long Studio object names; full id stays in `title`.
- * `studio_bc_20260907T0449_Body_and_Clothing` → `Body+Cloth · Body and Clothing`
+ * Compact sidebar / Studio card title for long Studio object names.
+ * Prefers a human-readable slug (garment / subject) over `Body+Cloth · studio_bc_…`.
  * @param {string|null|undefined} name
+ * @param {{ prompt?: string|null, projectName?: string|null }} [opts]
  * @returns {string}
  */
-export function formatStudioTaskCardTitle(name) {
+export function formatStudioTaskCardTitle(name, opts = {}) {
   if (typeof name !== 'string' || !name.trim()) return name || '';
   const raw = name.trim();
+  // Dynamic import avoided — humanize lives in taskPersistence; keep local peel here
+  // for studioOutputId purity, then prefer human slug.
+  let s = raw;
+  let guard = 0;
+  while (guard++ < 10) {
+    const nested = s.match(/^studio[_-]?[a-z0-9]+[_-](\d{8}T\d{3,6})[_-]+(.+)$/i);
+    if (!nested) break;
+    s = nested[2];
+  }
+  s = s.replace(/_(Tex|img|mesh|rig|vrm|glb|garbed)$/i, '');
+  const slug = s.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (slug && !/^studio\b/i.test(slug) && slug.length >= 3 && !/^\d{8}T/.test(slug)) {
+    return slug;
+  }
   if (!isStudioOutputName(raw)) return raw;
   const parts = raw.split('_');
   if (parts.length < 4 || parts[0].toLowerCase() !== 'studio') return raw;
@@ -116,7 +131,17 @@ export function formatStudioTaskCardTitle(name) {
   const stamp = parts[2] || '';
   const looksLikeStamp = /^\d{8}T\d{4}/.test(stamp);
   const slugParts = looksLikeStamp ? parts.slice(3) : parts.slice(2);
-  const slug = slugParts.join(' ').replace(/\s+/g, ' ').trim();
+  const legacySlug = slugParts.join(' ').replace(/\s+/g, ' ').trim();
   const label = STUDIO_CODE_LABEL[code] || `studio_${code}`;
-  return slug ? `${label} · ${slug}` : label;
+  if (legacySlug && !/^studio\b/i.test(legacySlug)) {
+    return legacySlug;
+  }
+  const promptFirst = String(opts.prompt || '')
+    .split(',')[0]
+    .trim();
+  if (promptFirst && promptFirst.length >= 3 && promptFirst.length <= 96) {
+    return promptFirst;
+  }
+  if (opts.projectName) return String(opts.projectName).trim();
+  return label;
 }

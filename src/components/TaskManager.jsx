@@ -66,10 +66,11 @@ import {
   isSplatEnvironmentTaskResult,
   isWorldLayerTaskResult,
 } from '../library/worldPackage.js';
-import { formatTaskDurationMs, formatTaskTimestamp, getTaskElapsedMs, resolveTaskJobId, sortCompletedTasksByRecency } from '../library/taskPersistence.js';
+import { formatTaskDurationMs, formatTaskTimestamp, formatStudioPreviewLabel, getTaskElapsedMs, isApiFeaturePrompt, isGarbedPreviewTask, isJunkDisplayName, GARBED_PREVIEW_DISPLAY_NAME, resolveTaskJobId, sortCompletedTasksByRecency, summarizeTaskError } from '../library/taskPersistence.js';
 import { useSpatialFabric } from '../hooks/useSpatialFabric.js';
 import { canPublishTaskToSpatialFabric, getSyncSceneAssemblerUrl, preopenSpatialFabricTab } from '../library/spatialFabricAdapter.js';
 import {
+  buildTaskDisplayName,
   normalizeObjectName,
   objectNameFromFilename,
   resolveCarriedObjectName,
@@ -94,10 +95,52 @@ import {
   buildTextToImagePrompt,
   DEFAULT_TEXT_TO_IMAGE_PROMPT_OPTIONS,
 } from '../library/textToImagePromptOptions.js';
+import { resolveTaskClothingDisplay } from '../library/appearanceClothing.js';
 import './TaskManager.css';
 import './TaskMeshPreview.css';
 
 export { ALL_MODELS, TASK_TYPE_TO_FEATURE };
+
+/** Full title for a Task Manager row — never ellipsis-truncated. */
+function resolveTaskItemTitle(task) {
+  // Body+Cloth clothed Krea preview — Clothing Studio product name.
+  if (isGarbedPreviewTask(task)) return GARBED_PREVIEW_DISPLAY_NAME;
+
+  const clothing = resolveTaskClothingDisplay(task);
+  // Clothing Studio garment card: human prompt label (slot rendered beside it in blue).
+  if (clothing?.label && !isJunkDisplayName(clothing.label)) return clothing.label;
+
+  const fromPreview = formatStudioPreviewLabel({
+    objectName: task?.options?.object_name || task?.name,
+    prompt: task?.prompt,
+    projectName: task?.options?.object_name,
+    role:
+      task?.type === 'auto-rigging'
+        ? 'rig'
+        : task?.type === 'image-to-3d'
+          ? 'mesh'
+          : task?.type === 'text-to-image'
+            ? 'image'
+            : null,
+  });
+  if (fromPreview && !isJunkDisplayName(fromPreview) && fromPreview !== 'Preview') {
+    return fromPreview;
+  }
+
+  const stored = typeof task?.name === 'string' ? task.name.trim() : '';
+  if (stored && !isJunkDisplayName(stored) && !/\.\.\.\s*$/.test(stored) && !stored.includes('...')) {
+    return stored;
+  }
+
+  const built = buildTaskDisplayName(task?.type, task?.options?.object_name, task?.prompt);
+  if (built && !isJunkDisplayName(built)) return built;
+
+  // Last resort word labels — never numbers.
+  if (task?.type === 'auto-rigging') return 'Rigged body';
+  if (task?.type === 'image-to-3d') return 'Body mesh';
+  if (task?.type === 'text-to-image') return 'Generated image';
+  return 'Task';
+}
 
 /** Authenticated thumbnail for completed text-to-image jobs. */
 function TaskImagePreview({ url, apiEndpoint }) {
@@ -255,6 +298,12 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
   const [availableModels, setAvailableModels] = useState(ALL_MODELS);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isCompletedExpanded, setIsCompletedExpanded] = useState(true);
+  /** Task ids whose failed-error details are expanded. */
+  const [expandedFailedErrorIds, setExpandedFailedErrorIds] = useState(() => new Set());
+  /** Task ids whose long prompt text is expanded. */
+  const [expandedPromptIds, setExpandedPromptIds] = useState(() => new Set());
+  /** Task ids whose long title text is expanded. */
+  const [expandedTitleIds, setExpandedTitleIds] = useState(() => new Set());
   const cardHeaderRef = useRef(null);
   const newTaskFormRef = useRef(null);
   const { currentModel, clearModel } = useScene();
@@ -1501,6 +1550,7 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
     const taskJobId = resolveTaskJobId(task);
     const loadPayload =
       task.status === 'completed' ? normalizeTaskLoadPayload(task) : null;
+    const clothingDisplay = resolveTaskClothingDisplay(task);
     const isImageTask =
       task.type === 'text-to-image' ||
       (loadPayload && isTextToImageTaskResult(loadPayload));
@@ -1555,7 +1605,78 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                 <div className="task-item-top">
                   <div className="task-item-main">
                     <div className="task-item-title-row">
-                      <span className="task-item-name">{task.name}</span>
+                      {(() => {
+                        const titleText = resolveTaskItemTitle(task);
+                        const canToggle = titleText.length >= 60;
+                        const isExpanded = expandedTitleIds.has(task.id);
+                        const shown =
+                          canToggle && !isExpanded
+                            ? `${titleText.slice(0, 60)}…`
+                            : titleText;
+                        const clothingTitle = clothingDisplay ? (
+                          <div className="task-clothing-title">
+                            {canToggle ? (
+                              <button
+                                type="button"
+                                className={`task-clothing-label task-item-name-toggle${
+                                  isExpanded ? ' is-expanded' : ''
+                                }`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setExpandedTitleIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(task.id)) next.delete(task.id);
+                                    else next.add(task.id);
+                                    return next;
+                                  });
+                                }}
+                                title={
+                                  isExpanded
+                                    ? 'Click to collapse title'
+                                    : 'Click to expand full title'
+                                }
+                                aria-expanded={isExpanded}
+                              >
+                                {shown}
+                              </button>
+                            ) : (
+                              <span className="task-clothing-label">{titleText}</span>
+                            )}
+                            {clothingDisplay.slot ? (
+                              <span className="task-clothing-slot">{clothingDisplay.slot}</span>
+                            ) : null}
+                          </div>
+                        ) : null;
+                        if (clothingTitle) return clothingTitle;
+                        if (!canToggle) {
+                          return <span className="task-item-name">{titleText}</span>;
+                        }
+                        return (
+                          <button
+                            type="button"
+                            className={`task-item-name task-item-name-toggle${
+                              isExpanded ? ' is-expanded' : ''
+                            }`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setExpandedTitleIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(task.id)) next.delete(task.id);
+                                else next.add(task.id);
+                                return next;
+                              });
+                            }}
+                            title={
+                              isExpanded
+                                ? 'Click to collapse title'
+                                : 'Click to expand full title'
+                            }
+                            aria-expanded={isExpanded}
+                          >
+                            {shown}
+                          </button>
+                        );
+                      })()}
                       <span className={`status task-item-status ${getStatusColor(task.status)}`}>
                         {task.status}
                       </span>
@@ -1576,10 +1697,10 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                       ) : null}
                     </p>
                   </div>
-                  <div className="task-row-actions">
-                    {(task.status === 'running' ||
-                      task.status === 'pending' ||
-                      task.status === 'queued') && (
+                  {(task.status === 'running' ||
+                    task.status === 'pending' ||
+                    task.status === 'queued') && (
+                    <div className="task-row-actions">
                       <button
                         type="button"
                         onClick={(event) => {
@@ -1601,28 +1722,8 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                       >
                         {stoppingTaskId === task.id ? '…' : 'Stop'}
                       </button>
-                    )}
-                    <button
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleDeleteTask(task);
-                      }}
-                      className="btn btn-danger"
-                      disabled={deletingTaskId === task.id || stoppingTaskId === task.id}
-                      title={
-                        resolveTaskJobId(task)
-                          ? 'Delete from this browser and DGX Spark'
-                          : 'Delete from this browser'
-                      }
-                      style={{ 
-                        padding: '0.1rem 0.35rem', 
-                        fontSize: '0.6rem',
-                        minWidth: 'auto'
-                      }}
-                    >
-                      {deletingTaskId === task.id ? '…' : 'Delete'}
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
 
                 {task.status === 'running' && (
@@ -1652,16 +1753,132 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                   </div>
                 )}
 
-                {task.prompt && (
-                  <p className="task-item-prompt">
-                    "{task.prompt.length > 60 ? task.prompt.substring(0, 60) + '...' : task.prompt}"
-                  </p>
-                )}
+                {/* Image / 3D previews first — identity row above stays (name, type, timing, job). */}
+                {loadPayload &&
+                  (task.type === 'text-to-image' || isTextToImageTaskResult(loadPayload)) &&
+                  resolveTextToImageDownloadUrl(task) && (
+                    <TaskImagePreview
+                      url={resolveTextToImageDownloadUrl(task)}
+                      apiEndpoint={apiEndpoint}
+                    />
+                  )}
+
+                {task.status === 'completed' &&
+                  loadPayload &&
+                  !isTextToImageTaskResult(loadPayload) &&
+                  !isTextToMotionTaskResult(loadPayload) &&
+                  !isWorldLayerTaskResult(loadPayload) &&
+                  (task.type === 'image-to-3d' ||
+                    task.type === 'image-to-raw-mesh' ||
+                    task.type === 'text-to-3d' ||
+                    task.type === 'avatar-from-image' ||
+                    task.type === 'auto-rigging' ||
+                    getTaskResultMeshUrl(loadPayload) ||
+                    getTaskResultModelUrl(loadPayload)) && (
+                    <TaskMeshPreview
+                      meshUrl={
+                        getTaskResultMeshUrl(loadPayload) || getTaskResultModelUrl(loadPayload)
+                      }
+                      apiEndpoint={apiEndpoint}
+                      autoLoad3d
+                      label=""
+                    />
+                  )}
+
+                <div className="task-row-actions">
+                  <button
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleDeleteTask(task);
+                    }}
+                    className="btn btn-danger"
+                    disabled={deletingTaskId === task.id || stoppingTaskId === task.id}
+                    title={
+                      resolveTaskJobId(task)
+                        ? 'Delete from this browser and DGX Spark'
+                        : 'Delete from this browser'
+                    }
+                    style={{
+                      padding: '0.1rem 0.35rem',
+                      fontSize: '0.6rem',
+                      minWidth: 'auto',
+                    }}
+                  >
+                    {deletingTaskId === task.id ? '…' : 'Delete'}
+                  </button>
+                </div>
+
+                {task.prompt &&
+                  !isApiFeaturePrompt(task.prompt) &&
+                  !isJunkDisplayName(task.prompt) &&
+                  (() => {
+                  const promptText = String(task.prompt);
+                  const canToggle = promptText.length >= 60;
+                  const isExpanded = expandedPromptIds.has(task.id);
+                  const shown = canToggle && !isExpanded
+                    ? `${promptText.slice(0, 60)}…`
+                    : promptText;
+                  if (!canToggle) {
+                    return (
+                      <p className="task-item-prompt">
+                        "{promptText}"
+                      </p>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      className={`task-item-prompt task-item-prompt-toggle${
+                        isExpanded ? ' is-expanded' : ''
+                      }`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setExpandedPromptIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(task.id)) next.delete(task.id);
+                          else next.add(task.id);
+                          return next;
+                        });
+                      }}
+                      title={isExpanded ? 'Click to collapse prompt' : 'Click to expand full prompt'}
+                      aria-expanded={isExpanded}
+                    >
+                      "{shown}"
+                    </button>
+                  );
+                })()}
 
                 {task.error && (
-                  <div className="text-xs text-red-400 mb-0.5" style={{ fontSize: '0.6rem' }}>
-                    Error: {task.error}
-                  </div>
+                  <button
+                    type="button"
+                    className={`task-item-error${
+                      expandedFailedErrorIds.has(task.id) ? ' is-expanded' : ''
+                    }`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setExpandedFailedErrorIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(task.id)) next.delete(task.id);
+                        else next.add(task.id);
+                        return next;
+                      });
+                    }}
+                    title={
+                      expandedFailedErrorIds.has(task.id)
+                        ? 'Click to collapse error'
+                        : 'Click to expand full error'
+                    }
+                    aria-expanded={expandedFailedErrorIds.has(task.id)}
+                  >
+                    <span className="task-item-error-label">
+                      {expandedFailedErrorIds.has(task.id) ? '▼' : '▶'} Error
+                    </span>
+                    <span className="task-item-error-body">
+                      {expandedFailedErrorIds.has(task.id)
+                        ? task.error
+                        : summarizeTaskError(task.error)}
+                    </span>
+                  </button>
                 )}
 
                 {(task.result || (task.status === 'completed' && resolveTaskJobId(task))) && (() => {
@@ -1868,15 +2085,6 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                   );
                 })()}
 
-                {loadPayload &&
-                  (task.type === 'text-to-image' || isTextToImageTaskResult(loadPayload)) &&
-                  resolveTextToImageDownloadUrl(task) && (
-                    <TaskImagePreview
-                      url={resolveTextToImageDownloadUrl(task)}
-                      apiEndpoint={apiEndpoint}
-                    />
-                  )}
-
                 {rigPanelTaskId === task.id &&
                   task.status === 'completed' &&
                   (task.type === 'image-to-3d' ||
@@ -1970,27 +2178,6 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                         </button>
                       </div>
                     </div>
-                  )}
-
-                {task.status === 'completed' &&
-                  loadPayload &&
-                  !isTextToImageTaskResult(loadPayload) &&
-                  !isTextToMotionTaskResult(loadPayload) &&
-                  !isWorldLayerTaskResult(loadPayload) &&
-                  (task.type === 'image-to-3d' ||
-                    task.type === 'image-to-raw-mesh' ||
-                    task.type === 'text-to-3d' ||
-                    task.type === 'avatar-from-image' ||
-                    task.type === 'auto-rigging' ||
-                    getTaskResultMeshUrl(loadPayload) ||
-                    getTaskResultModelUrl(loadPayload)) && (
-                    <TaskMeshPreview
-                      meshUrl={
-                        getTaskResultMeshUrl(loadPayload) || getTaskResultModelUrl(loadPayload)
-                      }
-                      apiEndpoint={apiEndpoint}
-                      autoLoad3d
-                    />
                   )}
 
                 {isViewportFailed && viewportFailedMessage ? (

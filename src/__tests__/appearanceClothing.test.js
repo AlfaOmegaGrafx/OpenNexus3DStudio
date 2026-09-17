@@ -500,4 +500,36 @@ describe('appearanceClothing', () => {
       /helm|armor|armou|cuirass|greave|sabaton|surcoat|mail|plate|gauntlet|boot|chausse|brigandine|tabard|hauberk|gambeson|jerkin|tunic|hose|baldric|gorget/i,
     );
   });
+
+  it('resolveTaskClothingDisplay matches Clothing Studio card title · slot', async () => {
+    const { resolveTaskClothingDisplay } = await import('../library/appearanceClothing.js');
+    expect(
+      resolveTaskClothingDisplay({
+        prompt: 'Appearance clothing urban washed blue graphic sweatshirt',
+        options: { appearance_slot: 'Chest', rig_mode: 'appearance_component' },
+      }),
+    ).toEqual({
+      label: 'urban washed blue graphic sweatshirt',
+      slot: 'Chest',
+      previewLabel: 'urban washed blue graphic sweatshirt · Chest',
+    });
+    expect(
+      resolveTaskClothingDisplay({
+        prompt:
+          'red leather jacket, Chest slot wearable for humanoid avatar, fitted for appearance_base.vrm proportions',
+        options: { clothing_label: 'red leather jacket', appearance_slot: 'Chest' },
+      })?.previewLabel,
+    ).toBe('red leather jacket · Chest');
+    expect(
+      resolveTaskClothingDisplay({
+        prompt: 'urban washed blue graphic sweatshirt (Chest), studio backdrop',
+        options: {},
+      }),
+    ).toEqual({
+      label: 'urban washed blue graphic sweatshirt',
+      slot: 'Chest',
+      previewLabel: 'urban washed blue graphic sweatshirt · Chest',
+    });
+    expect(resolveTaskClothingDisplay({ prompt: 'a fox in a forest', options: {} })).toBeNull();
+  });
 });

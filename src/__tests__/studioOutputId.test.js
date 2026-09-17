@@ -49,7 +49,12 @@ describe('studioOutputId', () => {
   it('formats compact card titles for long studio_ ids', () => {
     expect(
       formatStudioTaskCardTitle('studio_bc_20260907T0449_Krea_composable_body'),
-    ).toBe('Body+Cloth · Krea composable body');
+    ).toBe('Krea composable body');
+    expect(
+      formatStudioTaskCardTitle(
+        'studio_bc_20260916T0339_studio_bc_20260915T1533_urban_washed_blue_graphic_sweatshirt',
+      ),
+    ).toBe('urban washed blue graphic sweatshirt');
     expect(formatStudioTaskCardTitle('plain mesh')).toBe('plain mesh');
   });
 });

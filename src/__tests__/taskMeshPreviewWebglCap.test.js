@@ -15,6 +15,12 @@ describe('TaskMeshPreview WebGL context guard', () => {
     expect(src).toMatch(/tryGrantPreviewWaiters/);
   });
 
+  it('skips WebGL slot queue for Clothing Studio chips (known-good inView load)', () => {
+    // 796ecc76 / Mage Edit era: Studio garment thumbs must not sit on "Preview queued…".
+    expect(src).toMatch(/studio-route-keepalive/);
+    expect(src).toMatch(/no slot wait on \/studio|Restore working Clothing chip/);
+  });
+
   it('does not force every row visible after a timer', () => {
     expect(src).not.toMatch(/setTimeout\(\s*markVisible\s*,\s*1200\s*\)/);
   });

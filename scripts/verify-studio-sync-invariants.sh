@@ -60,7 +60,8 @@ need "src/library/taskManager.js" '_cancelledJobIds' "poll abort set"
 need "src/context/TaskContext.jsx" 'cancelActiveTasks' "TaskContext exports cancelActiveTasks"
 need "src/components/TaskManager.jsx" 'data-testid="task-stop-btn"' "Task Manager Stop button"
 need "src/components/TaskProgressBar.jsx" 'data-testid="task-progress-stop-btn"' "OpenNexus progress bar Stop"
-need "src/App.jsx" 'onStopTask|cancelTask' "App wires progress bar Stop to cancelTask"
+need "src/App.jsx" 'cancelActiveTasks' "App progress Stop cancels all active tasks"
+need "src/App.jsx" 'studio-stop-pipeline' "App Stop dispatches studio-stop-pipeline"
 need "src/App.jsx" 'viewport-file-drop-overlay|is-file-drag-over' "Viewport file-drop overlay"
 need "src/App.css" 'viewport-file-drop-overlay' "Viewport drop overlay CSS"
 need "src/components/App.css" 'viewport-file-drop-overlay' "Viewport drop overlay CSS twin"
@@ -325,6 +326,34 @@ else:
     raise SystemExit(1)
 PY
 fi
+
+# --- TM human labels (2026-09-17 user lock) ---
+need "src/library/taskPersistence.js" 'export function isJunkDisplayName' "Reject numeric/API-job TM titles"
+need "src/library/taskPersistence.js" 'GARBED_PREVIEW_DISPLAY_NAME' "Garbed preview display name constant"
+need "src/library/taskPersistence.js" 'Generated Image Fully Clothed Preview' \
+  "Garbed preview title matches Clothing Studio"
+need "src/library/taskPersistence.js" 'export function isGarbedPreviewTask' "Detect clothed Body+Cloth preview jobs"
+need "src/library/taskPersistence.js" 'export function enrichTasksWithClothingLabels' \
+  "Backfill clothing labels onto mesh tasks"
+need "src/library/taskPersistence.js" 'export function formatStudioPreviewLabel' \
+  "Studio/TM human preview label helper"
+need "src/components/TaskManager.jsx" 'isGarbedPreviewTask' "TM titles use garbed detection"
+need "src/components/TaskManager.jsx" 'isJunkDisplayName' "TM titles reject junk names"
+need "src/components/TaskManager.css" 'font-size: 0\.75rem' "TM title/prompt size 0.75rem present"
+forbid "src/components/TaskManager.css" '\.task-item-name-toggle[[:space:]]*\{[^}]*font:[[:space:]]*inherit' \
+  "Title toggles must not use font:inherit (oversized long titles)"
+forbid "src/components/TaskManager.css" '\.task-item-prompt-toggle[[:space:]]*\{[^}]*font:[[:space:]]*inherit' \
+  "Prompt toggles must not use font:inherit (oversized long prompts)"
+need "src/components/studio/StudioStagePreviews.jsx" 'Generated Image Fully Clothed Preview' \
+  "Clothing Studio stage card garbed title"
+need "src/pages/StudioPage.jsx" 'Generated Image Fully Clothed Preview' \
+  "Clothing Studio page garbed preview label"
+need "src/library/studioGraphExecutor.js" "studio_preview_role: 'garbed'" \
+  "Garbed jobs stamp studio_preview_role"
+need "src/library/appearanceClothing.js" 'looksLikeClothing' \
+  "Clothing display requires real garment evidence"
+need "src/components/TaskMeshPreview.jsx" 'studio-route-keepalive' \
+  "Studio garment chips bypass TM WebGL slot queue"
 
 # --- API cancel route (DGX API tree; warn-only if missing checkout) ---
 API_SYSTEM="${API_SYSTEM:-${HOME}/3DAIGC-API/api/routers/system.py}"

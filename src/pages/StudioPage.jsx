@@ -121,6 +121,8 @@ function StudioPageInner() {
   const activeIdRef = useRef(store.activeId);
   /** When true, in-flight createAndStartTask polls should abort for this workspace. */
   const pipelineCancelRef = useRef({ aborted: false });
+  /** After user Stop, do not auto-resume wrap/clothing for this mesh. */
+  const userStoppedRef = useRef(false);
   /** mesh jobId/url already auto-continued into Body+Cloth wrap+clothing */
   const bodyClothAutoContinueRef = useRef(new Set());
   const deepLinkTemplateAppliedRef = useRef(false);
@@ -267,9 +269,13 @@ function StudioPageInner() {
       if (cancelled) return;
 
       const taskList = (typeof getAllTasks === 'function' ? getAllTasks() : null) || [];
+      const anyApiActive = taskList.some((t) =>
+        ['running', 'pending', 'queued'].includes(String(t?.status || '')),
+      );
       const workspaces = storeRef.current.workspaces || [];
       for (const ws of workspaces) {
-        if (runningById[ws.id]) continue; // don't fight an in-flight pipeline
+        // Heal even while React thinks we are running — Stop + finished API
+        // jobs must clear sticky Clothing Studio banners (Sep 14 contract).
         let wrapCleared = false;
         let imageReady = false;
         let rigReady = false;
@@ -297,7 +303,12 @@ function StudioPageInner() {
           rigReady = rig?.status === 'completed' && Boolean(rig?.data?.meshUrl);
           return next;
         });
-        if (ws.id === activeIdRef.current && !stillInFlight && !runningById[ws.id]) {
+        if (!anyApiActive && !stillInFlight && runningById[ws.id]) {
+          setRunningById((prev) =>
+            prev[ws.id] ? { ...prev, [ws.id]: false } : prev,
+          );
+        }
+        if (ws.id === activeIdRef.current && !stillInFlight && (!runningById[ws.id] || !anyApiActive)) {
           setStatusById((prev) => {
             const cur = String(prev[ws.id] || '');
             if (!/clothing\s+\d|generating|submitting|in progress…|mesh…|auto-rig/i.test(cur)) {
@@ -605,6 +616,7 @@ function StudioPageInner() {
 
   const handleStopPipeline = useCallback(async () => {
     const wsId = activeIdRef.current;
+    userStoppedRef.current = true;
     pipelineCancelRef.current.aborted = true;
     setStoppingById((prev) => ({ ...prev, [wsId]: true }));
     setStatusById((prev) => ({ ...prev, [wsId]: 'Stopping job…' }));
@@ -640,9 +652,19 @@ function StudioPageInner() {
     }
   }, [cancelActiveTasks, patchWorkspaceProject]);
 
+  // OpenNexus progress Stop can abort Clothing Studio's keep-alive pipeline.
+  useEffect(() => {
+    const onStop = () => {
+      void handleStopPipeline();
+    };
+    window.addEventListener('studio-stop-pipeline', onStop);
+    return () => window.removeEventListener('studio-stop-pipeline', onStop);
+  }, [handleStopPipeline]);
+
   const runPipeline = useCallback(
     async (mode) => {
       const wsId = activeIdRef.current;
+      userStoppedRef.current = false;
       pipelineCancelRef.current.aborted = false;
       const currentProject =
         storeRef.current.workspaces.find((w) => w.id === wsId)?.project || project;
@@ -706,9 +728,11 @@ function StudioPageInner() {
           },
         };
 
+        const isAborted = () => pipelineCancelRef.current.aborted;
         const pipelineOpts = {
           faceSelfieFile: composable ? faceSelfieFile : null,
           skinToneSwatch: composable ? faceSkinSwatch : null,
+          isAborted,
         };
         if (mode === 'mesh') {
           // Body+Cloth: mesh alone is not a product stop — continue wrap + clothing.
@@ -718,6 +742,7 @@ function StudioPageInner() {
               skipKinds: ['text_to_image'],
               skipArc2AvatarHead: true,
               faceSelfieFile: faceSelfieFile || null,
+              isAborted,
             });
             setStatusById((prev) => ({
               ...prev,
@@ -728,6 +753,7 @@ function StudioPageInner() {
               skipKinds: ['text_to_image'],
               until: 'image_to_3d',
               skipArc2AvatarHead: true,
+              isAborted,
             });
             setStatusById((prev) => ({
               ...prev,
@@ -739,6 +765,7 @@ function StudioPageInner() {
             skipKinds: ['text_to_image', 'image_to_3d'],
             skipArc2AvatarHead: true,
             faceSelfieFile: composable ? faceSelfieFile : null,
+            isAborted,
           });
           setStatusById((prev) => ({
             ...prev,
@@ -770,6 +797,7 @@ function StudioPageInner() {
             next = await runStudioPipeline(next, deps, {
               skipKinds: ['text_to_image'],
               skipArc2AvatarHead: true,
+              isAborted,
             });
           }
           setStatusById((prev) => ({
@@ -826,6 +854,7 @@ function StudioPageInner() {
   // never started, continue template_wrap + clothing once per mesh job.
   useEffect(() => {
     if (!isComposableBody || !isConnected || running) return undefined;
+    if (userStoppedRef.current) return undefined;
     if (!meshReady || !meshNode) return undefined;
     const rig = project.nodes.find((n) => n.kind === 'auto_rigging');
     const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
@@ -840,6 +869,7 @@ function StudioPageInner() {
     if (!key || bodyClothAutoContinueRef.current.has(key)) return undefined;
     bodyClothAutoContinueRef.current.add(key);
     const t = setTimeout(() => {
+      if (userStoppedRef.current) return;
       setStatusById((prev) => ({
         ...prev,
         [activeId]: 'Mesh ready — continuing wrap + clothing…',
@@ -895,6 +925,7 @@ function StudioPageInner() {
             skipKinds: ['text_to_image', 'image_to_3d', 'auto_rigging'],
             clothingIndexes: [index],
             forceClothingIndexes: [index],
+            isAborted: () => pipelineCancelRef.current.aborted,
           },
         );
         patchWorkspaceProject(wsId, next);
@@ -1309,7 +1340,7 @@ function StudioPageInner() {
           imageUrl={garbedImageUrl}
           views={null}
           apiEndpoint={apiEndpoint}
-          label="Generated image — fully clothed preview"
+          label="Generated Image Fully Clothed Preview"
           emptyHint={
             imageReady && !garbedImageUrl
               ? imageNode?.data?.garbedStatusMessage ||

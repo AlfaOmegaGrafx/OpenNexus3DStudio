@@ -24,6 +24,13 @@ describe('objectNameUtils', () => {
     expect(buildTaskDisplayName('image-to-3d', 'Desk Lamp', 'ignored')).toBe('Desk Lamp');
   });
 
+  it('buildTaskDisplayName prefers prompt subject words over type prefix', () => {
+    const prompt = 'urban washed blue graphic sweatshirt';
+    expect(buildTaskDisplayName('text-to-image', null, prompt)).toBe(prompt);
+    expect(buildTaskDisplayName('image-to-3d', '202609', null)).toBe('Body mesh');
+    expect(buildTaskDisplayName('auto-rigging', 'API job', '')).toBe('Rigged body');
+  });
+
   it('resolveObjectNameFromJob reads inputs and metadata', () => {
     expect(
       resolveObjectNameFromJob({

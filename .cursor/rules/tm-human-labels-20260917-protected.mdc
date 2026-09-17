@@ -1,0 +1,44 @@
+---
+description: HARD — Task Manager + Clothing Studio human-readable labels / uniform title sizes (2026-09-17) is user-locked
+alwaysApply: true
+---
+
+# TM + Clothing Studio human labels 2026-09-17 — user-locked
+
+**User:** Lock in all recent UI changes since the last lock-in (`ui-fixes-20260915` / `studio-webgl-keepalive-20260915`) for OpenNexus Task Manager and Clothing Studio.
+
+Unlock only if the user says **`Unlock tm-human-labels-20260917`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Junk titles rejected | `src/library/taskPersistence.js` | `isJunkDisplayName` rejects `202609` / `API job` / `studio_*` / pure digits; never use numbers as TM names |
+| Human garment titles | `taskPersistence.js`, `appearanceClothing.js`, `TaskManager.jsx` | Clothing mesh/rig titles use prompt words (e.g. urban washed blue graphic sweatshirt); `resolveTaskClothingDisplay` only with real garment evidence |
+| Label backfill | `taskPersistence.js`, `taskManager.js` | `enrichTasksWithClothingLabels` rewrites junk + backfills mesh from sibling auto_rig / text-to-image |
+| Garbed preview title | `taskPersistence.js`, `studioGraphExecutor.js`, `StudioStagePreviews.jsx`, `StudioPage.jsx` | Body+Cloth clothed Krea preview = **`Generated Image Fully Clothed Preview`** (`GARBED_PREVIEW_DISPLAY_NAME` / `isGarbedPreviewTask`) |
+| Uniform TM title size | `TaskManager.css` | `.task-item-name`, `.task-clothing-label`, `.task-item-name-toggle` = **0.75rem / 600** — **no** `font: inherit` on toggles |
+| Uniform TM prompt size | `TaskManager.css` | `.task-item-prompt` + `.task-item-prompt-toggle` = **0.75rem / 600** — **no** `font: inherit` on prompt toggles |
+| Studio preview labels | `StudioStagePreviews.jsx`, `StudioPage.css`, `TaskMeshPreview.css`, `studioGraph.js`, `studioOutputId.js` | Stage/graph/figcaption/mesh labels use `formatStudioPreviewLabel` / human words; clothing meta not `<strong>` oversized |
+| Progress Stop cancels all | `src/App.jsx`, `taskManager.js` | Progress bar Stop → `cancelActiveTasks` + `studio-stop-pipeline` event |
+| Studio clothing WebGL chips | `TaskMeshPreview.jsx` | On `/studio` keep-alive visible route, garment thumbs load without Task Manager WebGL slot queue |
+
+## Do not
+
+- Restore numeric / `API job` / `studio_bc_*` as Task Manager titles
+- Reintroduce `font: inherit` on `.task-item-name-toggle` or `.task-item-prompt-toggle`
+- Rename garbed preview away from **Generated Image Fully Clothed Preview**
+- Treat body subject prompts + stray `appearance_slot` as clothing cards
+- Revert progress Stop to cancel only the top progress row (must cancel active tasks)
+- Re-queue Clothing Studio garment chips behind the main Task Manager WebGL slot cap
+
+## Mechanical check
+
+`bash scripts/verify-studio-sync-invariants.sh` — section “TM human labels (2026-09-17)”.
+
+## Related
+
+- Claim id: `lock-tm-human-labels-20260917`
+- Prior locks: `ui-fixes-20260915-protected.mdc`, `studio-webgl-keepalive-20260915-protected.mdc`, `mage-edit-clothing-cards-protected.mdc`
+- `user-lock-do-not-touch.mdc`
+---

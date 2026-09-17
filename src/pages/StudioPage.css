@@ -764,9 +764,21 @@
   font-size: 0.72rem;
 }
 
+.studio-clothing-preview-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: inherit;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .studio-clothing-preview-slot {
   color: var(--studio-accent);
   font-size: 0.72rem;
+  font-weight: 600;
 }
 
 .studio-clothing-preview-item .studio-view-thumb {
@@ -1424,13 +1436,17 @@
 
 .studio-view-thumb figcaption {
   padding: 0.2rem 0.3rem;
-  font-size: 0.62rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
   color: var(--studio-muted);
   text-align: center;
 }
 
 .studio-image-preview-label {
   font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
   color: var(--studio-muted);
   margin-bottom: 0.3rem;
 }

@@ -25,6 +25,7 @@ import { buildStudioObjectName } from './studioOutputId.js';
 import {
   formatTaskDurationMs,
   formatTaskTimestamp,
+  formatStudioPreviewLabel,
   getTaskElapsedMs,
 } from './taskPersistence.js';
 
@@ -2726,6 +2727,12 @@ export function toReactFlowElements(
   { apiEndpoint, running, onRerunClothing, onClothingEditPromptChange } = {},
 ) {
   const creatureMotion = projectIsCreatureMotion(project);
+  const subjectPrompt = String(
+    project.nodes.find((n) => n.kind === 'text_prompt')?.data?.prompt ||
+      project.nodes.find((n) => n.kind === 'text_to_image')?.data?.prompt ||
+      project.name ||
+      '',
+  ).trim();
   const nodes = project.nodes.map((n) => ({
     id: n.id,
     type: 'studio',
@@ -2765,13 +2772,26 @@ export function toReactFlowElements(
       running: Boolean(running),
       creatureMotion,
       previewLabel:
-        n.kind === 'auto_rigging'
-          ? 'Rigged'
-          : n.kind === 'image_to_3d' && creatureMotion
-            ? 'Creature Template'
-            : n.kind === 'image_to_3d'
-              ? 'Mesh'
-              : null,
+        n.kind === 'auto_rigging' || n.kind === 'image_to_3d'
+          ? formatStudioPreviewLabel({
+              objectName: n.data?.objectName,
+              prompt: subjectPrompt,
+              projectName: project.name,
+              role:
+                n.kind === 'auto_rigging'
+                  ? 'rig'
+                  : creatureMotion
+                    ? 'mesh'
+                    : 'mesh',
+            })
+          : n.kind === 'text_to_image'
+            ? formatStudioPreviewLabel({
+                objectName: n.data?.objectName,
+                prompt: subjectPrompt,
+                projectName: project.name,
+                role: 'image',
+              })
+            : null,
       onRerunClothing:
         n.kind === 'appearance_clothing' && typeof onRerunClothing === 'function'
           ? onRerunClothing

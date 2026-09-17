@@ -13,7 +13,9 @@
 }
 
 .task-mesh-preview-label {
-  font-size: 0.7rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
   color: #bbb;
   overflow: hidden;
   text-overflow: ellipsis;

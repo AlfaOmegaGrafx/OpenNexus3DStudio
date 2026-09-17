@@ -8,7 +8,7 @@ import {
   formatStudioNodeTiming,
   formatStudioGarbedTiming,
 } from '../../library/studioGraph.js';
-import { formatTaskTimestamp } from '../../library/taskPersistence.js';
+import { formatTaskTimestamp, formatStudioPreviewLabel } from '../../library/taskPersistence.js';
 
 /**
  * Stage result previews for Studio (mesh / auto-rig bones / clothing).
@@ -37,7 +37,18 @@ export default function StudioStagePreviews({
   const meshNode = project.nodes.find((n) => n.kind === 'image_to_3d');
   const rigNode = project.nodes.find((n) => n.kind === 'auto_rigging');
   const clothingNode = project.nodes.find((n) => n.kind === 'appearance_clothing');
+  const promptNode = project.nodes.find((n) => n.kind === 'text_prompt');
   const isComposable = project.templateId === 'krea_composable_avatar_body';
+  const subjectPrompt = String(
+    promptNode?.data?.prompt || imageNode?.data?.prompt || project.name || '',
+  ).trim();
+  const previewLabelFor = (node, role) =>
+    formatStudioPreviewLabel({
+      objectName: node?.data?.objectName,
+      prompt: subjectPrompt,
+      projectName: project.name,
+      role,
+    });
 
   const imageUrl = imageNode?.data?.imageUrl || null;
   const garbedImageUrl = imageNode?.data?.garbedImageUrl || null;
@@ -122,7 +133,7 @@ export default function StudioStagePreviews({
           <StudioAuthenticatedThumb
             imageUrl={imageUrl}
             apiEndpoint={apiEndpoint}
-            label={imageNode?.data?.objectName || 'Image'}
+            label={previewLabelFor(imageNode, 'image')}
           />
         </div>
       ) : null}
@@ -130,8 +141,8 @@ export default function StudioStagePreviews({
       {isComposable && (garbedImageUrl || imageUrl) ? (
         <div className="studio-stage-preview-card">
           <header className="studio-stage-preview-header">
-            <h2>Generated image</h2>
-            <span>Fully clothed preview (not used for mesh)</span>
+            <h2>Generated Image Fully Clothed Preview</h2>
+            <span>Not used for mesh</span>
           </header>
           {formatStudioGarbedTiming(imageNode) ? (
             <p className="studio-node-timing">{formatStudioGarbedTiming(imageNode)}</p>
@@ -140,7 +151,7 @@ export default function StudioStagePreviews({
             <StudioAuthenticatedThumb
               imageUrl={garbedImageUrl}
               apiEndpoint={apiEndpoint}
-              label="Garbed"
+              label={previewLabelFor(imageNode, 'garbed')}
             />
           ) : (
             <p className="studio-field-hint">
@@ -163,7 +174,7 @@ export default function StudioStagePreviews({
           <StudioAuthenticatedThumb
             imageUrl={editImageUrl}
             apiEndpoint={apiEndpoint}
-            label={editNode?.data?.objectName || 'Edited'}
+            label={previewLabelFor(editNode, 'edit')}
           />
         </div>
       ) : null}
@@ -192,7 +203,7 @@ export default function StudioStagePreviews({
             className="studio-stage-preview-viewer"
             meshUrl={meshUrl}
             apiEndpoint={apiEndpoint}
-            label={meshNode?.data?.objectName || 'Body mesh'}
+            label={previewLabelFor(meshNode, 'mesh')}
           />
         </div>
       ) : null}
@@ -254,7 +265,7 @@ export default function StudioStagePreviews({
             className="studio-stage-preview-viewer"
             meshUrl={rigUrl}
             apiEndpoint={apiEndpoint}
-            label={`${rigNode?.data?.rigMode || 'rig'} · ${rigNode?.data?.objectName || 'body'}`}
+            label={previewLabelFor(rigNode, 'rig')}
             boneToggle
             defaultShowBones
           />
@@ -298,7 +309,9 @@ export default function StudioStagePreviews({
                   className="studio-clothing-preview-item"
                 >
                   <div className="studio-clothing-preview-meta">
-                    <strong>{item.label || item.objectName || `Garment ${index + 1}`}</strong>
+                    <span className="studio-clothing-preview-label">
+                      {item.label || item.objectName || `Garment ${index + 1}`}
+                    </span>
                     <span className="studio-clothing-preview-slot">
                       {item.appearance_slot || 'Chest'}
                     </span>

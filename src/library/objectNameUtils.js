@@ -22,15 +22,34 @@ export function slugifyObjectName(value, fallback = 'opennexus-mesh') {
 
 export function buildTaskDisplayName(taskType, objectName, promptFallback = '') {
   const name = normalizeObjectName(objectName);
-  if (name) return name;
+  // Reject pure timestamps / "API job" — callers prefer humanized labels.
+  if (
+    name &&
+    !/^\d+$/.test(name) &&
+    !/^20\d{2}(\d{2})?$/i.test(name) &&
+    !/^api job$/i.test(name) &&
+    !/^studio[_-]/i.test(name)
+  ) {
+    return name;
+  }
   const prompt = typeof promptFallback === 'string' ? promptFallback.trim() : '';
   const typeLabel = String(taskType || 'task')
     .replace(/-/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase());
-  if (prompt) {
-    const short = prompt.length > 30 ? `${prompt.slice(0, 30)}...` : prompt;
-    return `${typeLabel} - ${short}`;
+  if (
+    prompt &&
+    !/^\d+$/.test(prompt) &&
+    !/^api job$/i.test(prompt) &&
+    !/^20\d{2}(\d{2})?$/i.test(prompt) &&
+    !/^(image_to_textured_mesh|auto_rig|text_to_image)/i.test(prompt)
+  ) {
+    const first = prompt.split(',')[0].trim();
+    if (first.length >= 3 && first.length <= 96) return first;
+    return `${typeLabel} - ${prompt}`;
   }
+  if (taskType === 'auto-rigging') return 'Rigged body';
+  if (taskType === 'image-to-3d') return 'Body mesh';
+  if (taskType === 'text-to-image') return 'Generated image';
   return typeLabel;
 }
 

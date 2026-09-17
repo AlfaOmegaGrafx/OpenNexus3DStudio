@@ -300,7 +300,7 @@ function AppContent() {
     createAndStartTask,
     removeTask,
     clearCompletedTasks,
-    cancelTask,
+    cancelActiveTasks,
     adoptJobHandoff,
   } = useTask();
 
@@ -1595,9 +1595,15 @@ function AppContent() {
 
       <TaskProgressBar
         tasks={tasks}
-        onStopTask={async (task) => {
-          if (!task?.id) return;
-          await cancelTask(task.id);
+        onStopTask={async () => {
+          // Cancel every active Task Manager job (not just the top progress row),
+          // and tell Clothing Studio's keep-alive pipeline to abort between steps.
+          if (typeof cancelActiveTasks === 'function') {
+            await cancelActiveTasks();
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('studio-stop-pipeline'));
+          }
         }}
       />
 

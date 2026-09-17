@@ -6,7 +6,10 @@
  * drop inView / release WebGL; mesh ArrayBuffers stay cached for fast resume.
  */
 
-let studioRouteVisible = false;
+// Default true so first Clothing Studio paint is not gated behind a false
+// bus (TaskMeshPreview forced inView=false → empty garment chips). Main.jsx
+// still sets false when navigating away from /studio.
+let studioRouteVisible = true;
 
 /** @type {Set<(visible: boolean) => void>} */
 const listeners = new Set();

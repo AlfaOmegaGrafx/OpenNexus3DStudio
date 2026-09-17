@@ -555,6 +555,108 @@ export function buildAppearanceComponentAutoRigOptions(options = {}) {
 }
 
 /**
+ * Clothing Studio card-style title for a Task Manager row / 3D preview.
+ * Prefers explicit clothing_label, then Appearance clothing prompts, then the
+ * garment subject prefix from buildAppearanceGarmentSubjectPrompt.
+ *
+ * @param {object|null|undefined} task
+ * @returns {{ label: string, slot: string|null, previewLabel: string }|null}
+ */
+export function resolveTaskClothingDisplay(task) {
+  if (!task || typeof task !== 'object') return null;
+  const opts = task.options && typeof task.options === 'object' ? task.options : {};
+  const inputs =
+    task.result?.inputs && typeof task.result.inputs === 'object' ? task.result.inputs : {};
+  const gen =
+    task.result?.generation_info && typeof task.result.generation_info === 'object'
+      ? task.result.generation_info
+      : {};
+  const slot = normalizeAppearanceSlot(
+    opts.appearance_slot ||
+      inputs.appearance_slot ||
+      gen.appearance_slot ||
+      task.result?.appearance_slot ||
+      '',
+  );
+  const rigMode = String(opts.rig_mode || inputs.rig_mode || gen.rig_mode || '').trim();
+  const prompt = String(task.prompt || opts.prompt || inputs.prompt || '').trim();
+  const clothingLabel = String(
+    opts.clothing_label || inputs.clothing_label || gen.clothing_label || '',
+  ).trim();
+
+  const SLOT_PAREN_RE =
+    /Body|Head|Face|Hair|Chest|Legs|Feet|Shoes|Hands|Waist|Back|Neck|Ears|Eyes|Mouth/i;
+
+  let label = clothingLabel;
+  let resolvedSlot = slot;
+
+  if (!label) {
+    const appearancePrompt = prompt.match(/^Appearance clothing\s+(.+)$/i);
+    if (appearancePrompt) {
+      label = appearancePrompt[1].trim();
+    }
+  }
+  if (!label && /slot wearable for humanoid avatar/i.test(prompt)) {
+    // buildAppearanceGarmentSubjectPrompt: "<label>, <Slot> slot wearable…"
+    label = prompt.split(',')[0].trim();
+  }
+  // Clothing Studio card style: "urban washed blue graphic sweatshirt (Chest)"
+  if (!label || !resolvedSlot) {
+    const parenSlot = prompt.match(
+      new RegExp(`^(.+?)\\s*\\((${SLOT_PAREN_RE.source})\\)\\s*(?:,|$)`, 'i'),
+    );
+    if (parenSlot) {
+      if (!label) label = parenSlot[1].trim();
+      if (!resolvedSlot) resolvedSlot = normalizeAppearanceSlot(parenSlot[2]);
+    }
+  }
+  if (!resolvedSlot) {
+    const parenSlotOnly = prompt.match(new RegExp(`\\((${SLOT_PAREN_RE.source})\\)`, 'i'));
+    if (parenSlotOnly) {
+      resolvedSlot = normalizeAppearanceSlot(parenSlotOnly[1]);
+    }
+  }
+  // Prefer human object_name over studio_* / feature ids when no clothing_label
+  if (!label) {
+    const objectName = String(opts.object_name || inputs.object_name || '').trim();
+    if (
+      objectName &&
+      !/^studio[_-]/i.test(objectName) &&
+      !/^job[_-]/i.test(objectName) &&
+      !/image_to_textured_mesh/i.test(objectName) &&
+      !/pixal3d/i.test(objectName)
+    ) {
+      label = objectName.replace(/[_-]+/g, ' ').trim();
+    }
+  }
+
+  const isAppearanceRig = rigMode === AUTO_RIG_MODES.APPEARANCE_COMPONENT;
+  // Only treat as a Clothing Studio garment card when we have real garment text —
+  // not body/garbed subject prompts that merely carry a stray appearance_slot.
+  const garmentFromPrompt =
+    /slot wearable for humanoid avatar/i.test(prompt) ||
+    /^Appearance clothing\s+/i.test(prompt) ||
+    Boolean(prompt.match(new RegExp(`\\((${SLOT_PAREN_RE.source})\\)`, 'i')));
+  const looksLikeClothing = Boolean(
+    clothingLabel ||
+      garmentFromPrompt ||
+      (isAppearanceRig && (clothingLabel || garmentFromPrompt || label)),
+  );
+  if (!looksLikeClothing) return null;
+  if (!label) return null;
+  // Reject timestamp / machine leftovers as garment titles.
+  if (/^\d+$/.test(label) || /^20\d{2}(\d{2})?$/i.test(label) || /^studio[_-]/i.test(label)) {
+    return null;
+  }
+
+  const displayLabel = label;
+  const previewLabel = resolvedSlot
+    ? `${displayLabel} · ${resolvedSlot}`
+    : displayLabel;
+  return { label: displayLabel, slot: resolvedSlot || null, previewLabel };
+}
+
+/**
  * Parse clothing / accessory lines from Studio clothing textarea.
  * Splits on newlines and commas. Optional overrides:
  *   `Legs: red joggers` or `red joggers @Legs` or `red joggers [Shoes]`

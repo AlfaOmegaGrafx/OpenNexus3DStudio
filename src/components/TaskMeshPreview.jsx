@@ -234,10 +234,20 @@ export default function TaskMeshPreview({
     };
   }, []);
 
-  // Cap concurrent WebGL contexts across all TaskMeshPreview instances.
+  // Task Manager: cap concurrent WebGL contexts (main viewport starvation).
+  // Clothing Studio chips: known-good path (796ecc76 / Mage Edit era) loaded on
+  // inView alone — slot queue left garment thumbs stuck on "Preview queued…".
   useEffect(() => {
     if (!inView) {
       setSlotReady(false);
+      return undefined;
+    }
+    const el = hostRef.current;
+    const inStudio =
+      Boolean(el?.closest('.studio-route-keepalive')) && getStudioRouteVisible();
+    if (inStudio) {
+      // Restore working Clothing chip behavior — no slot wait on /studio.
+      setSlotReady(true);
       return undefined;
     }
     const slot = acquireTaskMeshPreviewSlot();

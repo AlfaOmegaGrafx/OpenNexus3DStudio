@@ -86,6 +86,27 @@ describe('TaskManager', () => {
         }),
       ).toThrow(/Object name is required/);
     });
+
+    it('auto-deletes failed tasks when a new job is created', () => {
+      const failed = taskManager.createTask({
+        type: 'image-to-3d',
+        prompt: 'old fail',
+        options: { object_name: 'Failed Mesh' },
+      });
+      failed.status = 'failed';
+      failed.error = 'Pixal3D inference failed (exit -15):\nlong dump';
+      taskManager.tasks.set(failed.id, failed);
+
+      const next = taskManager.createTask({
+        type: 'text-to-3d',
+        prompt: 'fresh',
+        options: { object_name: 'Fresh Mesh' },
+      });
+
+      expect(taskManager.tasks.has(failed.id)).toBe(false);
+      expect(taskManager.tasks.has(next.id)).toBe(true);
+      expect(taskManager.getTasksByStatus('failed')).toHaveLength(0);
+    });
   });
 
   describe('task management', () => {
