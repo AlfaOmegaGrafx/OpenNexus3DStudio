@@ -355,6 +355,16 @@ need "src/library/appearanceClothing.js" 'looksLikeClothing' \
 need "src/components/TaskMeshPreview.jsx" 'studio-route-keepalive' \
   "Studio garment chips bypass TM WebGL slot queue"
 
+# --- SpaceTime XR VR-enter freeze (2026-09-18 user lock) ---
+need "src/pages/SpaceTimeImmersive.jsx" 'let fabricRoot = null' \
+  "fabricRoot effect-scoped for placeWalkerForViewport closure"
+need "src/pages/SpaceTimeImmersive.jsx" 'snapSpacetimeWalkerToWalkSurface' \
+  "XR enter avatar restore snaps feet to walk BVH"
+need "src/library/spacetimeXrInteraction.js" '_primeButtons' \
+  "Prime Left-X/grip edges on XR sessionstart (no spurious first_person)"
+need "src/library/spacetimeXrInteraction.js" 'this\._primeButtons = true' \
+  "onSessionStart arms button priming"
+
 # --- API cancel route (DGX API tree; warn-only if missing checkout) ---
 API_SYSTEM="${API_SYSTEM:-${HOME}/3DAIGC-API/api/routers/system.py}"
 if [[ -f "$API_SYSTEM" ]]; then

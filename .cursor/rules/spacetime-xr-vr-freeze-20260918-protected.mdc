@@ -1,0 +1,36 @@
+---
+description: HARD — SpaceTime XR VR-enter freeze fixes (fabricRoot + Left-X prime + walk snap)
+alwaysApply: true
+---
+
+# SpaceTime XR VR-enter freeze — user-locked (2026-09-18)
+
+**User:** Lock in the SpaceTime XR VR-enter freeze fixes.
+
+Unlock only if the user says **`Unlock spacetime-xr-vr-freeze-20260918`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| fabricRoot scope | `src/pages/SpaceTimeImmersive.jsx` | `fabricRoot` is **effect-scoped** (`let fabricRoot = null` then assigned) so `placeWalkerForViewport` / hot-load can close over it — **never** `const fabricRoot` only inside the async IIFE (TDZ / `ReferenceError: fabricRoot is not defined`) |
+| XR restore feet | `src/pages/SpaceTimeImmersive.jsx` | After restoring `persistedAvatar` on XR enter, call **`snapSpacetimeWalkerToWalkSurface`** before first-person embody can slide the headset |
+| Left-X edge prime | `src/library/spacetimeXrInteraction.js` | `_primeButtons` on `onSessionStart` — first `_updateButtons` frame **seeds** `_prevLeftX` / grip / stick from current gamepad state and returns **without** cycling control mode |
+
+## Do not
+
+- Reintroduce async-only `const fabricRoot` that `placeWalkerForViewport` cannot see
+- Drop walk-surface snap on XR avatar restore
+- Clear `_prevLeftX = false` on session start without priming (Galaxy fires spurious Left X → `third_free` → `first_person` ~300–500 ms and feels frozen)
+
+## Mechanical check
+
+`bash scripts/verify-studio-sync-invariants.sh` — section “SpaceTime XR VR-enter freeze (2026-09-18)”.
+
+## Related
+
+- Claim id: `lock-spacetime-xr-vr-freeze-20260918`
+- Mirror: `~/.cursor/rules/spacetime-xr-vr-freeze-20260918-protected.mdc`
+- Evidence: RemoteLog Galaxy `192.168.1.224` 2026-09-18T23:24–23:28; ADB `SM_I610`
+- `user-lock-do-not-touch.mdc`
+- `spacetime-xr-evidence-before-fix.mdc`

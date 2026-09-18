@@ -75,6 +75,8 @@ export class SpacetimeXrInteraction {
     this._prevLeftX = false;
     this._prevLeftStick = false;
     this._prevLeftGrip = false;
+    /** First XR frame after sessionstart: seed button edges (held X must not cycle). */
+    this._primeButtons = false;
     this._emitControlMode(this.avatarView.controlMode);
   }
 
@@ -97,6 +99,10 @@ export class SpacetimeXrInteraction {
     this._prevLeftX = false;
     this._prevLeftStick = false;
     this._prevLeftGrip = false;
+    // Galaxy often reports Left X already pressed on the first WebXR frames after
+    // sessionstart; priming avoids an accidental third_free → first_person cycle
+    // (~300–500 ms) that looks like a VR freeze when the headset slides into the avatar.
+    this._primeButtons = true;
   }
 
   onSessionEnd() {
@@ -110,6 +116,7 @@ export class SpacetimeXrInteraction {
     this._prevLeftX = false;
     this._prevLeftStick = false;
     this._prevLeftGrip = false;
+    this._primeButtons = false;
   }
 
   /** @param {THREE.Vector3|null|undefined} [spawnFocus] */
@@ -197,6 +204,14 @@ export class SpacetimeXrInteraction {
       buttons[TOGGLE_LOCO_BUTTON]?.pressed || buttons[TOGGLE_LOCO_BUTTON]?.value > 0.5
     );
     const gripPressed = readSqueezePressed(left.inputSource);
+
+    if (this._primeButtons) {
+      this._prevLeftX = xPressed;
+      this._prevLeftStick = stickPressed;
+      this._prevLeftGrip = gripPressed;
+      this._primeButtons = false;
+      return;
+    }
 
     const { start: xStart } = readButtonEdge(xPressed, this._prevLeftX);
     const { start: gripStart } = readButtonEdge(gripPressed, this._prevLeftGrip);

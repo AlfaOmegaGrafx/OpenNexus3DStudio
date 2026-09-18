@@ -65,6 +65,7 @@ import {
   tickSpacetimeWalkerVrm,
 } from '../library/spacetimeXrWalker.js';
 import {
+  snapSpacetimeWalkerToWalkSurface,
   tickSpacetimeWalkerGroundFollow,
 } from '../library/spacetimeXrWalkerSnap.js';
 import './SpaceTimeImmersive.css';
@@ -146,6 +147,8 @@ export default function SpaceTimeImmersive() {
     let xrInteraction = null;
     /** @type {{ center: THREE.Vector3, size: THREE.Vector3 }|null} */
     let fabricBounds = null;
+    /** @type {THREE.Group|null} — must be effect-scoped; placeWalkerForViewport closes over it */
+    let fabricRoot = null;
     /** @type {THREE.Group|null} */
     let playerRootRef = null;
     /** @type {THREE.PerspectiveCamera|null} */
@@ -155,7 +158,7 @@ export default function SpaceTimeImmersive() {
     const placeWalkerForViewport = (inXr) => {
       const playerRoot = playerRootRef;
       const camera = cameraRef;
-      if (!walkerVrm || !playerRoot || !camera) return;
+      if (!walkerVrm || !playerRoot || !camera || !fabricRoot) return;
       if (inXr) {
         return;
       }
@@ -188,7 +191,7 @@ export default function SpaceTimeImmersive() {
         locomotionRig.name = 'SpacetimeLocomotionRig';
         floorAnchor.add(locomotionRig);
 
-        const fabricRoot = new THREE.Group();
+        fabricRoot = new THREE.Group();
         fabricRoot.name = 'SpacetimeFabricRoot';
         locomotionRig.add(fabricRoot);
 
@@ -445,6 +448,15 @@ export default function SpaceTimeImmersive() {
               );
               playerRoot.rotation.set(0, persistedAvatar.rotY, 0);
               playerRoot.updateMatrixWorld(true);
+              // Re-seat feet on walk BVH — persisted Y can float (~0.47) and first-person
+              // embody then slides the headset into geometry (Galaxy "freeze").
+              snapSpacetimeWalkerToWalkSurface(playerRoot, camera, fabricBounds);
+              persistedAvatar = {
+                x: playerRoot.position.x,
+                y: playerRoot.position.y,
+                z: playerRoot.position.z,
+                rotY: playerRoot.rotation.y,
+              };
               avatarRestorePending = false;
               console.info('[spacetime-xr] XR enter restored avatar', persistedAvatar);
             }
