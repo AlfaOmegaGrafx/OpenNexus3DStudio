@@ -565,14 +565,35 @@ export class AnimationManager{
     if (vrm?.humanoid && vrm.humanoid.autoUpdateHumanBones === false) {
       vrm.humanoid.autoUpdateHumanBones = true;
     }
-    const animationControl = new AnimationControl(this, vrm.scene, vrm, animations, this.curAnimID, this.lastAnimID, this.isPaused())
+    // Clamp index: Mixamo retarget yields a single clip; curAnimID may be from FBX randomizer.
+    const animList = Array.isArray(animations) ? animations : [];
+    const curIdx = animList.length
+      ? Math.min(Math.max(this.curAnimID, 0), animList.length - 1)
+      : 0;
+    const lastIdx =
+      this.lastAnimID >= 0 && animList.length
+        ? Math.min(this.lastAnimID, animList.length - 1)
+        : -1;
+
+    const animationControl = new AnimationControl(
+      this,
+      vrm.scene,
+      vrm,
+      animations,
+      curIdx,
+      lastIdx,
+      this.isPaused(),
+    )
     this.animationControls.push(animationControl);
     //this.animationControls.push({ vrm: vrm, animationControl: animationControl });
 
     //addModelData(vrm , {animationControl});
-    if (this.started === false && animations){
+    if (this.started === false && animList.length){
       this.started = true;
-      this.animRandomizer(animations[this.curAnimID].duration);
+      const seed = animList[curIdx] ?? animList[0];
+      if (seed?.duration != null) {
+        this.animRandomizer(seed.duration);
+      }
     }
 
     this.update(true);
@@ -606,7 +627,13 @@ export class AnimationManager{
   }
 
   getToActionTime(){
-    return this.mainControl ? this.mainControl.actions[this.curAnimID].time : 0.1;
+    // mainControl.actions is cleared by _silenceOrphanFbxMixer while a VRM is primary;
+    // second VRM addVRM must not throw (RemoteLog 2026-09-20 getToActionTime .time).
+    const action = this.mainControl?.actions?.[this.curAnimID];
+    if (!action || !Number.isFinite(action.time)) {
+      return 0.1;
+    }
+    return action.time;
   }
 
   getWeightIn(){

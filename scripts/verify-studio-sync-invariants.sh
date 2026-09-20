@@ -355,6 +355,17 @@ need "src/library/appearanceClothing.js" 'looksLikeClothing' \
 need "src/components/TaskMeshPreview.jsx" 'studio-route-keepalive' \
   "Studio garment chips bypass TM WebGL slot queue"
 
+# --- Second VRM animation (2026-09-20 user lock) ---
+need "src/library/animationManager.js" 'getToActionTime' \
+  "Second-VRM-safe getToActionTime helper"
+need "src/library/animationManager.js" 'mainControl\?\.actions\?\.\[' \
+  "getToActionTime uses optional actions\[curAnimID] (not bare .time)"
+need "src/library/animationManager.js" 'Clamp index: Mixamo retarget yields a single clip' \
+  "addVRM clamps cur/last idx for single Mixamo retarget clip"
+need "src/__tests__/animationManager.playback.test.js" \
+  'getToActionTime survives cleared mainControl.actions \(second VRM import\)' \
+  "Regression: cleared FBX actions must not throw on second VRM"
+
 # --- SpaceTime XR VR-enter freeze (2026-09-18 user lock) ---
 need "src/pages/SpaceTimeImmersive.jsx" 'let fabricRoot = null' \
   "fabricRoot effect-scoped for placeWalkerForViewport closure"

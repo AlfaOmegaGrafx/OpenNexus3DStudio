@@ -90,4 +90,20 @@ describe('AnimationManager playback controls', () => {
     expect(manager.mainControl.actions).toEqual([]);
     expect(manager.mainControl.fadeOutActions).toBeNull();
   });
+
+  it('getToActionTime survives cleared mainControl.actions (second VRM import)', () => {
+    const manager = new AnimationManager();
+    manager.curAnimID = 0;
+    manager.mainControl = {
+      vrm: null,
+      mixer: { stopAllAction: vi.fn() },
+      actions: [{ time: 1.2 }],
+    };
+    manager.primaryAnimationVrm = { scene: {} };
+    manager._silenceOrphanFbxMixer();
+
+    expect(manager.mainControl.actions).toEqual([]);
+    expect(() => manager.getToActionTime()).not.toThrow();
+    expect(manager.getToActionTime()).toBe(0.1);
+  });
 });

@@ -1,0 +1,35 @@
+---
+description: HARD — Second VRM import animation fix (2026-09-20) is user-locked
+alwaysApply: true
+---
+
+# Second VRM animation 2026-09-20 — user-locked
+
+**User:** Lock the animation fix (second VRM import no longer kills playback).
+
+Unlock only if the user says **`Unlock second-vrm-anim-20260920`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Null-safe to-action time | `src/library/animationManager.js` | `getToActionTime` must not read `.time` on missing `mainControl.actions[curAnimID]` — default **0.1** when action missing / non-finite (after `_silenceOrphanFbxMixer` clears FBX actions) |
+| Second VRM addVRM | `src/library/animationManager.js` `addVRM` | Clamp `curIdx` / `lastIdx` to retarget clip length; seed `animRandomizer` only when a clip with `duration` exists |
+| Regression test | `src/__tests__/animationManager.playback.test.js` | Test **getToActionTime survives cleared mainControl.actions (second VRM import)** stays present |
+
+## Do not
+
+- Restore unguarded `this.mainControl.actions[this.curAnimID].time` in `getToActionTime`
+- Drop index clamping in `addVRM` when Mixamo retarget yields a single clip
+- Remove the second-VRM / cleared-actions playback test
+
+## Mechanical check
+
+`bash scripts/verify-studio-sync-invariants.sh` — section “Second VRM animation (2026-09-20)”.
+
+## Related
+
+- Claim id: `lock-second-vrm-anim-20260920`
+- Evidence: RemoteLog `2026-09-20T02:54:02` `getToActionTime` / `addVRM` / `syncAnimationPrimaryTarget`
+- `user-lock-do-not-touch.mdc`
+---
