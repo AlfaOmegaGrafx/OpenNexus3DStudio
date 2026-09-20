@@ -1,0 +1,36 @@
+---
+description: HARD — ensureStudioAnimationEntries export (2026-09-20) is user-locked
+alwaysApply: true
+---
+
+# Studio anim export 2026-09-20 — user-locked
+
+**User:** Lock the fix that restored SpaceTime XR / app load (missing `ensureStudioAnimationEntries` export).
+
+Unlock only if the user says **`Unlock studio-anim-export-20260920`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Named export | `src/library/studioAnimations.js` | **`export function ensureStudioAnimationEntries`** stays present (hydrates Mixamo clip list) |
+| Consumers | `src/library/animationManager.js`, `src/components/BottomDisplayMenu.jsx` | Import + call `ensureStudioAnimationEntries` (do not drop the named import) |
+| Regression test | `src/__tests__/studioAnimations.test.js` | Test **hydrates missing studio entries on a bare animation manager stub** stays present |
+
+## Do not
+
+- Remove or rename `ensureStudioAnimationEntries` without updating all named imports
+- Sync Surface `animationManager.js` / `BottomDisplayMenu.jsx` without the matching `studioAnimations.js` export (stale Surface caused blank `/spacetime-xr`)
+- Strip the studioAnimations hydrate unit test
+
+## Mechanical check
+
+`bash scripts/verify-studio-sync-invariants.sh` — section “Studio anim export (2026-09-20)”.
+
+## Related
+
+- Claim id: `lock-studio-anim-export-20260920`
+- Evidence: RemoteLog `2026-09-20T02:58:02Z` — `studioAnimations.js` missing export `ensureStudioAnimationEntries` on Surface
+- Overlaps `second-vrm-anim-20260920` on `animationManager.js` (different invariants)
+- `user-lock-do-not-touch.mdc`
+---

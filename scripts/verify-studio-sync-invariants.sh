@@ -355,6 +355,18 @@ need "src/library/appearanceClothing.js" 'looksLikeClothing' \
 need "src/components/TaskMeshPreview.jsx" 'studio-route-keepalive' \
   "Studio garment chips bypass TM WebGL slot queue"
 
+# --- Studio anim export (2026-09-20 user lock) ---
+# Surface stale studioAnimations.js (no ensureStudioAnimationEntries) blanked /spacetime-xr.
+need "src/library/studioAnimations.js" 'export function ensureStudioAnimationEntries' \
+  "Named export ensureStudioAnimationEntries (Surface sync must match consumers)"
+need "src/library/animationManager.js" "import { ensureStudioAnimationEntries, loadStudioAnimationAtIndex }" \
+  "animationManager imports ensureStudioAnimationEntries"
+need "src/components/BottomDisplayMenu.jsx" "import { ensureStudioAnimationEntries, loadStudioAnimationAtIndex }" \
+  "BottomDisplayMenu imports ensureStudioAnimationEntries"
+need "src/__tests__/studioAnimations.test.js" \
+  'hydrates missing studio entries on a bare animation manager stub' \
+  "Regression: ensureStudioAnimationEntries hydrates bare manager"
+
 # --- Second VRM animation (2026-09-20 user lock) ---
 need "src/library/animationManager.js" 'getToActionTime' \
   "Second-VRM-safe getToActionTime helper"
