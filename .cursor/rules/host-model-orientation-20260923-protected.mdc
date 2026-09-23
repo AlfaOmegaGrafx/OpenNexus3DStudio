@@ -1,0 +1,38 @@
+---
+description: HARD — SpaceTime Host model orientation (all fabric glTFs upright)
+alwaysApply: true
+---
+
+# SpaceTime Host model orientation — user-locked (2026-09-23)
+
+**User:** Lock every model in SpaceTime Host (orientation goodstate after 02:11 / restore).
+
+Unlock only if the user says **`Unlock host-model-orientation-20260923`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Fabric node rotation | `MSF_Map_Svc/svc/mapbase.js` **and** `MSF_Map_Svc/dist/mapbase.js` (`GenerateSneezeMSF` / `toNode`) | **Every** mesh node uses `const rot = this.#YupToZupQuat (rotY)` — never `const rot = rotY` / “Keep authored rotation” |
+| glTF import convert | `Sneeze/src/context/viewport/GltfMesh.cpp` (`Gltf_Render_Model_Build`) | **One** shared Y→Z `matConvert` for all models — **no** Mixamo/`neutral_bone` Rx180, skip-convert, or per-asset orientation special cases |
+| Host binary | `SpaceTimeHost` | After `GltfMesh.cpp` edit: rebuild **and restart** Host — stale process keeps old inode |
+
+## Do not
+
+- Revert mapbase to Keep authored (`rot = rotY`)
+- Re-add Mixamo Rx180 / skip Y→Z orientation hacks on auto-rig
+- Edit only `svc/mapbase.js` and leave `dist/mapbase.js` stale
+- Claim a Host glTF fix is live without restarting `spacetime-host`
+
+## Mechanical check
+
+```bash
+bash ~/SpaceTimeHost/scripts/verify-host-model-orientation.sh
+```
+
+## Related
+
+- Claim id: `lock-host-model-orientation-20260923`
+- Mirror: `~/.cursor/rules/host-model-orientation-20260923-protected.mdc`
+- `user-lock-do-not-touch.mdc`
+---
