@@ -1,0 +1,37 @@
+---
+description: HARD — Run + announce startup/coding helper scripts before any code edit
+alwaysApply: true
+---
+
+# Run helpers before code (HARD)
+
+**User 2026-09-23:** AlwaysApply the helpful coding/startup scripts. Do not silently skip them. The user must **see** them used before coding.
+
+Unlock: **`Unlock run-helpers-before-code`**
+
+## Before Write / StrReplace / intentional repo edits
+
+```bash
+bash scripts/agent-precode-helpers.sh \
+  --ask "one-line user ask" \
+  --allow path1 --allow path2
+```
+
+## Visible to the user (required)
+
+First coding reply must include:
+
+`Helpers: continuity ✓ · workboard ✓ · scope declared (N paths)`
+
+Silent helper runs that never appear in the reply **do not count**.
+
+## End of turn
+
+`bash scripts/guard-edit-scope.sh --check`
+
+## Related
+
+- `scripts/agent-precode-helpers.sh`
+- `~/.cursor/rules/agent-run-helpers-before-code.mdc`
+- Claim: `lock-run-helpers-before-code`
+---
