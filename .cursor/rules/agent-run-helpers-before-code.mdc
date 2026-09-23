@@ -23,7 +23,13 @@ First coding reply must include:
 
 `Helpers: continuity ✓ · workboard ✓ · scope declared (N paths)`
 
+XR / Host / Companion / Galaxy asks must also show:
+
+`… · RemoteLog ✓ · ADB ✓ (if headset)`
+
 Silent helper runs that never appear in the reply **do not count**.
+
+Evidence rules (alwaysApply): `remote-log-first`, `spacetime-xr-evidence-before-fix`, `galaxy-adb-before-code-changes`, `companion-evidence-before-fix`. Precode auto-flags with `--evidence` / XR path match.
 
 ## End of turn
 
