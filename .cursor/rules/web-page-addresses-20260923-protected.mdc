@@ -1,0 +1,35 @@
+---
+description: HARD — Lock all SpaceTime / OpenNexus / Host web page addresses (2026-09-23)
+alwaysApply: true
+---
+
+# Web page addresses — user-locked (2026-09-23)
+
+**User:** Lock in all web page addresses.
+
+Unlock only if the user says **`Unlock web-page-addresses-20260923`** in this turn.
+
+## Locked address map
+
+| Consumer | Locked URL |
+|----------|------------|
+| Galaxy / Pico / Surface MSF + fabric | `https://192.168.1.32:8453` · `…/fabric/sneeze.msf?root=1` — **never** browser → `:8443` / Tailscale MSF |
+| Vite | `VITE_MSF_PUBLIC_URL` + `VITE_RP1_FABRIC_MSF_URL` as above · `VITE_RP1_COMPANY_ID=spacetimefabric` |
+| DGX Host default | `https://127.0.0.1:8443/fabric/sneeze.msf/?remoteLog=1` |
+| Surface MSF proxy | `:8453` · XR Voice proxy `:8443` (separate — `spark-msf-xr-url-separation.mdc`) |
+| OpenNexus 3D | `:3000/` · Studio `:3000/studio` |
+| Live fabric | `sneeze.msf` not `sample.msf` |
+
+## Paths
+
+`.env.local`, `src/library/spatialFabricAdapter.js`, `SpaceTimeHost/scripts/run-dgx.sh`, `SpaceTimeHost/src/FabricUrl.cpp`
+
+## Mechanical check
+
+`bash scripts/verify-web-page-addresses.sh`
+
+## Related
+
+- Claim: `lock-web-page-addresses-20260923`
+- Mirror: `~/.cursor/rules/web-page-addresses-20260923-protected.mdc`
+---

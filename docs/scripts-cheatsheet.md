@@ -669,6 +669,16 @@ Get-Content .\logs\remote-log.txt -Wait -Tail 50 | Select-String "REMOTE_LOG|nat
 | `.\scripts\reconnect-galaxy-xr-debug.ps1` | Reconnect wireless/USB ADB to headset |
 | `.\scripts\start-dev-with-xr.bat` | Dev + XR helper |
 
+### PICO Space Pro Web App library icon (Surface ADB)
+
+FORMAL install that fetches LAN `https://…:3000` icons bakes PICO’s default infinity tile (self-signed cert). Uninstall the generated Web App, push the SPACE-TIME 1024 PNG, then FORMAL again.
+
+| | |
+|--|--|
+| **Where** | **Surface** — headset USB, Vite already on `:3000` |
+| **Command** | `adb reverse tcp:3000 tcp:3000` then `adb push public\icons\opennexus-pwa-1024.png /sdcard/pico-webapp-icon-1024.png` then `adb uninstall com.picoxr.webapp.https_192_168_1_32_3000.kfihaalb` then `adb push` the local `pico-webapp-manifest.json` + `pico-webapp-launch-formal.sh` to `/sdcard/` and `adb shell sh /sdcard/pico-webapp-launch-formal.sh` |
+| **Notes** | Manifest `icons[0]` must be `file:///sdcard/pico-webapp-icon-1024.png`. TEMPORARY install has **no** library icon by design. Do not paste device serials into this file. |
+
 ---
 
 ## 13. IWSDK / Playwright (Surface)
@@ -919,3 +929,11 @@ Agents should **run commands themselves** when possible. This file is the canoni
 - `%USERPROFILE%\Desktop\DGX\DGX Terminal Commands.txt`
 
 After editing this cheatsheet on DGX: `bash scripts/sync-changes-to-pc.sh --retry-until-complete` pushes the repo copy **and** runs `sync-cheatsheet-to-desktop.sh` automatically.
+
+## Web page addresses (locked 2026-09-23)
+
+```bash
+bash scripts/verify-web-page-addresses.sh
+```
+
+Galaxy/Surface MSF `:8453` + `sneeze.msf?root=1`; Host `https://127.0.0.1:8443/fabric/sneeze.msf/?remoteLog=1`.
