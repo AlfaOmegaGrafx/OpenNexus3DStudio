@@ -1,0 +1,36 @@
+---
+description: HARD — Fail-closed edit allowlist before any code edit (no drive-by)
+alwaysApply: true
+---
+
+# Agent edit-scope allowlist (HARD)
+
+**User locked 2026-09-23** after Host orientation thrash (agents touched files outside the ask).
+
+Unlock only if the user says **`Unlock edit-scope-allowlist`** in this turn.
+
+## Before ANY Write / StrReplace / intentional file edit
+
+```bash
+bash scripts/remind-agent-scope.sh
+bash scripts/guard-edit-scope.sh --declare \
+  --ask "one-line restatement of the user's ask this turn" \
+  --allow path1 --allow path2
+```
+
+Touch **only** those paths.
+
+## End of turn
+
+```bash
+bash scripts/guard-edit-scope.sh --check
+```
+
+Exit **1** → stop; drop out-of-scope hunks. `--allow-with-user-ok` only after explicit user scope expand this turn.
+
+## Related
+
+- `scripts/guard-edit-scope.sh`
+- `~/.cursor/rules/agent-edit-scope-allowlist.mdc`
+- Claim: `lock-edit-scope-allowlist`
+---

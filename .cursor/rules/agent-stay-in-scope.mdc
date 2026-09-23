@@ -1,0 +1,23 @@
+---
+description: HARD — Stay in scope; pair with guard-edit-scope allowlist
+alwaysApply: true
+---
+
+# Agent stay-in-scope (HARD)
+
+Before **any** OpenNexus / SpaceTimeHost / MSF / Sneeze code edit this turn:
+
+```bash
+bash scripts/remind-agent-scope.sh
+bash scripts/guard-edit-scope.sh --declare --ask "…" --allow <paths>
+```
+
+Rules:
+
+1. Touch **only** files on the declared allowlist (required for the user’s current ask).
+2. Do not “while I’m here” change MSF proxy defaults, icons, presence, Host gradle, Studio chrome, or other claims.
+3. Prefer `.env.local` / Surface MSF `:8453` for Galaxy fabric — never point headset browsers at DGX `:8443`.
+4. End of turn: `bash scripts/guard-edit-scope.sh --check` (fail-closed). Also `git diff --stat` and revert unrelated hunks.
+
+See `agent-edit-scope-allowlist.mdc`. Unlock allowlist gate: **`Unlock edit-scope-allowlist`**.
+---

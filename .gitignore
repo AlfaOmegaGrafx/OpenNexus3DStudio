@@ -559,6 +559,7 @@ native/android-xr-face-bridge/.jdk/
 # RepoResident session scratch (never commit)
 .agent/scratch/*
 !.agent/scratch/.gitkeep
+.agent/EDIT_SCOPE.json
 
 # Creature / appearance pipeline modules are REQUIRED by App.jsx / catalogs on main
 # (were briefly ignored; that broke Vercel). Keep them tracked.
