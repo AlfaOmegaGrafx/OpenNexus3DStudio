@@ -1,0 +1,42 @@
+---
+description: Pico Web App lab sibling windows — user-locked (2026-09-24)
+alwaysApply: true
+---
+
+# Lab sibling windows — user-locked (2026-09-24)
+
+**User:** Lock lab sibling windows (same-size Spatial Scene siblings; XR Lab depth).
+
+Unlock only if the user says **`Unlock lab-sibling-windows`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Scene type | `src/library/picoWebAppRuntime.js` `picoLabSceneType` | Always **`window`** (never `volume` for labs — volume recessed XR Lab) |
+| Prepare before open | `picoWebAppRuntime.js` `prepareLabSceneForOpen` / `openLabSiblingWindow` | `initScene` refresh **immediately before** each `window.open`; no boot-only size freeze |
+| No noopener | `openLabSiblingWindow` | Do **not** pass `noopener`/`noreferrer` (blocks `moveTo`/`resizeTo`); clear `opener` after place |
+| Lab registry | `src/library/picoLabWindows.js` | Named scenes `spacetime-xr`, `xr-lab`, `clothing-studio`, `companion` as **`window`**; `registerPicoSpatialLabScenes` + interceptor |
+| SpatialBoot | `src/components/PicoSpatialRoot.jsx` | `SpatialBoot onReady` → `registerPicoSpatialLabScenes()` |
+| Fabric open | `src/library/spatialFabricAdapter.js` | Lab/fabric opens use `prepareLabSceneForOpen` + `openLabSiblingWindow` |
+| Tests | `src/__tests__/picoWebAppRuntime.test.js` | Covers `picoLabSceneType`→window, prepare-before-open, sibling open |
+
+## Do not
+
+- Switch XR Lab (or other labs) back to `volume` for “depth” without Unlock + user OK
+- Re-add `noopener` on lab `window.open`
+- Rely only on module-boot `initScene` (skip SpatialBoot `onReady` or pre-open prepare)
+- “Fix” OS stacking by thrashing Host APK / WebSpatial — Spatial Engine owns final placement (no position API)
+- Drive-by edit these paths while locked
+
+## Mechanical check
+
+`bash scripts/verify-pico-webapp-runtime.sh` (also via `verify-studio-sync-invariants.sh`)
+
+## Related
+
+- Shipped: commit `5745f656`
+- Claim id: `lock-lab-sibling-windows`
+- `pico-webapp-adb-reverse-protected.mdc` (Install origin — separate)
+- `user-lock-do-not-touch.mdc`
+
