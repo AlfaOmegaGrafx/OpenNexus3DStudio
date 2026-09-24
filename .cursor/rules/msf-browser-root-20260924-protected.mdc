@@ -1,0 +1,38 @@
+---
+description: MSF BrowserRootUrl → Surface :8453 for Pico/Galaxy Host fabric (user-locked 2026-09-24)
+alwaysApply: true
+---
+
+# MSF BrowserRootUrl / asset rewrite — user-locked (2026-09-24)
+
+**User:** Lock in after Pico Host stayed navy because fabric embedded Tailscale `:8443`
+`map.wasm` (curl=6). Unlock only if the user says **`Unlock msf-browser-root-20260924`**
+in this turn.
+
+## Locked scope
+
+| Paths | Invariant |
+|-------|-----------|
+| `MSF_Map_Svc/svc/mapbase.js` **and** `dist/mapbase.js` | `#BrowserRootUrl` prefers `X-Forwarded-Host` from msf-spark-proxy |
+| same | `#RewriteAssetUrl` rewrites WAN/Tailscale/` :8443` object URLs → browser root (`:8453`) |
+| Live fabric via proxy | `https://192.168.1.32:8453/fabric/sneeze.msf?root=1` embeds `https://192.168.1.32:8453/objects/map.wasm` |
+
+## Do not
+
+- Emit Tailscale / DGX `:8443` module or mesh URLs in GenerateSneezeMSF when request came through Surface `:8453`
+- Update only `svc/mapbase.js` and leave `dist/mapbase.js` stale (MSF serves dist)
+- Point Pico/Galaxy Host fabric at DGX/Tailscale `:8443` (see `web-page-addresses-20260923-protected.mdc`)
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-msf-browser-root.sh
+```
+
+## Related
+
+- Claim: `lock-msf-browser-root-20260924`
+- Pico Web App reverse (separate): `pico-webapp-adb-reverse-protected.mdc`
+- `web-page-addresses-20260923-protected.mdc`
+- `user-lock-do-not-touch.mdc`
+---

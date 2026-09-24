@@ -1,0 +1,38 @@
+---
+description: Pico Web App — adb reverse + HTTPS 127.0.0.1:3000 (user-locked 2026-09-24)
+alwaysApply: true
+---
+
+# Pico Web App — adb reverse + loopback HTTPS (HARD)
+
+**User locked 2026-09-24** after `net::ERR_CONNECTION_REFUSED` on the headset Web App
+(`https://127.0.0.1:3000` without reverse). Separate from SpaceTime Host APK.
+
+Unlock only if the user says **`Unlock pico-webapp-adb-reverse`** in this turn.
+
+## Invariants
+
+| Item | Value |
+|------|--------|
+| Install / SW / start_url origin | `https://127.0.0.1:3000` (**colon**, never `127.0.0.1.3000`) |
+| Scheme | **HTTPS only** (Vite closes plain `http://127.0.0.1:3000`) |
+| Prerequisite | `adb reverse tcp:3000 tcp:3000` (and `tcp:8453` for MSF) |
+| Code | `preferredPicoInstallOrigin()` in `src/library/picoWebAppRuntime.js` |
+| Ensure | `bash scripts/ensure-pico-webapp-reverse.sh` |
+| Verify | `bash scripts/verify-pico-webapp-runtime.sh` |
+
+## Do not
+
+- Point Pico Web App Install at `http://127.0.0.1:3000`
+- Use a period before the port (`127.0.0.1.3000`) — always `:` before `3000`
+- Drop `adb reverse` without restoring it when Pico Web App is in play
+- Treat SpaceTime Host APK and Pico Web App as the same product
+- Invent alternate ports for the Web App Install origin without Unlock + user OK
+- Prefer a local PATH `adb` on DGX over `~/bin/adb` (Surface USB shim)
+
+## Related
+
+- Evidence: `playtest-qa/pico-webapp-blank-20260921/BLANK-PAGE.md`
+- Claim: `lock-pico-webapp-adb-reverse-20260924`
+- `web-page-addresses-20260923-protected.mdc` (MSF :8453 — complementary)
+---

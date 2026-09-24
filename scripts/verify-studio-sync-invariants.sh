@@ -137,6 +137,12 @@ need "src/library/aiModelsCatalog.js" "Text Image to Mesh" "text→image→mesh 
 need "src/library/aiModelsCatalog.js" "1:1 Walk Environment Scan" "env-scan UI label"
 need "src/library/textToImagePromptOptions.js" "label: 'African'" "Ethnicity chip African"
 need "src/library/textToImagePromptOptions.js" "label: 'European'" "Ethnicity chip European"
+need "src/library/textToImagePromptOptions.js" "headlessBodyUnderwearFragment" \
+  "Neck-open body underwear helper"
+need "src/library/textToImagePromptOptions.js" "boxer briefs" \
+  "Male neck-open body wears boxer briefs"
+need "src/library/textToImagePromptOptions.js" "tube bra" \
+  "Female neck-open body wears tube bra"
 need "src/library/studioGraph.js" "garbedImageUrl" "Body+Cloth clothed preview field"
 need "src/library/studioGraph.js" "krea_mage_pixel3dm" "Edit-then-mesh template id"
 need "src/library/studioGraph.js" "clearStudioStageCardsForNewRun" \
@@ -413,6 +419,26 @@ if command -v curl >/dev/null 2>&1; then
   else
     echo "WARN: unexpected proxy health body (not HTML, not health JSON) — check Vite logs"
   fi
+fi
+
+# --- Pico Web App adb reverse + HTTPS origin (2026-09-24 user lock) ---
+if [[ -f "$ROOT/scripts/verify-pico-webapp-runtime.sh" ]]; then
+  if ! bash "$ROOT/scripts/verify-pico-webapp-runtime.sh"; then
+    die "Pico Web App reverse/origin invariants failed"
+  fi
+  ok "Pico Web App reverse + preferredPicoInstallOrigin locked"
+else
+  die "missing scripts/verify-pico-webapp-runtime.sh"
+fi
+
+# --- MSF BrowserRootUrl → :8453 (Host fabric past navy; 2026-09-24 user lock) ---
+if [[ -f "$ROOT/scripts/verify-msf-browser-root.sh" ]]; then
+  if ! bash "$ROOT/scripts/verify-msf-browser-root.sh"; then
+    die "MSF BrowserRootUrl / :8453 rewrite invariants failed"
+  fi
+  ok "MSF BrowserRootUrl + asset rewrite to :8453 locked"
+else
+  die "missing scripts/verify-msf-browser-root.sh"
 fi
 
 echo ""
