@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildOpenNexusXrMainSceneConfig,
   detectPicoWebRuntime,
   isPicoWebAppRuntime,
+  openLabSiblingWindow,
   picoLabSceneType,
   picoSpatialWindowName,
   preferredPicoInstallOrigin,
+  prepareLabSceneForOpen,
   shouldEnablePicoRemoteLog,
   shouldOpenLabInNewWindow,
   shouldRegisterPicoWebAppServiceWorker,
@@ -98,8 +100,8 @@ describe('picoWebAppRuntime', () => {
     expect(main.type).toBe('volume')
     expect(main.baseplateVisibility).toBe('hidden')
     expect(main.default_size.depth).toBe('0.8m')
-    expect(picoLabSceneType('/spacetime-xr')).toBe('volume')
-    expect(picoLabSceneType('/xr')).toBe('volume')
+    expect(picoLabSceneType('/spacetime-xr')).toBe('window')
+    expect(picoLabSceneType('/xr')).toBe('window')
     expect(picoLabSceneType('/studio')).toBe('window')
     expect(picoSpatialWindowName('/spacetime-xr?remoteLog=1')).toBe('spacetime-xr')
   })
@@ -117,10 +119,69 @@ describe('picoWebAppRuntime', () => {
       'clothing-studio',
       'companion',
     ])
-    expect(calls.find((c) => c.name === 'spacetime-xr')?.type).toBe('volume')
+    expect(calls.find((c) => c.name === 'spacetime-xr')?.type).toBe('window')
     expect(calls.find((c) => c.name === 'spacetime-xr')?.pre.baseplateVisibility).toBe(
       'hidden',
     )
+    expect(calls.find((c) => c.name === 'xr-lab')?.type).toBe('window')
     expect(calls.find((c) => c.name === 'clothing-studio')?.type).toBe('window')
+  })
+
+  it('prepareLabSceneForOpen refreshes defaultSize from opener before open', () => {
+    const calls = []
+    vi.stubGlobal('window', {
+      innerWidth: 900,
+      innerHeight: 600,
+      outerWidth: 900,
+      outerHeight: 600,
+    })
+    prepareLabSceneForOpen('clothing-studio', 'window', {
+      initScene: (name, cb, opts) => {
+        calls.push({ name, type: opts?.type, pre: cb({}) })
+      },
+    })
+    expect(calls[0].name).toBe('clothing-studio')
+    expect(calls[0].type).toBe('window')
+    expect(calls[0].pre.defaultSize).toEqual({ width: '900px', height: '600px' })
+  })
+
+  it('openLabSiblingWindow places to the right and refreshes initScene', () => {
+    const initCalls = []
+    const moveTo = vi.fn()
+    const resizeTo = vi.fn()
+    const open = vi.fn(() => ({ moveTo, resizeTo }))
+    const store = {}
+    vi.stubGlobal('sessionStorage', {
+      getItem: (k) => store[k] ?? null,
+      setItem: (k, v) => {
+        store[k] = String(v)
+      },
+    })
+    vi.stubGlobal('window', {
+      open,
+      innerWidth: 800,
+      innerHeight: 500,
+      outerWidth: 800,
+      outerHeight: 500,
+      screenX: 40,
+      screenY: 10,
+    })
+    openLabSiblingWindow('https://example.test/studio', 'clothing-studio', {
+      sceneType: 'window',
+      siblingIndex: 0,
+      initScene: (name, cb, opts) => {
+        initCalls.push({ name, type: opts?.type, size: cb({}).defaultSize })
+      },
+      openWindow: open,
+    })
+    expect(initCalls[0].name).toBe('clothing-studio')
+    expect(initCalls[0].size).toEqual({ width: '800px', height: '500px' })
+    expect(open).toHaveBeenCalledWith(
+      'https://example.test/studio',
+      'clothing-studio',
+      'width=800,height=500,left=864,top=10',
+    )
+    expect(moveTo).toHaveBeenCalledWith(864, 10)
+    expect(resizeTo).toHaveBeenCalledWith(800, 500)
   })
 })

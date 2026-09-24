@@ -54,12 +54,158 @@ export function picoSpatialWindowName(pathname) {
   return 'opennexus-lab'
 }
 
-/** Labs that should open as depth volumes (viewport / immersive), not flat GUI windows. */
+/** Labs open as flat windows so they share the same depth plane as the origin GUI.
+ * (Volume type puts content on a recessed back face — XR Lab looked further back.)
+ * Immersive WebXR still works inside a window Spatial Scene. */
 export function picoLabSceneType(pathname) {
-  const path = String(pathname || '').split('?')[0]
-  if (path === '/spacetime-xr' || path.startsWith('/spacetime-xr/')) return 'volume'
-  if (path === '/xr' || path.startsWith('/xr/')) return 'volume'
+  void pathname
   return 'window'
+}
+
+const LAB_SIBLING_INDEX_KEY = 'opennexus.labSiblingIndex'
+
+/** Next sibling column index (0 = first lab to the right of origin). */
+export function nextLabSiblingIndex() {
+  if (typeof sessionStorage === 'undefined') return 0
+  try {
+    const cur = Number(sessionStorage.getItem(LAB_SIBLING_INDEX_KEY) || '0') || 0
+    sessionStorage.setItem(LAB_SIBLING_INDEX_KEY, String(cur + 1))
+    return cur
+  } catch {
+    return 0
+  }
+}
+
+/** Capture opener client size for WebSpatial initScene defaultSize (px). */
+export function picoLabWindowDefaultSizeFromOpener() {
+  if (typeof window === 'undefined') {
+    return { ...OPENNEXUS_WEBSPATIAL_WINDOW_SIZE }
+  }
+  // Prefer client (content) size — equals Spatial Scene plane size on Pico Web App.
+  const width = Math.max(320, Math.round(window.innerWidth || window.outerWidth || 1280))
+  const height = Math.max(240, Math.round(window.innerHeight || window.outerHeight || 720))
+  return { width: `${width}px`, height: `${height}px` }
+}
+
+/**
+ * WebSpatial: `initScene` must run **immediately before** `window.open(name)` so
+ * defaultSize matches the live opener. Boot-time registration alone is too early
+ * (SpatialBoot may not be ready) and freezes a stale size.
+ *
+ * @param {string} name window.open target / initScene name
+ * @param {'window'|'volume'} sceneType
+ * @param {{ initScene?: Function, defaultSize?: {width:string,height:string,depth?:string} }} [options]
+ */
+export function prepareLabSceneForOpen(name, sceneType = 'window', options = {}) {
+  if (!name || name === '_blank' || name === '_self') return
+  const register = options.initScene
+  if (typeof register !== 'function') return
+  const size =
+    options.defaultSize ||
+    (sceneType === 'volume'
+      ? { ...OPENNEXUS_WEBSPATIAL_VOLUME_SIZE }
+      : picoLabWindowDefaultSizeFromOpener())
+  try {
+    register(
+      name,
+      (pre) => {
+        const next = { ...(pre || {}) }
+        next.defaultSize = { ...size }
+        if (sceneType === 'volume') {
+          next.worldAlignment = 'gravityAligned'
+          next.worldScaling = 'automatic'
+        }
+        next.baseplateVisibility = 'hidden'
+        return next
+      },
+      { type: sceneType },
+    )
+  } catch (error) {
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('[pico-webapp] prepareLabSceneForOpen', name, error?.message || error)
+    }
+  }
+}
+
+/**
+ * Open a lab URL in a sibling window: same size as the origin page, placed to the
+ * right (does not cover the opener).
+ *
+ * - Desktop / Galaxy Chrome: `width`/`height`/`left`/`top` features + `moveTo`/`resizeTo`.
+ * - Pico Web App: size via `initScene` defaultSize (refreshed just before open).
+ *   Spatial Engine owns placement — features/moveTo are best-effort only.
+ */
+export function openLabSiblingWindow(url, name, options = {}) {
+  if (typeof window === 'undefined' || typeof window.open !== 'function') return null
+
+  const sceneType = options.sceneType || 'window'
+  const targetName = name || '_blank'
+  if (typeof options.prepareScene === 'function') {
+    options.prepareScene(targetName, sceneType)
+  } else if (options.initScene) {
+    prepareLabSceneForOpen(targetName, sceneType, {
+      initScene: options.initScene,
+      defaultSize: options.defaultSize,
+    })
+  }
+
+  const openFn = options.openWindow || ((u, n, f) => window.open(u, n, f))
+  const width = Math.max(
+    320,
+    Math.round(options.width ?? window.outerWidth ?? window.innerWidth ?? 1280),
+  )
+  const height = Math.max(
+    240,
+    Math.round(options.height ?? window.outerHeight ?? window.innerHeight ?? 720),
+  )
+  const gap = Number.isFinite(options.gap) ? options.gap : 24
+  const siblingIx = Number.isFinite(options.siblingIndex)
+    ? options.siblingIndex
+    : nextLabSiblingIndex()
+  const left = Math.round(
+    options.left ??
+      (Number(window.screenX) || 0) +
+        (Number(window.outerWidth) || width) +
+        gap +
+        siblingIx * (width + gap),
+  )
+  const top = Math.round(options.top ?? (Number(window.screenY) || 0))
+
+  // Do NOT pass noopener/noreferrer — both make window.open return null, so we
+  // cannot moveTo/resizeTo. Clear opener after placement instead.
+  const features = [`width=${width}`, `height=${height}`, `left=${left}`, `top=${top}`].join(',')
+
+  if (typeof console !== 'undefined' && console.info) {
+    console.info('[pico-webapp] open sibling', {
+      name: targetName,
+      sceneType,
+      width,
+      height,
+      left,
+      top,
+      siblingIx,
+    })
+  }
+
+  const win = openFn(url, targetName, features)
+  if (win && win !== window) {
+    try {
+      if (typeof win.resizeTo === 'function') win.resizeTo(width, height)
+    } catch {
+      /* Spatial Engine may deny */
+    }
+    try {
+      if (typeof win.moveTo === 'function') win.moveTo(left, top)
+    } catch {
+      /* Spatial Engine may deny */
+    }
+    try {
+      win.opener = null
+    } catch {
+      /* ignore */
+    }
+  }
+  return win
 }
 
 export function readUserAgent(ua) {

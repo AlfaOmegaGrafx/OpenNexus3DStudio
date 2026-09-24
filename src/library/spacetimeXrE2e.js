@@ -37,7 +37,7 @@ export async function preflightSpacetimeFabricUrl(fabricUrl, opts = {}) {
     const msg = err?.message || String(err);
     if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
       throw new Error(
-        `Fabric fetch failed (network/CORS). Galaxy Chrome must reach Surface MSF proxy — not Tailscale DGX :8443. URL: ${fabricUrl}`,
+        `Fabric fetch failed (network/CORS). Galaxy/Pico must reach Surface MSF :8453 (or Pico adb-reverse https://127.0.0.1:8453) — not DGX :8443. URL: ${fabricUrl}`,
       );
     }
     throw err;

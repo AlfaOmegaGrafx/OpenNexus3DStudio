@@ -11,6 +11,8 @@ import {
   fetchWorldPackage,
   resolveWorldPackageUrls,
 } from './worldPackage.js';
+import { openLabSiblingWindow, prepareLabSceneForOpen } from './picoWebAppRuntime.js';
+import { initScene } from '@webspatial/react-sdk';
 
 const DEFAULT_OMB_GUIDELINES =
   'https://omb.wiki/en/spatial-fabric/model-guidelines';
@@ -154,6 +156,9 @@ export function rewriteFabricUrlToPublicBase(fabricUrl, publicBase) {
 
 /**
  * Rewrite Tailscale/DGX fabric URLs to the browser-reachable MSF proxy (:8453 on Surface).
+ * Pico Web App via `adb reverse` loads at https://127.0.0.1:3000 — MSF cert is CN=localhost,
+ * so fabric must be https://127.0.0.1:8453 (also reversed), not https://192.168.1.32:8453
+ * (hostname mismatch → Failed to fetch / "CORS").
  * @param {string} fabricUrl
  * @param {object|null|undefined} [cfg]
  * @param {{ rootIx?: number, publicBase?: string }} [opts]
@@ -161,15 +166,39 @@ export function rewriteFabricUrlToPublicBase(fabricUrl, publicBase) {
 export function resolveBrowserReachableFabricUrl(fabricUrl, cfg = {}, opts = {}) {
   const merged = mergeSpatialFabricConfig(cfg ?? {});
   const rootIx = Number(opts.rootIx ?? merged.rootIx ?? 1);
-  let publicBase = (opts.publicBase || merged.msfPublicUrl || '').replace(/\/$/, '');
-  if (!publicBase && typeof window !== 'undefined' && window.location?.hostname) {
-    publicBase = `${window.location.protocol}//${window.location.hostname}:8453`;
-  }
+  const explicitPublicBase = (opts.publicBase || '').replace(/\/$/, '');
+  let publicBase = (explicitPublicBase || merged.msfPublicUrl || '').replace(/\/$/, '');
   const normalized = normalizeSpaceTimeFabricUrl(
     fabricUrl || merged.fabricMsfUrl || '',
     { rootIx },
   );
   if (!normalized) return '';
+
+  // Explicit publicBase (tests / callers) wins — do not override with page hostname.
+  if (!explicitPublicBase && typeof window !== 'undefined' && window.location?.hostname) {
+    const hn = window.location.hostname;
+    const dgxLan = String(import.meta.env.VITE_DGX_LAN_IP || '192.168.1.158').trim();
+    // adb-reverse Web App uses 127.0.0.1 — that is NOT "on DGX".
+    const onLoopback = hn === '127.0.0.1' || hn === 'localhost';
+    const onDgxLan = Boolean(dgxLan) && hn === dgxLan;
+    const fabricNeedsProxy =
+      /:8443(\/|$)/i.test(normalized) ||
+      /dgx\.example\.net/i.test(normalized) ||
+      (dgxLan && normalized.includes(dgxLan) && /:8443/i.test(normalized));
+    if (onLoopback) {
+      // MSF cert CN=localhost — use loopback :8453 (adb reverse), not Surface LAN IP.
+      publicBase = `${window.location.protocol}//127.0.0.1:8453`;
+    } else if (!onDgxLan) {
+      const baseIsDgxDirect =
+        !publicBase ||
+        /:8443(\/|$)/i.test(publicBase) ||
+        /dgx\.example\.net/i.test(publicBase) ||
+        (dgxLan && publicBase.includes(dgxLan) && /:8443/i.test(publicBase));
+      if (baseIsDgxDirect || fabricNeedsProxy || !publicBase) {
+        publicBase = `${window.location.protocol}//${hn}:8453`;
+      }
+    }
+  }
   return publicBase ? rewriteFabricUrlToPublicBase(normalized, publicBase) : normalized;
 }
 
@@ -801,20 +830,65 @@ export function buildSpaceTimeImmersivePageUrl(cfg = {}, opts = {}) {
 }
 
 /**
- * Open Galaxy XR immersive fabric walker in a new tab (Surface / headset Chrome).
+ * Open Space-Time XR in its **own window** (Pico Web App Spatial Container /
+ * desktop sibling window). Matches Clothing Studio / XR Lab / Companion —
+ * same outer size as the origin page, placed to the right (does not cover it).
+ *
+ * Named target `spacetime-xr` matches `registerPicoSpatialLabScenes` / initScene.
+ *
  * @param {object|null|undefined} cfg
+ * @param {{
+ *   origin?: string,
+ *   target?: '_self'|'_blank'|string,
+ *   copy?: boolean,
+ *   open?: boolean,
+ *   useMainAvatar?: boolean|string,
+ *   vrmUrl?: string,
+ * }} [opts] Pass `target: '_self'` only if same-tab navigation is required.
  */
-export function openSpaceTimeImmersive(cfg = {}) {
-  const url = buildSpaceTimeImmersivePageUrl(cfg);
+export function openSpaceTimeImmersive(cfg = {}, opts = {}) {
+  const url = buildSpaceTimeImmersivePageUrl(cfg, opts);
   if (!url) {
     throw new Error(
       'Space-Time XR needs MSF fabric URL — set VITE_RP1_FABRIC_MSF_URL or link MSF in API config.',
     );
   }
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(url);
+
+  let opened = false;
+  const shouldOpen = opts.open !== false;
+  if (shouldOpen && typeof window !== 'undefined') {
+    const target = opts.target || 'spacetime-xr';
+    if (target === '_self') {
+      window.location.assign(url);
+      opened = true;
+    } else {
+      prepareLabSceneForOpen(target, 'window', { initScene });
+      const win = openLabSiblingWindow(url, target, {
+        sceneType: 'window',
+        initScene,
+      });
+      opened = Boolean(win);
+      if (!opened && typeof console !== 'undefined' && console.warn) {
+        console.warn(
+          '[SpatialFabric] Space-Time XR window.open blocked — allow popups or use target:_self',
+        );
+      }
+    }
   }
-  return { url, fabricUrl: buildSpaceTimeBrowserFabricUrl(cfg), copied: true };
+
+  let copied = false;
+  if (opts.copy === true && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(url);
+    copied = true;
+  }
+
+  return {
+    url,
+    fabricUrl: buildSpaceTimeBrowserFabricUrl(cfg, opts),
+    opened,
+    copied,
+    target: opts.target || 'spacetime-xr',
+  };
 }
 
 /**

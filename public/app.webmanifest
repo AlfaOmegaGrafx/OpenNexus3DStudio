@@ -1,0 +1,76 @@
+{
+  "name": "OpenNexus 3D Studio",
+  "short_name": "OpenNexus 3D",
+  "description": "OpenNexus 3D Studio — viewport, Clothing Studio, XR Lab, AI Companion Studio, Space-Time XR",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "landscape",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
+  "lang": "en",
+  "xr_main_scene": {
+    "type": "volume",
+    "default_size": {
+      "width": "1.4m",
+      "height": "1.0m",
+      "depth": "0.8m"
+    },
+    "baseplateVisibility": "hidden",
+    "worldScaling": "automatic",
+    "worldAlignment": "gravityAligned"
+  },
+  "xr_spatial_scene": {
+    "default_size": {
+      "width": "1.2m",
+      "height": "0.9m"
+    },
+    "baseplateVisibility": "hidden",
+    "overrides": {
+      "volume_scene": {
+        "default_size": {
+          "width": "1.4m",
+          "height": "1.0m",
+          "depth": "0.8m"
+        },
+        "baseplateVisibility": "hidden",
+        "worldAlignment": "gravityAligned"
+      },
+      "window_scene": {
+        "default_size": {
+          "width": "1.4m",
+          "height": "1.0m"
+        },
+        "baseplateVisibility": "hidden"
+      }
+    }
+  },
+  "icons": [
+    {
+      "src": "/icons/opennexus-pwa-1024.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/opennexus-pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/opennexus-pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/spacetime-favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

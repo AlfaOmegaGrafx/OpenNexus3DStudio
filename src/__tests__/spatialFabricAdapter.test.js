@@ -5,6 +5,7 @@ import {
   buildSpaceTimeBrowserDeepLink,
   buildSpaceTimeBrowserFabricUrl,
   buildSpaceTimeImmersivePageUrl,
+  openSpaceTimeImmersive,
   normalizeSpaceTimeFabricUrl,
   resolveBrowserReachableFabricUrl,
   canPublishTaskToSpatialFabric,
@@ -124,6 +125,50 @@ describe('spatialFabricAdapter', () => {
     expect(url).toContain('sneeze.msf');
   });
 
+  it('openSpaceTimeImmersive opens own window named spacetime-xr (not copy / not same-tab)', () => {
+    vi.stubEnv('VITE_RP1_FABRIC_MSF_URL', 'https://host.test:8453/fabric/sneeze.msf');
+    const assign = vi.fn();
+    const moveTo = vi.fn();
+    const resizeTo = vi.fn();
+    const open = vi.fn(() => ({ focus: vi.fn(), moveTo, resizeTo }));
+    const writeText = vi.fn();
+    const store = {};
+    vi.stubGlobal('window', {
+      open,
+      outerWidth: 1280,
+      outerHeight: 720,
+      innerWidth: 1280,
+      innerHeight: 720,
+      screenX: 100,
+      screenY: 50,
+      location: { assign, origin: 'https://surface.test:3000', protocol: 'https:', hostname: 'surface.test' },
+    });
+    vi.stubGlobal('sessionStorage', {
+      getItem: (k) => store[k] ?? null,
+      setItem: (k, v) => {
+        store[k] = String(v);
+      },
+    });
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const result = openSpaceTimeImmersive({}, { origin: 'https://surface.test:3000' });
+    expect(result.opened).toBe(true);
+    expect(result.copied).toBe(false);
+    expect(result.target).toBe('spacetime-xr');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(String(open.mock.calls[0][0])).toContain('/spacetime-xr?');
+    expect(open.mock.calls[0][1]).toBe('spacetime-xr');
+    const features = String(open.mock.calls[0][2] || '');
+    expect(features).toContain('width=1280');
+    expect(features).toContain('height=720');
+    expect(features).toContain('left=1404');
+    expect(features).toContain('top=50');
+    expect(features).not.toContain('noopener');
+    expect(moveTo).toHaveBeenCalledWith(1404, 50);
+    expect(resizeTo).toHaveBeenCalledWith(1280, 720);
+    expect(assign).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
   it('resolveBrowserReachableFabricUrl rewrites Tailscale fabric to Surface MSF proxy', () => {
     const fabric = resolveBrowserReachableFabricUrl(
       'https://dgx.example.net:8443/fabric/sneeze.msf?root=1',
@@ -133,14 +178,46 @@ describe('spatialFabricAdapter', () => {
     expect(fabric).toBe('https://192.168.1.32:8453/fabric/sneeze.msf?root=1');
   });
 
+  it('resolveBrowserReachableFabricUrl rewrites DGX LAN :8443 when page is on Surface', () => {
+    vi.stubEnv('VITE_MSF_PUBLIC_URL', 'https://192.168.1.158:8443');
+    vi.stubEnv('VITE_DGX_LAN_IP', '192.168.1.158');
+    vi.stubGlobal('window', {
+      location: { protocol: 'https:', hostname: '192.168.1.32' },
+    });
+    const fabric = resolveBrowserReachableFabricUrl(
+      'https://192.168.1.158:8443/fabric/sneeze.msf?root=1',
+      {},
+    );
+    expect(fabric).toBe('https://192.168.1.32:8453/fabric/sneeze.msf?root=1');
+  });
+
+  it('resolveBrowserReachableFabricUrl uses loopback :8453 for Pico adb-reverse (not DGX)', () => {
+    vi.stubEnv('VITE_MSF_PUBLIC_URL', 'https://192.168.1.32:8453');
+    vi.stubEnv('VITE_DGX_LAN_IP', '192.168.1.158');
+    vi.stubGlobal('window', {
+      location: { protocol: 'https:', hostname: '127.0.0.1' },
+    });
+    const fabric = resolveBrowserReachableFabricUrl(
+      'https://192.168.1.158:8443/fabric/sneeze.msf?root=1',
+      {},
+    );
+    expect(fabric).toBe('https://127.0.0.1:8453/fabric/sneeze.msf?root=1');
+    vi.unstubAllGlobals();
+  });
+
   it('buildSpaceTimeImmersivePageUrl rewrites API Tailscale fabric to env MSF proxy', () => {
     vi.stubEnv('VITE_MSF_PUBLIC_URL', 'https://192.168.1.32:8453');
     vi.stubEnv('VITE_RP1_FABRIC_MSF_URL', '');
+    vi.stubEnv('VITE_DGX_LAN_IP', '192.168.1.158');
+    vi.stubGlobal('window', {
+      location: { protocol: 'https:', hostname: '192.168.1.32' },
+    });
     const url = buildSpaceTimeImmersivePageUrl(
       { fabric_msf_url: 'https://dgx.example.net:8443/fabric/sneeze.msf?root=1' },
       { origin: 'https://192.168.1.32:3000' },
     );
     expect(url).toContain(encodeURIComponent('https://192.168.1.32:8453/fabric/sneeze.msf?root=1'));
+    vi.unstubAllGlobals();
   });
 
   it('buildSpaceTimeBrowserFabricUrl defaults to sneeze.msf from public base', () => {
