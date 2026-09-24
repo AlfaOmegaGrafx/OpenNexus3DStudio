@@ -1,0 +1,43 @@
+---
+description: Pico Host XR fabric upright — UV flip + center-eye + no HMD Camera (user-locked 2026-09-24)
+alwaysApply: true
+---
+
+# Pico Host XR fabric upright — user-locked (2026-09-24)
+
+**User:** Lock the Host APK fabric readable/upright goodstate (0.3.24-pico).
+
+Unlock only if the user says **`Unlock host-pico-xr-upright-20260924`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| UV upright | `SpaceTimeHost/android/app/src/main/cpp/spacetime_xr_compositor.cpp` | Blit quad keeps **V flip** so ANARI readback is upright in the HMD |
+| Mono center-eye | `SpaceTimeHost/android/app/src/main/cpp/spacetime_xr_session.cpp` | Projection views use **center-eye** pose (avg L/R position) both eyes — no L/R IPD false stereo |
+| No HMD→Camera | `spacetime_xr_session.cpp` | **Do not** call `ApplyOpenXrViewPoseToCamera` — 0.3.20 and 0.3.23 made fabric unreadable/skewed |
+| Host fabric URL | `SpaceTimeHost/android/gradle.properties` | `spacetime.fabricUrl=https://192.168.1.32:8453/fabric/sneeze.msf?root=1` (lane C — never Web App `127.0.0.1`) |
+
+`ApplyOpenXrViewPoseToCamera` may exist in `sneeze_engine_bridge.cpp` but must stay **uncalled** from the XR session until a verified world-lock path lands (Unlock + user OK).
+
+## Do not
+
+- Re-enable HMD→Sneeze `Camera()` / look-quat “world-lock” without Unlock + explicit user OK this turn
+- Drop UV V-flip or center-eye averaging
+- Point Host APK fabricUrl at `127.0.0.1` (Web App reverse lane) or DGX `:8443` for headset
+- Treat Pico Web App and Host APK as the same product
+
+## Mechanical check
+
+```bash
+bash ~/SpaceTimeHost/scripts/verify-host-pico-xr-upright.sh
+```
+
+## Related
+
+- Claim id: `lock-host-pico-xr-upright-20260924`
+- Evidence: `playtest-qa/pico-host-worldlock-20260924/NOTES.md`
+- `pico-webapp-adb-reverse-protected.mdc` (Web App — separate)
+- `web-page-addresses-20260923-protected.mdc` (MSF :8453)
+- `user-lock-do-not-touch.mdc`
+---
