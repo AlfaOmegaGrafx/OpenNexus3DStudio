@@ -1,6 +1,6 @@
 /**
  * In-headset menu (left controller Y) — bridges 2D viewport features into WebXR.
- * Tabs: Scene, Animation, AI Tasks, Anim AI, Character Studio.
+ * Tabs: Scene, Animation, AI Tasks, Anim AI, Character Studio, Tips.
  */
 import * as THREE from './three.js';
 import {
@@ -65,6 +65,7 @@ const TAB_X = PANEL_W / 2 - PAD - TAB_W / 2;
 
 export const XR_MENU_TAB_SCENE = 'scene';
 export const XR_MENU_TAB_ANIMATION = 'animation';
+export const XR_MENU_TAB_TIPS = 'tips';
 export { XR_MENU_TAB_AI, XR_MENU_TAB_ANIM_AI, XR_MENU_TAB_STUDIO };
 
 const XR_MENU_TABS = [
@@ -73,6 +74,7 @@ const XR_MENU_TABS = [
   { id: XR_MENU_TAB_AI, label: 'AI', action: 'tab-ai' },
   { id: XR_MENU_TAB_ANIM_AI, label: 'Motion', action: 'tab-anim-ai' },
   { id: XR_MENU_TAB_STUDIO, label: 'Studio', action: 'tab-studio' },
+  { id: XR_MENU_TAB_TIPS, label: 'Tips', action: 'tab-tips' },
 ];
 
 const ALL_TAB_IDS = new Set(XR_MENU_TABS.map((t) => t.id));
@@ -389,6 +391,12 @@ export class SceneManagerXrMenu {
       this._destroyPanel();
       return true;
     }
+    if (action === 'tab-tips') {
+      return this._switchTab(XR_MENU_TAB_TIPS);
+    }
+    if (action.startsWith('tips-')) {
+      return true;
+    }
     if (action === 'tab-scene') {
       return this._switchTab(XR_MENU_TAB_SCENE);
     }
@@ -701,6 +709,8 @@ export class SceneManagerXrMenu {
       this._buildAnimAiRows(panelContent);
     } else if (this.tab === XR_MENU_TAB_STUDIO) {
       this._buildStudioRows(panelContent);
+    } else if (this.tab === XR_MENU_TAB_TIPS) {
+      this._buildTipsRows(panelContent);
     } else {
       this._buildSceneRows(panelContent);
     }
@@ -747,9 +757,9 @@ export class SceneManagerXrMenu {
   }
 
   /**
-   * Single uniform column of actions; Close is always last (bottom).
+   * Single uniform column of actions. Close stays the bottom row.
    * @param {THREE.Group} panelContent
-   * @param {{ action: string, text: string, status?: string, name?: string }[]} rows
+   * @param {{ action: string, text: string, status?: string, name?: string, fontPx?: number }[]} rows
    */
   _buildActionColumn(panelContent, rows) {
     const allRows = [...rows, { action: 'close', text: 'Close', name: 'XRMenuClose' }];
@@ -761,7 +771,7 @@ export class SceneManagerXrMenu {
         ROW_H,
         columnY(n, i),
         row.action,
-        createTextTexture(row.text, { fontPx: LABEL_FONT_PX }),
+        createTextTexture(row.text, { fontPx: row.fontPx ?? LABEL_FONT_PX }),
         0.002,
         CONTENT_X,
       );
@@ -808,6 +818,26 @@ export class SceneManagerXrMenu {
       });
     }
     this._buildActionColumn(panelContent, rows);
+  }
+
+  /**
+   * Full controller reference. Includes bindings that the entry tips card omits.
+   * @param {THREE.Group} panelContent
+   */
+  _buildTipsRows(panelContent) {
+    const fontPx = 34;
+    this._buildActionColumn(panelContent, [
+      { action: 'tips-walk', text: 'Left stick: walk', fontPx },
+      { action: 'tips-move', text: 'Left stick click: Move', fontPx },
+      { action: 'tips-view', text: 'Left X: change view', fontPx },
+      { action: 'tips-menu', text: 'Left Y: open or close menu', fontPx },
+      { action: 'tips-trigger', text: 'Trigger: grab or pick a row', fontPx },
+      { action: 'tips-grip', text: 'Grip: not used in VR', fontPx },
+      { action: 'tips-turn', text: 'Right stick sideways: turn', fontPx },
+      { action: 'tips-teleport', text: 'Right stick forward: teleport', fontPx },
+      { action: 'tips-place', text: 'While holding, right stick: distance', fontPx },
+      { action: 'tips-measure', text: 'Measure on: trigger marks ends', fontPx },
+    ]);
   }
 
   /**

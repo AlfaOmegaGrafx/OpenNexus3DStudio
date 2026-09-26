@@ -27,7 +27,12 @@ import {
   isThumbstickTeleportAim,
   readRightThumbstickAxes,
 } from './sceneManagerXrAxes.js';
-import { WORLD_LAYER_EVENTS } from './worldLayerArchitecture.js';
+import { SceneManagerXrPropSettle } from './sceneManagerXrPropSettle.js';
+import { SceneManagerXrTipsHud } from './sceneManagerXrTipsHud.js';
+import {
+  hasWorldLocomotionCollider,
+  WORLD_LAYER_EVENTS,
+} from './worldLayerArchitecture.js';
 
 /**
  * @param {import('./sceneManager.js').SceneManager} sceneManager
@@ -46,6 +51,8 @@ export class SceneManagerXrInteraction {
     this.grab = new SceneManagerXrGrab(sceneManager);
     this.locomotion = new SceneManagerXrLocomotion(sceneManager);
     this.teleport = new SceneManagerXrTeleport(sceneManager);
+    this.propSettle = new SceneManagerXrPropSettle(sceneManager);
+    this.tipsHud = new SceneManagerXrTipsHud(sceneManager);
     this.avatarView = new SceneManagerXrAvatarView(sceneManager, this.locomotion);
     this.measure = new SceneManagerXrMeasure(sceneManager);
     this.menu = new SceneManagerXrMenu(
@@ -78,11 +85,17 @@ export class SceneManagerXrInteraction {
       this._ensureDemoGrabbable();
     }
     this._logCapabilityOnce(session, options);
+    this.tipsHud.show({
+      hasCollider: hasWorldLocomotionCollider(this.sceneManager),
+    });
     console.log(
-      '[XR][interaction] Session started — input, grab, locomotion, teleport, controller/hand visuals on /',
+      '[XR][interaction] Session started — input, grab, settle, locomotion, teleport, tips HUD, controller/hand visuals on /',
       this.avatarView.hasAvatar()
         ? `(avatar: ${this.avatarView.mode}, left Y = menu, left X = toggle view)`
         : '',
+      hasWorldLocomotionCollider(this.sceneManager)
+        ? '(world collider teleport/settle)'
+        : '(flat floor fallback)',
     );
   }
 
@@ -98,6 +111,8 @@ export class SceneManagerXrInteraction {
     this.mouseEmulation.reset();
     this.locomotion.reset();
     this.teleport.reset();
+    this.propSettle.reset();
+    this.tipsHud.reset();
     this._capabilityLogged = false;
     this._lastFrameTime = 0;
     console.log('[XR][interaction] Session ended — interaction state cleared');
@@ -183,7 +198,10 @@ export class SceneManagerXrInteraction {
     this.grab.update(pointers, {
       uiRaycast: menuOpen ? (p) => this.menu.raycast(p) : null,
       suppressGrab: menuConsumedSelect || measureConsumedSelect,
+      onReleased: (object) => this.propSettle.onReleased(object),
     });
+    this.propSettle.update(deltaSeconds);
+    this.tipsHud.update(time);
 
     if (!measureConsumedSelect) {
       if (!menuConsumedSelect) {

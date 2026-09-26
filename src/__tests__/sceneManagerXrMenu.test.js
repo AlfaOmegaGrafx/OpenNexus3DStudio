@@ -85,6 +85,7 @@ describe('SceneManagerXrMenu', () => {
 
     const closeBtn = menu._hitTargets.find((m) => m.name === 'XRMenuClose');
     expect(closeBtn).toBeTruthy();
+    expect(menu._hitTargets.some((m) => m.name === 'XRMenuTips')).toBe(false);
     const mainBtns = menu._hitTargets.filter(
       (m) =>
         m.name !== 'XRMenuBackground' &&
@@ -98,7 +99,12 @@ describe('SceneManagerXrMenu', () => {
     const tabs = menu._hitTargets.filter((m) =>
       String(m.userData.xrMenuAction || '').startsWith('tab-'),
     );
-    expect(tabs.length).toBe(5);
+    expect(tabs.length).toBe(6);
+    expect(tabs.every((t) => t.position.x > 0)).toBe(true);
+    const tipsTab = tabs.find((t) => t.userData.xrMenuAction === 'tab-tips');
+    expect(tipsTab).toBeTruthy();
+    const minTabY = Math.min(...tabs.map((t) => t.position.y));
+    expect(tipsTab.position.y).toBeCloseTo(minTabY, 5);
     expect(tabs.every((t) => t.position.x > 0)).toBe(true);
     const rowH = mainBtns[0].geometry.parameters.height;
     expect(mainBtns.every((b) => b.geometry.parameters.height === rowH)).toBe(true);
@@ -115,6 +121,12 @@ describe('SceneManagerXrMenu', () => {
 
     expect(menu._runMenuAction('toggle-measure')).toBe(true);
     expect(measure.active).toBe(true);
+
+    expect(menu._runMenuAction('tab-tips')).toBe(true);
+    expect(menu.tab).toBe('tips');
+    expect(menu._hitTargets.some((m) => m.userData.xrMenuAction === 'tips-turn')).toBe(true);
+    expect(menu._hitTargets.some((m) => m.userData.xrMenuAction === 'tips-place')).toBe(true);
+    expect(menu._hitTargets.some((m) => m.userData.xrMenuAction === 'tips-measure')).toBe(true);
 
     menu._runMenuAction('close');
     expect(menu.open).toBe(false);

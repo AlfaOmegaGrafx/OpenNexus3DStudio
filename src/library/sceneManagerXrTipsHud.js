@@ -1,12 +1,13 @@
 /**
- * Head-locked tips panel for SceneManager `/` Enter VR.
- * Canvas texture on the camera (same pattern as VRExitHud) — no UIKitML / IWSDK PanelUI.
+ * World-fixed tips panel for SceneManager `/` Enter VR.
+ * Placed once in front of the entry view, then left in the scene.
  * Does not change controller mappings.
  */
 import * as THREE from './three.js';
 
 const HUD_NAME = 'VRTipsHud';
-const AUTO_HIDE_MS = 14000;
+const ANCHOR_NAME = 'VRTipsHudAnchor';
+const AUTO_HIDE_MS = 20000;
 
 /**
  * @returns {THREE.CanvasTexture}
@@ -30,9 +31,9 @@ function createTipsTexture() {
   ctx.font = '22px sans-serif';
   ctx.fillStyle = 'rgba(230, 235, 240, 0.92)';
   const lines = [
-    'Grab: aim + trigger, or walk up + grip',
+    'Grab: aim and trigger',
     'Drop: props settle on floor / collider',
-    'Walk: left stick · Teleport: right stick back',
+    'Walk: left stick · Teleport: right stick forward',
     'Left Y: menu · Left X: view · stick click: Move',
     'Exit: red panel (gaze) or Escape',
   ];
@@ -53,9 +54,54 @@ export class SceneManagerXrTipsHud {
    */
   constructor(sceneManager) {
     this.sceneManager = sceneManager;
+    /** @type {THREE.Group|null} */
+    this._anchor = null;
     /** @type {THREE.Mesh|null} */
     this._mesh = null;
     this._hideAt = 0;
+    this._placed = false;
+    this._waitFrames = 0;
+  }
+
+  /**
+   * Freeze the panel once in front of the entry view. Later headset motion
+   * does not update it. Parent is the scene, same setup that was visible
+   * when the panel still followed the head.
+   * @returns {boolean}
+   */
+  _placeOnce() {
+    const anchor = this._anchor;
+    if (!anchor || this._placed) return this._placed;
+    const scene = this.sceneManager?.scene;
+    const xr = this.sceneManager?.renderer?.xr;
+    const source = xr?.isPresenting ? xr.getCamera?.() : this.sceneManager?.camera;
+    if (!scene || !source) return false;
+
+    const poseReady = source.position.lengthSq() >= 0.01;
+    const alignPending = !!this.sceneManager?.xrInteraction?._viewportAlignPending;
+    if (!poseReady || alignPending) {
+      this._waitFrames += 1;
+      if (this._waitFrames < 90 || !poseReady) return false;
+    }
+
+    if (anchor.parent !== scene) scene.add(anchor);
+    anchor.position.copy(source.position);
+    anchor.quaternion.copy(source.quaternion);
+    anchor.updateMatrixWorld(true);
+    const rig = this.sceneManager?.xrLocomotionRig;
+    if (rig) {
+      rig.updateMatrixWorld(true);
+      rig.attach(anchor);
+    }
+    this._placed = true;
+    this._hideAt = performance.now() + AUTO_HIDE_MS;
+    console.info(
+      '[XR] Tips panel placed',
+      anchor.position.x.toFixed(2),
+      anchor.position.y.toFixed(2),
+      anchor.position.z.toFixed(2),
+    );
+    return true;
   }
 
   /**
@@ -63,8 +109,8 @@ export class SceneManagerXrTipsHud {
    */
   show(options = {}) {
     this.hide();
-    const camera = this.sceneManager?.camera;
-    if (!camera || typeof document === 'undefined') return;
+    const scene = this.sceneManager?.scene;
+    if (!scene || typeof document === 'undefined') return;
 
     const texture = createTipsTexture();
     const mat = new THREE.MeshBasicMaterial({
@@ -72,15 +118,24 @@ export class SceneManagerXrTipsHud {
       transparent: true,
       depthTest: false,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.236), mat);
     mesh.name = HUD_NAME;
-    // Lower-left — opposite the red gaze-exit HUD (lower-right).
-    mesh.position.set(-0.34, -0.22, -0.55);
+    mesh.frustumCulled = false;
+    mesh.position.set(-0.28, -0.16, -0.7);
     mesh.renderOrder = 9999;
-    camera.add(mesh);
+
+    const anchor = new THREE.Group();
+    anchor.name = ANCHOR_NAME;
+    anchor.add(mesh);
+    scene.add(anchor);
+    this._anchor = anchor;
     this._mesh = mesh;
-    this._hideAt = performance.now() + AUTO_HIDE_MS;
+    this._placed = false;
+    this._waitFrames = 0;
+    this._hideAt = 0;
+    this._placeOnce();
 
     console.info(
       '[XR] Tips HUD shown',
@@ -91,21 +146,26 @@ export class SceneManagerXrTipsHud {
   /**
    * @param {number} [timeMs]
    */
-  update(timeMs = performance.now()) {
-    if (!this._mesh || !this._hideAt) return;
-    if (timeMs >= this._hideAt) {
+  update() {
+    if (!this._mesh) return;
+    if (!this._placed) this._placeOnce();
+    if (this._hideAt && performance.now() >= this._hideAt) {
       this.hide();
     }
   }
 
   hide() {
-    if (!this._mesh) return;
+    if (!this._mesh && !this._anchor) return;
     const mesh = this._mesh;
+    const anchor = this._anchor;
     this._mesh = null;
+    this._anchor = null;
     this._hideAt = 0;
-    mesh.parent?.remove(mesh);
-    mesh.geometry?.dispose?.();
-    const mat = mesh.material;
+    this._placed = false;
+    this._waitFrames = 0;
+    anchor?.parent?.remove(anchor);
+    mesh?.geometry?.dispose?.();
+    const mat = mesh?.material;
     mat?.map?.dispose?.();
     mat?.dispose?.();
   }

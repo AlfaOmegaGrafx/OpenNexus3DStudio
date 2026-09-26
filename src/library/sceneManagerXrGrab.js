@@ -204,6 +204,7 @@ export class SceneManagerXrGrab {
    *   uiRaycast?: ((pointer: import('./sceneManagerXrInput.js').XrPointerState) =>
    *     { point: THREE.Vector3, distance: number }|null)|null,
    *   suppressGrab?: boolean,
+   *   onReleased?: ((object: import('./three.js').Object3D, handedness: string, mode: string) => void)|null,
    * }} [options]
    */
   update(pointers, options = {}) {
@@ -211,6 +212,7 @@ export class SceneManagerXrGrab {
     if (!scene) return;
     const uiRaycast = options.uiRaycast || null;
     const suppressGrab = !!options.suppressGrab;
+    const onReleased = options.onReleased || null;
 
     for (const pointer of pointers) {
       const key = pointer.handedness;
@@ -258,6 +260,7 @@ export class SceneManagerXrGrab {
           object: grab.object,
           mode: grab.mode,
         });
+        onReleased?.(grab.object, key, grab.mode);
       }
 
       this._updatePointerVisual(scene, pointer, uiRaycast);

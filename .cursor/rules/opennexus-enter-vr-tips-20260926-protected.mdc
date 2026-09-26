@@ -1,0 +1,39 @@
+---
+description: HARD — OpenNexus Enter VR settle, collider teleport, and Y-menu Tips
+alwaysApply: true
+---
+
+# OpenNexus Enter VR tips — user-locked (2026-09-26)
+
+**User:** Lock the Enter VR additions on main OpenNexus (`/` SceneManager). Not Space-Time XR.
+
+Unlock only if the user says **`Unlock opennexus-enter-vr-tips-20260926`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Prop settle | `sceneManagerXrPropSettle.js`, `sceneManagerXrInteraction.js`, `sceneManagerXrGrab.js` | Dropped grab calls `propSettle.onReleased`. Trigger grab stays on select. No grip/`squeeze` nearby grab (`isSqueezeHold` must not return). |
+| Collider teleport | `sceneManagerXrTeleport.js`, `sceneManagerXrWorldCollider.js` | Aim uses `raycastWorldCollider` then the flat floor. Commit changes rig **XZ only** (not rig Y). Stick reading stays `isThumbstickTeleportAim` (device forward). |
+| Tips panel | `sceneManagerXrTipsHud.js` | Placed **once** in the scene. Does not copy the headset pose every frame. |
+| Y-menu Tips | `sceneManagerXrMenu.js` | Right-hand tabs end with **Tips** (`tab-tips` last). Tips fills the main panel with the controller list. Grip row says it is **not used in VR**. Teleport row says **right stick forward**. |
+| Not Space-Time | `SpaceTimeImmersive.jsx`, `spacetimeXrInteraction.js` | No import of SceneManager menu, tips HUD, or grab. Left grip still **cycles control reverse**. |
+
+## Do not
+
+- Map this Tips tab, settle, or grab onto Space-Time XR
+- Wire the grip button to nearby grab
+- Change Left Y / Left X / stick-click button indices
+- Make the tips panel follow the headset
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-opennexus-enter-vr-tips.sh
+```
+
+## Related
+
+- Claim id: `lock-opennexus-enter-vr-tips-20260926`
+- Mirror: `~/.cursor/rules/opennexus-enter-vr-tips-20260926-protected.mdc`
+- `user-lock-do-not-touch.mdc`

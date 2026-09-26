@@ -6,6 +6,7 @@ import {
   isThumbstickTeleportAim,
   readRightThumbstickAxes,
 } from './sceneManagerXrAxes.js';
+import { raycastWorldCollider } from './sceneManagerXrWorldCollider.js';
 
 const ARC_SEGMENTS = 16;
 const GRAVITY = -0.4;
@@ -116,6 +117,9 @@ export class SceneManagerXrTeleport {
    * @param {THREE.Vector3} out
    */
   _raycastFloor(ray, floorY, out) {
+    if (raycastWorldCollider(this.sceneManager, ray, out)) {
+      return true;
+    }
     _plane.constant = -floorY;
     const hit = ray.intersectPlane(_plane, out);
     return !!hit;
