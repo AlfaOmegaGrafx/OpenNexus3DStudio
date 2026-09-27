@@ -82,6 +82,77 @@ function preferLanDevUrlPlugin() {
 }
 
 // https://vitejs.dev/config/
+/** Headset native 3D loader can only fetch http://127.0.0.1. Cache local VRM/GLB here. */
+function picoSpatialModelCachePlugin() {
+  return {
+    name: 'pico-spatial-model-cache',
+    configureServer(server) {
+      const cacheDir = path.join(os.tmpdir(), 'pico-model-cache')
+      server.middlewares.use('/__pico_spatial_model', (req, res, next) => {
+        if (req.method !== 'POST') return next()
+        const rawName = String(req.headers['x-filename'] || 'model.glb')
+        const ext = path.extname(rawName).toLowerCase()
+        if (!['.glb', '.gltf', '.vrm'].includes(ext)) {
+          res.statusCode = 400
+          res.end('unsupported')
+          return
+        }
+        fs.mkdirSync(cacheDir, { recursive: true })
+        const id = `${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}${ext}`
+        const dest = path.join(cacheDir, id)
+        const out = fs.createWriteStream(dest)
+        const fail = (err) => {
+          out.destroy()
+          fs.rmSync(dest, { force: true })
+          if (!res.headersSent) res.statusCode = 500
+          res.end(err?.message || 'write failed')
+        }
+        req.on('error', fail)
+        out.on('error', fail)
+        out.on('finish', () => {
+          try {
+            const saved = fs.readFileSync(dest)
+            if (saved.length >= 20 && saved.readUInt32LE(0) === 0x46546c67) {
+              const jsonLen = saved.readUInt32LE(12)
+              const json = JSON.parse(saved.slice(20, 20 + jsonLen).toString('utf8'))
+              for (const mat of json.materials || []) {
+                const pbr = mat.pbrMetallicRoughness || (mat.pbrMetallicRoughness = {})
+                pbr.metallicFactor = 0
+                if (typeof pbr.roughnessFactor !== 'number') pbr.roughnessFactor = 0.7
+                const emit = Array.isArray(mat.emissiveFactor) ? mat.emissiveFactor : [0, 0, 0]
+                mat.emissiveFactor = [
+                  Math.min(1, emit[0] + 0.55),
+                  Math.min(1, emit[1] + 0.55),
+                  Math.min(1, emit[2] + 0.55),
+                ]
+              }
+              let jsonBuf = Buffer.from(JSON.stringify(json))
+              const pad = (4 - (jsonBuf.length % 4)) % 4
+              if (pad) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(pad, 0x20)])
+              const rest = saved.slice(20 + jsonLen)
+              const outLen = 12 + 8 + jsonBuf.length + rest.length
+              const bright = Buffer.alloc(outLen)
+              bright.writeUInt32LE(0x46546c67, 0)
+              bright.writeUInt32LE(2, 4)
+              bright.writeUInt32LE(outLen, 8)
+              bright.writeUInt32LE(jsonBuf.length, 12)
+              bright.writeUInt32LE(0x4e4f534a, 16)
+              jsonBuf.copy(bright, 20)
+              rest.copy(bright, 20 + jsonBuf.length)
+              fs.writeFileSync(dest, bright)
+            }
+          } catch {
+            /* keep the original bytes if brightening fails */
+          }
+          res.setHeader('content-type', 'application/json')
+          res.end(JSON.stringify({ url: `http://127.0.0.1:7842/pico-cache/${id}` }))
+        })
+        req.pipe(out)
+      })
+    },
+  }
+}
+
 function remoteLogPlugin() {
   return {
     name: 'open-nexus-remote-log-endpoint',
@@ -923,7 +994,6 @@ function personaplexSurfaceProxyPlugin() {
     name: 'personaplex-surface-proxy',
     async configureServer() {
       if (!isCompanionSurfaceHost()) return
-
       const port = Number(process.env.PERSONAPLEX_PROXY_PORT || 8455)
       if (await isPortListeningOnLan(port)) {
         console.log(`[vite] PersonaPlex WSS proxy already listening on LAN :${port}`)
@@ -1151,6 +1221,7 @@ export default defineConfig(async ({ command, mode }) => {
             verbose: true,
           }),
           remoteLogPlugin(),
+          picoSpatialModelCachePlugin(),
           nativeFaceRelayPlugin(),
         ]
       : []),

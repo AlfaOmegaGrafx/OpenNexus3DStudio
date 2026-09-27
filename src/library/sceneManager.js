@@ -2221,6 +2221,23 @@ export class SceneManager {
     this.lastLoadedSource = null;
   }
 
+
+  /** Pico Web App uses this to place a GLB/VRM in front of the flat window. */
+  _publishViewportModelSource(source) {
+    if (typeof window === 'undefined') return
+    const name =
+      typeof source === 'string'
+        ? source
+        : (typeof File !== 'undefined' && source instanceof File ? source.name : '')
+    const ext = String(name || '').split('?')[0].split('.').pop()?.toLowerCase()
+    if (!['glb', 'gltf', 'vrm'].includes(ext)) return
+    const detail =
+      typeof source === 'string'
+        ? { url: source }
+        : { file: source }
+    window.dispatchEvent(new CustomEvent('opennexus-viewport-model-source', { detail }))
+  }
+
   async loadModel(source, options = {}) {
     const managedViewport = Boolean(options.fromAigc || options.viewportManaged);
     const loadToken = managedViewport ? this._beginViewportLoad() : null;
@@ -2228,6 +2245,7 @@ export class SceneManager {
     this._rememberLoadedSource(source);
     try {
       this.emit('modelLoadingStart', { source });
+      this._publishViewportModelSource(source);
       console.log('Loading model:', source);
 
       let model;
