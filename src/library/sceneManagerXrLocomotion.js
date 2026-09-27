@@ -159,7 +159,7 @@ export class SceneManagerXrLocomotion {
           (preferAvatarMove ||
             (this.mode === XR_LOCOMOTION_MODE_AVATAR && !!playerRoot));
         if (turnAvatar && playerRoot) {
-          playerRoot.rotation.y += radians;
+          playerRoot.rotation.y -= radians;
           this.sceneManager.emit?.('xrLocomotion', {
             type: 'turn',
             target: 'avatar',

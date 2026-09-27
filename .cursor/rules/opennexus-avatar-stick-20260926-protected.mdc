@@ -1,0 +1,39 @@
+---
+description: HARD — OpenNexus avatar-move right-stick direction
+alwaysApply: true
+---
+
+# OpenNexus avatar stick — user-locked (2026-09-26)
+
+**User:** Lock the controller sticks. Main OpenNexus Enter VR (`/` SceneManager).
+
+Unlock only if the user says **`Unlock opennexus-avatar-stick-20260926`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Avatar yaw | `src/library/sceneManagerXrLocomotion.js` | Third-person **Locomotion: avatar** (and `preferAvatarMove`) yaws with `playerRoot.rotation.y -= radians`. |
+| View turn | `sceneManagerXrLocomotion.js` `snapTurnLocomotionRigAroundViewer` | Viewpoint and first-person snap-turn stay `rig.rotation.y += radians`. |
+| Space-Time view | `spacetimeXrAvatarView.js`, `spacetimeXrInteraction.js` | Avatar-move mode still turns the **view** (`turnsViewportOnRightStick` returns `isAvatarLocomotion()`). |
+| No 2D reroute | `spacetimeViewportControls.js`, `SpaceTimeImmersive.jsx` | No `collectDesktopAvatarStickPointers`. Flat pages do not steal the sticks for the avatar. |
+
+## Do not
+
+- Change the avatar yaw back to `playerRoot.rotation.y += radians`
+- Flip the viewpoint snap-turn sign
+- Make Space-Time avatar-move yaw the walker instead of the view
+- Route desktop or 2D gamepads into avatar-only locomotion
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-opennexus-avatar-stick.sh
+```
+
+## Related
+
+- Claim id: `lock-opennexus-avatar-stick-20260926`
+- Mirror: `~/.cursor/rules/opennexus-avatar-stick-20260926-protected.mdc`
+- Enter VR tips stay under `opennexus-enter-vr-tips-20260926-protected.mdc`
+- `user-lock-do-not-touch.mdc`
