@@ -6,42 +6,52 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui", "browser"],
+  "display_override": [
+    "standalone",
+    "minimal-ui",
+    "browser"
+  ],
   "orientation": "landscape",
   "background_color": "#0d0d0d",
   "theme_color": "#0d0d0d",
   "lang": "en",
   "xr_main_scene": {
-    "type": "volume",
+    "type": "window",
     "default_size": {
-      "width": "1.4m",
-      "height": "1.0m",
-      "depth": "0.8m"
+      "width": "1280px",
+      "height": "720px"
     },
-    "baseplateVisibility": "hidden",
-    "worldScaling": "automatic",
-    "worldAlignment": "gravityAligned"
+    "resizability": {
+      "minWidth": "1280px",
+      "minHeight": "720px",
+      "maxWidth": "1280px",
+      "maxHeight": "720px"
+    },
+    "baseplateVisibility": "hidden"
   },
   "xr_spatial_scene": {
     "default_size": {
-      "width": "1.2m",
-      "height": "0.9m"
+      "width": "1280px",
+      "height": "720px"
+    },
+    "resizability": {
+      "minWidth": "1280px",
+      "minHeight": "720px",
+      "maxWidth": "1280px",
+      "maxHeight": "720px"
     },
     "baseplateVisibility": "hidden",
     "overrides": {
-      "volume_scene": {
-        "default_size": {
-          "width": "1.4m",
-          "height": "1.0m",
-          "depth": "0.8m"
-        },
-        "baseplateVisibility": "hidden",
-        "worldAlignment": "gravityAligned"
-      },
       "window_scene": {
         "default_size": {
-          "width": "1.4m",
-          "height": "1.0m"
+          "width": "1280px",
+          "height": "720px"
+        },
+        "resizability": {
+          "minWidth": "1280px",
+          "minHeight": "720px",
+          "maxWidth": "1280px",
+          "maxHeight": "720px"
         },
         "baseplateVisibility": "hidden"
       }

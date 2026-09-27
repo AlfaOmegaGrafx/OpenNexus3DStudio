@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail-closed: Pico Web App loopback + adb reverse + volume Start Scene (2026-09-24).
+# Fail-closed: Pico Web App loopback + adb reverse + window Start Scene (2026-09-24).
 # Prevents net::ERR_CONNECTION_REFUSED on https://127.0.0.1:3000 when reverse is missing.
 # Agent Helpers before Pico Web App edits: continuity ✓ · workboard ✓ · RemoteLog ✓ · ADB ✓
 set -euo pipefail
@@ -9,7 +9,7 @@ FAIL=0
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*" >&2; FAIL=1; }
 
-echo "=== Pico Web App runtime (adb reverse + HTTPS origin + volume scene) ==="
+echo "=== Pico Web App runtime (adb reverse + HTTPS origin + window Start Scene) ==="
 
 RUNTIME="$ROOT/src/library/picoWebAppRuntime.js"
 if [[ -f "$RUNTIME" ]]; then
@@ -28,10 +28,15 @@ if [[ -f "$RUNTIME" ]]; then
   else
     pass "HTTP loopback not preferred for Install"
   fi
-  if grep -q 'OPENNEXUS_WEBSPATIAL_VOLUME_SIZE' "$RUNTIME" && grep -q "type: 'volume'" "$RUNTIME"; then
-    pass "WebSpatial volume Start Scene helpers present"
+  if grep -q 'OPENNEXUS_WEBSPATIAL_WINDOW_SIZE' "$RUNTIME" && grep -q "type: 'window'" "$RUNTIME" && grep -q 'buildOpenNexusXrMainSceneConfig' "$RUNTIME"; then
+    pass "WebSpatial window Start Scene helpers present"
   else
-    fail "missing OPENNEXUS_WEBSPATIAL_VOLUME_SIZE / volume Start Scene helpers"
+    fail "missing OPENNEXUS_WEBSPATIAL_WINDOW_SIZE / window Start Scene helpers"
+  fi
+  if grep -q "buildOpenNexusXrMainSceneConfig" "$RUNTIME" && grep -A6 "buildOpenNexusXrMainSceneConfig" "$RUNTIME" | grep -q "type: 'volume'"; then
+    fail "Start Scene must not be volume (looks square vs lab windows)"
+  else
+    pass "Start Scene config is not volume"
   fi
 else
   fail "missing $RUNTIME"
@@ -39,15 +44,28 @@ fi
 
 MANIFEST="$ROOT/public/app.webmanifest"
 if [[ -f "$MANIFEST" ]]; then
-  if grep -q '"xr_main_scene"' "$MANIFEST" && grep -q '"type": "volume"' "$MANIFEST"; then
-    pass "public/app.webmanifest xr_main_scene.type=volume"
+  if grep -q '"xr_main_scene"' "$MANIFEST" && grep -A3 '"xr_main_scene"' "$MANIFEST" | grep -q '"type": "window"'; then
+    pass "public/app.webmanifest xr_main_scene.type=window"
   else
-    fail "public/app.webmanifest must set xr_main_scene.type=volume"
+    fail "public/app.webmanifest must set xr_main_scene.type=window"
   fi
   if grep -q '"baseplateVisibility": "hidden"' "$MANIFEST"; then
-    pass "volume baseplateVisibility=hidden (float in real room)"
+    pass "baseplateVisibility=hidden"
   else
-    fail "xr_main_scene should hide baseplate for pop-out-into-room"
+    fail "xr_main_scene should hide baseplate"
+  fi
+  if grep -A6 '"xr_main_scene"' "$MANIFEST" | grep -q '"1280px"' \
+    && grep -A8 '"xr_main_scene"' "$MANIFEST" | grep -q '"720px"'; then
+    pass "public/app.webmanifest xr_main_scene default_size = original page 1280×720 px"
+  else
+    fail "xr_main_scene default_size must be the original page 1280×720 px, not a volume cube"
+  fi
+  if grep -A20 '"xr_main_scene"' "$MANIFEST" | grep -q '"minWidth": "1280px"' \
+    && grep -A24 '"xr_main_scene"' "$MANIFEST" | grep -q '"maxWidth": "1280px"' \
+    && grep -A24 '"xr_main_scene"' "$MANIFEST" | grep -q '"maxHeight": "720px"'; then
+    pass "xr_main_scene resizability locks the window at 1280×720"
+  else
+    fail "xr_main_scene resizability must lock min and max to 1280×720"
   fi
 else
   fail "missing $MANIFEST"
@@ -60,10 +78,10 @@ if [[ -f "$TEST" ]]; then
   else
     fail "picoWebAppRuntime.test.js must assert https://127.0.0.1:3000"
   fi
-  if grep -q 'buildOpenNexusXrMainSceneConfig\|type).toBe..volume' "$TEST"; then
-    pass "unit test covers volume Start Scene config"
+  if grep -q 'buildOpenNexusXrMainSceneConfig\|type).toBe..window' "$TEST"; then
+    pass "unit test covers window Start Scene config"
   else
-    fail "picoWebAppRuntime.test.js must assert volume Start Scene"
+    fail "picoWebAppRuntime.test.js must assert window Start Scene"
   fi
 else
   fail "missing $TEST"

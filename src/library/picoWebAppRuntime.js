@@ -14,10 +14,13 @@ export const PICO_LAB_PATH_PREFIXES = [
 ]
 
 /**
- * WebSpatial Start Scene / lab volume — main viewport pops into Shared Space
- * (real-world passthrough around a depth-bearing container). Start Scene can
- * only be set via the Web App Manifest (`xr_main_scene`); named lab windows
- * use `initScene` + matching `window.open(..., name)`.
+ * WebSpatial Start Scene / lab containers. Start Scene type is set only via
+ * the Web App Manifest (`xr_main_scene`). Named lab windows use `initScene` +
+ * matching `window.open(..., name)`.
+ *
+ * Start Scene is **window** (same rectangular face as lab siblings). Volume
+ * Start Scene kept a depth box that looked square even when CSS size was
+ * landscape (RemoteLog 1750×1250 still appeared square in Shared Space).
  *
  * @see https://webspatial.dev/docs/concepts/spatial-scenes
  */
@@ -27,19 +30,105 @@ export const OPENNEXUS_WEBSPATIAL_VOLUME_SIZE = Object.freeze({
   depth: '0.8m',
 })
 
+/**
+ * Start Scene / lab face — the original OpenNexus Web App page (16:9 **px**, same
+ * language as sibling labs). Never reuse the volume face (1750×1250): it reads as square.
+ */
 export const OPENNEXUS_WEBSPATIAL_WINDOW_SIZE = Object.freeze({
-  width: '1.2m',
-  height: '0.9m',
+  width: '1280px',
+  height: '720px',
 })
 
-/** Manifest fragment for `xr_main_scene` (volume Start Scene). */
+/** Min and max are the same, so the Start Scene cannot be resized away from 1280×720. */
+export const OPENNEXUS_WEBSPATIAL_WINDOW_RESIZABILITY = Object.freeze({
+  minWidth: '1280px',
+  minHeight: '720px',
+  maxWidth: '1280px',
+  maxHeight: '720px',
+})
+
+/**
+ * Start Scene face size (px, no depth). Without an explicit size this is the
+ * canonical origin face — never the live inner size, which can be a stale shell
+ * and would be written back into the scene config on every boot.
+ */
+export function picoStartSceneDefaultSizeFromViewport(options = {}) {
+  if (typeof options.width === 'number' && typeof options.height === 'number') {
+    return {
+      width: `${Math.max(320, Math.round(options.width))}px`,
+      height: `${Math.max(240, Math.round(options.height))}px`,
+    }
+  }
+  return { ...OPENNEXUS_WEBSPATIAL_WINDOW_SIZE }
+}
+
+/** Manifest fragment for `xr_main_scene` (window Start Scene — matches labs). */
 export function buildOpenNexusXrMainSceneConfig() {
   return {
-    type: 'volume',
-    default_size: { ...OPENNEXUS_WEBSPATIAL_VOLUME_SIZE },
+    type: 'window',
+    default_size: { ...OPENNEXUS_WEBSPATIAL_WINDOW_SIZE },
+    resizability: { ...OPENNEXUS_WEBSPATIAL_WINDOW_RESIZABILITY },
     baseplateVisibility: 'hidden',
-    worldScaling: 'automatic',
-    worldAlignment: 'gravityAligned',
+    // Do NOT set worldScaling: 'fixed' — SDK only allows automatic|dynamic;
+    // invalid values reset to automatic and volume shells stay cube-like.
+  }
+}
+
+/**
+ * After SpatialBoot: re-assert the canonical window creation config and log the
+ * live face so RemoteLog shows whether the shell matches the original page size.
+ */
+export async function applyPicoStartSceneOriginFaceSize(options = {}) {
+  if (typeof window === 'undefined') {
+    return { ok: false, reason: 'no-window' }
+  }
+  const runtime = options.runtime || detectPicoWebRuntime()
+  if (!isPicoWebAppRuntime(runtime)) {
+    return { ok: false, reason: 'not-pico-webapp' }
+  }
+  const defaultSize = { ...OPENNEXUS_WEBSPATIAL_WINDOW_SIZE }
+  const resizability = { ...OPENNEXUS_WEBSPATIAL_WINDOW_RESIZABILITY }
+  const liveFace = {
+    innerWidth: Number(window.innerWidth) || 0,
+    innerHeight: Number(window.innerHeight) || 0,
+  }
+  const aspect =
+    liveFace.innerHeight > 0
+      ? Number((liveFace.innerWidth / liveFace.innerHeight).toFixed(3))
+      : null
+  try {
+    const spatial = await import('@webspatial/react-sdk/spatial')
+    const session = spatial.getSession?.()
+    if (!session?.getSpatialScene) {
+      return { ok: false, reason: 'no-session', defaultSize, liveFace, aspect }
+    }
+    // Force window type + landscape px. Live Start Scene type is install-time on
+    // Pico; UpdateSceneConfig still receives type so a volume bake can be nudged.
+    // worldScaling must be omitted or automatic|dynamic (never "fixed").
+    await session.getSpatialScene().updateSceneCreationConfig({
+      type: 'window',
+      defaultSize,
+      resizability,
+      baseplateVisibility: 'hidden',
+    })
+    if (typeof console !== 'undefined' && console.info) {
+      console.info('[pico-webapp] Start Scene face (live + creationConfig)', {
+        type: 'window',
+        ...defaultSize,
+        ...liveFace,
+        aspect,
+        note: 'window locked at 1280×720',
+      })
+    }
+    return { ok: true, defaultSize, liveFace, aspect }
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error?.message || String(error),
+      defaultSize,
+      liveFace,
+      aspect,
+    }
   }
 }
 

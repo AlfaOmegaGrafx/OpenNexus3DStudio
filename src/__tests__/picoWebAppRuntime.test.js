@@ -6,6 +6,7 @@ import {
   openLabSiblingWindow,
   picoLabSceneType,
   picoSpatialWindowName,
+  picoStartSceneDefaultSizeFromViewport,
   preferredPicoInstallOrigin,
   prepareLabSceneForOpen,
   shouldEnablePicoRemoteLog,
@@ -95,15 +96,37 @@ describe('picoWebAppRuntime', () => {
     expect(preferredPicoInstallOrigin()).toBe('https://127.0.0.1:3000')
   })
 
-  it('configures Start Scene as a volume that pops into Shared Space', () => {
+  it('configures Start Scene as a window matching lab siblings', () => {
     const main = buildOpenNexusXrMainSceneConfig()
-    expect(main.type).toBe('volume')
+    expect(main.type).toBe('window')
     expect(main.baseplateVisibility).toBe('hidden')
-    expect(main.default_size.depth).toBe('0.8m')
+    expect(main.worldScaling).toBeUndefined()
+    expect(main.default_size.depth).toBeUndefined()
+    expect(main.default_size.width).toBe('1280px')
+    expect(main.default_size.height).toBe('720px')
+    expect(main.resizability).toEqual({
+      minWidth: '1280px',
+      minHeight: '720px',
+      maxWidth: '1280px',
+      maxHeight: '720px',
+    })
     expect(picoLabSceneType('/spacetime-xr')).toBe('window')
     expect(picoLabSceneType('/xr')).toBe('window')
     expect(picoLabSceneType('/studio')).toBe('window')
     expect(picoSpatialWindowName('/spacetime-xr?remoteLog=1')).toBe('spacetime-xr')
+  })
+
+  it('Start Scene face size is px (no depth) and defaults to the original page, not the live shell', () => {
+    expect(picoStartSceneDefaultSizeFromViewport({ width: 1600, height: 900 })).toEqual({
+      width: '1600px',
+      height: '900px',
+    })
+    vi.stubGlobal('window', { innerWidth: 1750, innerHeight: 1250 })
+    try {
+      expect(picoStartSceneDefaultSizeFromViewport()).toEqual({ width: '1280px', height: '720px' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('registers named initScene hooks for volume vs window labs', () => {
