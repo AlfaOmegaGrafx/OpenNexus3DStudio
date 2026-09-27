@@ -27,6 +27,9 @@ import {
   getStudioStickyBannerMessage,
   loadWorkspaceStore,
   reconcileStudioChainArtifacts,
+  recoverInterruptedStudioNodes,
+  migrateStudioProject,
+  bindProjectToWorkspace,
   saveWorkspaceStore,
   studioProjectHasInFlightWork,
   setClothingText,
@@ -50,6 +53,7 @@ import {
 } from '../library/avatarPipelineCatalog.js';
 import { runStudioPipeline } from '../library/studioGraphExecutor.js';
 import { resolveTextToImageDownloadUrl } from '../library/taskModelUrl.js';
+import { setLabContinuityAdapters, publishLabContinuity } from '../library/labContinuity.js';
 import TextToImagePromptOptions from '../components/TextToImagePromptOptions.jsx';
 import StudioGraphView from '../components/studio/StudioGraphView.jsx';
 import StudioKanbanView from '../components/studio/StudioKanbanView.jsx';
@@ -150,6 +154,68 @@ function StudioPageInner() {
   useEffect(() => {
     saveWorkspaceStore(store);
   }, [store]);
+
+  // Lab continuity: Clothing graph + live progress banner (PC ↔ headset).
+  useEffect(() => {
+    setLabContinuityAdapters({
+      applyClothing: async (clothing) => {
+        if (!clothing?.workspaces?.length) return;
+        const next = {
+          activeId: clothing.activeId || clothing.workspaces[0].id,
+          workspaces: clothing.workspaces.map((w) => ({
+            ...w,
+            project: recoverInterruptedStudioNodes(
+              migrateStudioProject(bindProjectToWorkspace(w.project, w.id)),
+            ),
+            name: w.name || w.project?.name || 'Workspace',
+          })),
+        };
+        setStore(next);
+        storeRef.current = next;
+        saveWorkspaceStore(next);
+        // Force Task Manager hydrate so headset picks up the new Auto-rig job.
+        try {
+          if (typeof syncTasksFromApi === 'function') await syncTasksFromApi();
+        } catch {
+          /* optional */
+        }
+      },
+      applyStudioProgress: async (progress) => {
+        if (!progress || typeof progress !== 'object') return;
+        const wsId = progress.activeId || activeIdRef.current;
+        if (!wsId) return;
+        if (typeof progress.statusLine === 'string') {
+          setStatusById((prev) => ({ ...prev, [wsId]: progress.statusLine }));
+        }
+        if (typeof progress.running === 'boolean') {
+          setRunningById((prev) => ({ ...prev, [wsId]: progress.running }));
+        }
+        if (progress.error != null) {
+          setErrorById((prev) => ({ ...prev, [wsId]: progress.error || null }));
+        }
+      },
+    });
+  }, [syncTasksFromApi]);
+
+  // Publish live Studio banner / running state for headset Task Manager UX.
+  useEffect(() => {
+    const wsId = activeId;
+    if (!wsId) return undefined;
+    const statusLine = statusById[wsId] || '';
+    const runningNow = Boolean(runningById[wsId]) || projectInFlight;
+    publishLabContinuity({
+      studioProgress: {
+        activeId: wsId,
+        statusLine:
+          statusLine ||
+          (runningNow ? getStudioStickyBannerMessage(project, '') : ''),
+        running: runningNow,
+        error: errorById[wsId] || null,
+      },
+      route: '/studio',
+    });
+    return undefined;
+  }, [activeId, statusById, runningById, errorById, projectInFlight, project]);
 
   const setProject = useCallback((projectOrUpdater) => {
     const wsId = activeIdRef.current;
@@ -675,8 +741,14 @@ function StudioPageInner() {
       setErrorById((prev) => ({ ...prev, [wsId]: null }));
       setRunningById((prev) => ({ ...prev, [wsId]: true }));
       const meshLabel = multi ? 'Multiview Image to 3D Mesh' : 'Standard Image to Textured 3D Mesh';
+      const finishedBodyImage = currentProject.nodes.find(
+        (n) => n.kind === 'text_to_image' && n.status === 'completed' && n.data?.imageUrl,
+      );
+      const resumeBodyImage = mode === 'full' && Boolean(finishedBodyImage);
       const label =
-        mode === 'image'
+        resumeBodyImage
+          ? 'Continuing full pipeline from the finished body image…'
+          : mode === 'image'
           ? multi
             ? 'Running 6-view turnaround…'
             : composable
@@ -696,10 +768,10 @@ function StudioPageInner() {
       // Wipe cards for stages this mode will regenerate — not upstream inputs.
       // Auto-rig must keep image + mesh cards (meshUrl) or the chain has no input.
       const clearFromKind =
-        mode === 'rig'
-          ? 'auto_rigging'
-          : mode === 'mesh'
-            ? 'image_to_3d'
+        resumeBodyImage || mode === 'mesh'
+          ? 'image_to_3d'
+          : mode === 'rig'
+            ? 'auto_rigging'
             : 'text_to_image';
       let next = clearStudioStageCardsForNewRun(currentProject, {
         fromKind: clearFromKind,
@@ -782,7 +854,15 @@ function StudioPageInner() {
             [wsId]: 'Image ready — review preview, then Generate mesh',
           }));
         } else {
-          next = await runStudioPipeline(next, deps, pipelineOpts);
+          next = await runStudioPipeline(next, deps, {
+            ...pipelineOpts,
+            ...(resumeBodyImage
+              ? {
+                  skipKinds: ['text_to_image'],
+                  ensureGarbedPreview: !finishedBodyImage.data?.garbedImageUrl,
+                }
+              : {}),
+          });
           const meshNodeAfter = next.nodes.find((n) => n.kind === 'image_to_3d');
           const imageNodeAfter = next.nodes.find((n) => n.kind === 'text_to_image');
           if (
@@ -1186,7 +1266,7 @@ function StudioPageInner() {
               <span className="studio-field-hint">
                 One close-up selfie for Likeness, optional 3DGSavatar on the Head bone,
                 and body skin tone for the neck-open mannequin. Choose engines in Image options →
-                Head track. The body image is a bare mannequin — outfit rows become Appearance slots.
+                Head track. The body image is underwear-only (boxer briefs / tube bra + briefs) — outfit rows become Appearance slots.
               </span>
               {faceSelfieFile ? (
                 <span className="studio-field-hint">Selfie: {faceSelfieFile.name}</span>

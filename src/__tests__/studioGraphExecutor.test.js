@@ -566,6 +566,88 @@ describe('studioGraphExecutor', () => {
     vi.unstubAllGlobals();
   });
 
+  it('resume after a finished body image still creates the clothed preview then mesh', async () => {
+    let project = createKreaComposableAvatarBodyTemplate({
+      prompt: 'athletic runner',
+      projectName: 'ResumeBody',
+      clothingText: 'Chest: navy hoodie',
+    });
+    project = setPromptText(project, 'athletic runner');
+    project = setClothingText(project, 'Chest: navy hoodie');
+    const imageId = project.nodes.find((n) => n.kind === 'text_to_image').id;
+    project = {
+      ...project,
+      nodes: project.nodes.map((n) =>
+        n.id === imageId
+          ? {
+              ...n,
+              status: 'completed',
+              data: {
+                ...n.data,
+                imageUrl: '/api/v1/system/jobs/nude-body/download',
+                jobId: 'nude-body',
+              },
+            }
+          : n,
+      ),
+    };
+
+    let seq = 0;
+    const createAndStartTask = vi.fn(async (taskData) => {
+      seq += 1;
+      const id = `${taskData.type}-${seq}`;
+      if (taskData.type === 'text-to-image') {
+        return {
+          job_id: id,
+          feature: 'text_to_image',
+          status: 'completed',
+          image_url: `/api/v1/system/jobs/${id}/download`,
+        };
+      }
+      return {
+        job_id: id,
+        feature: 'image_to_textured_mesh',
+        mesh_url: `/api/v1/system/jobs/${id}/download`,
+        status: 'completed',
+      };
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        blob: async () => new Blob([String(url)], { type: 'image/png' }),
+      })),
+    );
+
+    const next = await runStudioPipeline(
+      project,
+      {
+        createAndStartTask,
+        listTasks: () => [],
+        apiEndpoint: 'http://127.0.0.1:7842',
+      },
+      {
+        skipArc2AvatarHead: true,
+        skipKinds: ['text_to_image'],
+        ensureGarbedPreview: true,
+        until: 'image_to_3d',
+      },
+    );
+
+    const imageNode = next.nodes.find((n) => n.kind === 'text_to_image');
+    expect(imageNode.data.imageUrl).toContain('nude-body');
+    expect(imageNode.data.jobId).toBe('nude-body');
+    expect(imageNode.data.garbedImageUrl).toBeTruthy();
+    expect(imageNode.data.garbedImageUrl).not.toContain('nude-body');
+    const textCalls = createAndStartTask.mock.calls.filter((c) => c[0].type === 'text-to-image');
+    expect(textCalls).toHaveLength(1);
+    expect(textCalls[0][0].options.studio_preview_role).toBe('garbed');
+    const meshNode = next.nodes.find((n) => n.kind === 'image_to_3d');
+    expect(meshNode.status).toBe('completed');
+    vi.unstubAllGlobals();
+  });
+
   it('clothing force-rerun with editPrompt runs Mage Edit then remesh', async () => {
     let project = createKreaComposableAvatarBodyTemplate({
       prompt: 'runner',

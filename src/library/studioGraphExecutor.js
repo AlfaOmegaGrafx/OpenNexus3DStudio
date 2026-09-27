@@ -331,6 +331,94 @@ async function queueStudioArc2AvatarHead(current, deps, faceSelfieFile) {
   return current;
 }
 
+/**
+ * Body+Cloth clothed Krea preview. Does not replace the nude imageUrl used for mesh.
+ * Safe to call again when the nude stage is already complete and the preview is missing.
+ */
+async function ensureGarbedBodyPreview(project, node, ctx) {
+  const { deps, emit, onStatus, template, modelPreference, studioScope } = ctx;
+  let next = project;
+  const publish = (updated) => {
+    next = updated;
+    emit(updated);
+  };
+  const promptOptions = getTextToImagePromptOptions(next);
+  if (!template?.includeClothing || !promptOptions.headless_body) return next;
+  if (node?.data?.garbedImageUrl) return next;
+
+  const { createAndStartTask } = deps;
+  const prompt = getPromptText(next).trim();
+  try {
+    const accessories = parseClothingAccessoryLines(getClothingText(next));
+    const bodyOpts = getTextToImagePromptOptions(next);
+    const garbedOpts = normalizeTextToImagePromptOptions({
+      ...STUDIO_GARBED_BODY_TEXT_TO_IMAGE_OPTIONS,
+      character_gender: bodyOpts.character_gender,
+      body_composition: bodyOpts.body_composition,
+      stature_cm: bodyOpts.stature_cm,
+      skin_tone_phrase: bodyOpts.skin_tone_phrase,
+      skin_tone_hex: bodyOpts.skin_tone_hex,
+    });
+    const garbedSubject = buildGarbedBodySubjectPrompt({
+      subjectPrompt: prompt,
+      accessories,
+    });
+    const garbedComposed = buildTextToImagePrompt(garbedSubject, garbedOpts);
+    onStatus?.('Generating fully clothed preview image…');
+    const garbedStartedAt = new Date().toISOString();
+    const garbed = await runSingleTextToImageView(createAndStartTask, deps, {
+      prompt: garbedComposed,
+      promptOptions: garbedOpts,
+      modelPreference,
+      objectName: studioObjectNameFor(next, { role: 'garbed' }),
+      seed: null,
+      viewId: 'front',
+      studioScope: {
+        ...studioScope,
+        studio_preview_role: 'garbed',
+      },
+      onJobQueued: (jobId) => {
+        if (!jobId) return;
+        publish(
+          updateNode(next, node.id, {
+            data: {
+              garbedJobId: jobId,
+              garbedStartedAt,
+              garbedCompletedAt: null,
+              garbedStatusMessage: 'Generating clothed preview…',
+            },
+          }),
+        );
+      },
+    });
+    publish(
+      updateNode(next, node.id, {
+        data: {
+          garbedImageUrl: garbed.imageUrl,
+          garbedJobId: garbed.jobId,
+          garbedTaskId: garbed.taskId,
+          garbedStatusMessage: 'Fully clothed preview (not used for body mesh)',
+          composedGarbedPrompt: garbedComposed,
+          garbedStartedAt,
+          garbedCompletedAt: new Date().toISOString(),
+        },
+      }),
+    );
+    onStatus?.('Clothed preview ready — nude body still used for mesh');
+  } catch (garbedErr) {
+    console.warn('Garbed body preview failed', garbedErr);
+    publish(
+      updateNode(next, node.id, {
+        data: {
+          garbedStatusMessage: garbedErr?.message || 'Clothed preview failed',
+        },
+      }),
+    );
+    onStatus?.(`Clothed preview skipped: ${garbedErr?.message || 'error'}`);
+  }
+  return next;
+}
+
 function throwIfStudioPipelineAborted(opts) {
   const aborted =
     typeof opts?.isAborted === 'function'
@@ -407,6 +495,26 @@ export async function runStudioPipeline(project, deps, opts = {}) {
 
   const runnable = getRunnablePipelineOrder(current).filter((n) => !skipKinds.has(n.kind));
   const forceKinds = new Set(opts.forceKinds || []);
+
+  if (opts.ensureGarbedPreview) {
+    const finishedImage = current.nodes.find((n) => n.kind === 'text_to_image');
+    if (
+      finishedImage?.status === 'completed' &&
+      finishedImage.data?.imageUrl &&
+      !finishedImage.data?.garbedImageUrl
+    ) {
+      const modelPreference =
+        finishedImage.data?.modelPreference || 'krea2_turbo_text_to_image';
+      current = await ensureGarbedBodyPreview(current, finishedImage, {
+        deps,
+        emit,
+        onStatus,
+        template,
+        modelPreference,
+        studioScope,
+      });
+    }
+  }
 
   for (const node of runnable) {
     throwIfStudioPipelineAborted(opts);
@@ -580,80 +688,14 @@ export async function runStudioPipeline(project, deps, opts = {}) {
           onStatus?.('Image ready');
         }
 
-        // Body+Cloth: clothed Krea preview (does not replace nude imageUrl for mesh).
-        if (template?.includeClothing && promptOptions.headless_body) {
-          try {
-            const accessories = parseClothingAccessoryLines(getClothingText(current));
-            const bodyOpts = getTextToImagePromptOptions(current);
-            const garbedOpts = normalizeTextToImagePromptOptions({
-              ...STUDIO_GARBED_BODY_TEXT_TO_IMAGE_OPTIONS,
-              character_gender: bodyOpts.character_gender,
-              body_composition: bodyOpts.body_composition,
-              stature_cm: bodyOpts.stature_cm,
-              skin_tone_phrase: bodyOpts.skin_tone_phrase,
-              skin_tone_hex: bodyOpts.skin_tone_hex,
-            });
-            const garbedSubject = buildGarbedBodySubjectPrompt({
-              subjectPrompt: prompt,
-              accessories,
-            });
-            const garbedComposed = buildTextToImagePrompt(garbedSubject, garbedOpts);
-            onStatus?.('Generating fully clothed preview image…');
-            const garbedStartedAt = new Date().toISOString();
-            const garbed = await runSingleTextToImageView(createAndStartTask, deps, {
-              prompt: garbedComposed,
-              promptOptions: garbedOpts,
-              modelPreference,
-              objectName: studioObjectNameFor(current, { role: 'garbed' }),
-              seed: null,
-              viewId: 'front',
-              studioScope: {
-                ...studioScope,
-                studio_preview_role: 'garbed',
-              },
-              onJobQueued: (jobId) => {
-                if (!jobId) return;
-                emit(
-                  updateNode(current, node.id, {
-                    data: {
-                      garbedJobId: jobId,
-                      garbedStartedAt,
-                      garbedCompletedAt: null,
-                      garbedStatusMessage: 'Generating clothed preview…',
-                    },
-                  }),
-                );
-              },
-            });
-            emit(
-              updateNode(current, node.id, {
-                data: {
-                  garbedImageUrl: garbed.imageUrl,
-                  garbedJobId: garbed.jobId,
-                  garbedTaskId: garbed.taskId,
-                  garbedStatusMessage: 'Fully clothed preview (not used for body mesh)',
-                  composedGarbedPrompt: garbedComposed,
-                  garbedStartedAt,
-                  garbedCompletedAt: new Date().toISOString(),
-                },
-              }),
-            );
-            onStatus?.('Clothed preview ready — nude body still used for mesh');
-          } catch (garbedErr) {
-            console.warn('Garbed body preview failed', garbedErr);
-            emit(
-              updateNode(current, node.id, {
-                data: {
-                  garbedStatusMessage:
-                    garbedErr?.message || 'Clothed preview failed',
-                },
-              }),
-            );
-            onStatus?.(
-              `Clothed preview skipped: ${garbedErr?.message || 'error'}`,
-            );
-          }
-        }
+        current = await ensureGarbedBodyPreview(current, node, {
+          deps,
+          emit,
+          onStatus,
+          template,
+          modelPreference,
+          studioScope,
+        });
       } catch (err) {
         emit(updateNode(current, node.id, { status: 'failed' }));
         throw err;
@@ -1427,10 +1469,25 @@ export async function runStudioPipeline(project, deps, opts = {}) {
           );
 
           const meshJobId = resolveStudioMeshJobId(meshApi, meshUrl, existing);
+          const bodyRigNode = current.nodes.find((n) => n.kind === 'auto_rigging');
+          const fitBodyJobId =
+            bodyRigNode?.data?.jobId ||
+            jobIdFromArtifactUrl(bodyRigNode?.data?.meshUrl || '') ||
+            null;
           const rigOpts = buildAppearanceComponentAutoRigOptions({
             appearance_slot: acc.appearance_slot,
             objectName: acc.label,
+            fit_body_job_id: fitBodyJobId,
           });
+          if (fitBodyJobId) {
+            onStatus?.(
+              `Clothing ${i + 1}/${accessories.length}: fit_body ← body auto-rig ${fitBodyJobId}`,
+            );
+          } else {
+            onStatus?.(
+              `Clothing ${i + 1}/${accessories.length}: no body auto-rig jobId — appearance_base fallback`,
+            );
+          }
 
           let traitUrl = force ? null : existing?.traitUrl || null;
           let rigApi = !force && existing?.jobId ? { job_id: existing.jobId } : null;
