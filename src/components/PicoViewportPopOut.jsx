@@ -127,7 +127,7 @@ export default function PicoViewportPopOut() {
     return () => window.removeEventListener('resize', measure)
   }, [modelUrl])
 
-  if (!enabled || !modelUrl || !box) return null
+  if (!modelUrl || !box || !isPicoWebAppRuntime(detectPicoWebRuntime())) return null
 
   return (
     <Model
