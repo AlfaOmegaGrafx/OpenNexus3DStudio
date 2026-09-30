@@ -182,6 +182,28 @@ else
   fail "lab-sibling-windows-protected.mdc missing (repo and/or ~/.cursor/rules)"
 fi
 
+POP_JS="$ROOT/src/library/picoViewportPopOut.js"
+POP_JSX="$ROOT/src/components/PicoViewportPopOut.jsx"
+if grep -q 'PICO_POP_OUT_YAW_DEGREES = 180' "$POP_JS" \
+  && grep -q 'PICO_POP_OUT_DROP_PX = 0' "$POP_JS" \
+  && grep -q 'PICO_POP_OUT_FORWARD_PX = 432' "$POP_JS" \
+  && grep -q "return 'orbit'" "$POP_JS" \
+  && grep -q "return 'pan'" "$POP_JS"; then
+  pass "shared-space model pose and orbit/pan navigation"
+else
+  fail "shared-space model pose or navigation drifted"
+fi
+if grep -q "pointerEvents: 'none'" "$POP_JSX" && ! grep -q 'requestAnimationFrame' "$POP_JSX"; then
+  pass "shared-space model does not cover or stall the 2D viewer"
+else
+  fail "pop-out must keep pointerEvents none and must not write a pose every frame"
+fi
+if grep -q 'emissiveTexture' "$ROOT/vite.config.js" && grep -q 'X-Viewport-Light' "$POP_JSX"; then
+  pass "shared-space model lighting follows the Light slider"
+else
+  fail "shared-space lighting bake or Light slider header missing"
+fi
+
 # Live reverse when adb is available — HMD fetch is the source of truth
 if bash "$ENSURE" --check 2>/dev/null; then
   pass "adb reverse tcp:3000 + tcp:8453 live (HMD Vite prove)"
