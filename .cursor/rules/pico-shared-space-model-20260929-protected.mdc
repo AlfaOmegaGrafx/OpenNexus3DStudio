@@ -15,8 +15,22 @@ Unlock only if the user says **`Unlock pico-shared-space-model-20260929`** in th
 |----|----|-----|
 | Pose | `src/library/picoViewportPopOut.js` | Yaw **180**. Feet drop **0**. Forward **432** px. Floor box is 64% of the viewport width and 105% of its height. |
 | Light | `vite.config.js` cache plugin, `PicoViewportPopOut.jsx` | File uploads send `X-Viewport-Light`. The GLB keeps the color texture and uses that texture for emissive strength from the slider (`0.5 *` slider, slider 1 → 0.5). |
-| Navigation | `picoPopOutNavMode` | Grip (button 1) **pans**. Every other controller drag **orbits**, using the same pixel-to-turn ratio as the 2D viewer. Pinch **dollies** along Z. |
-| Viewer | `PicoViewportPopOut.jsx` | `pointerEvents: 'none'`. No pose write on every animation frame. The listener stays attached and checks the Web App runtime when a model loads. |
+| Navigation | `picoPopOutTriggerMode`, `picoPopOutStickCommand` | Left trigger plus moving the left controller pans. Right trigger plus moving the right controller rotates. Both triggers plus moving either controller zooms. Left stick pans. Right stick orbits. Grip pans. Controller samples use `requestAnimationFrame`. |
+| 2D / shared sync | `picoPopOutPitchFromPolar`, `picoPopOutYawFromAzimuth`, `picoPopOutMatrixFromViewer`, `picoPopOutIsCameraReset` | Pitch and yaw follow the 2D camera absolutely. Shared-space controls never write the 2D camera. |
+| Viewer | `PicoViewportPopOut.jsx` | `pointerEvents: 'none'`. The listener stays attached and checks the Web App runtime when a model loads. |
+
+## 2D viewport ↔ shared-space sync (locked 2026-10-01)
+
+OrbitControls `getPolarAngle()` is Three.js `Spherical.phi`, measured from **+Y**. `getAzimuthalAngle()` is radians from **+Z** toward **+X**.
+
+| 2D camera | Shared model |
+|----|-----|
+| Polar angle `polar` | Pitch degrees = `(π/2 − polar) × 180/π` (`picoPopOutPitchFromPolar`) |
+| Azimuth `azimuth` | Yaw degrees = `180 − azimuth × 180/π` (`picoPopOutYawFromAzimuth`) |
+| Normal camera `(0, 2.5, 2.5)` looking at `(0, 1, 0)` | Pitch **30.9638°** (elevation above the horizon) |
+| Reset camera `(0, 2.5, 2.5)` looking at `(0, 0, 0)` | Pitch **45°**. `picoPopOutIsCameraReset` re-seats pan and distance so the model stays on the floor. |
+
+Do not put a fixed extra pitch on the load pose. Do not treat the load view as a zero so later orbit deltas ignore the camera’s real angle. Pan stays one-way: `dx` negates `panX`, `dy` follows `panY`, `dz` follows distance, each times **280** px per meter.
 
 ## Do not
 

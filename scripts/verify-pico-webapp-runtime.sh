@@ -193,10 +193,25 @@ if grep -q 'PICO_POP_OUT_YAW_DEGREES = 180' "$POP_JS" \
 else
   fail "shared-space model pose or navigation drifted"
 fi
-if grep -q "pointerEvents: 'none'" "$POP_JSX" && ! grep -q 'requestAnimationFrame' "$POP_JSX"; then
-  pass "shared-space model does not cover or stall the 2D viewer"
+if grep -q "pointerEvents: 'none'" "$POP_JSX" \
+  && grep -q 'opennexus-viewport-orbit' "$POP_JSX" \
+  && grep -q 'picoPopOutStickCommand' "$POP_JSX" \
+  && grep -q 'requestAnimationFrame' "$POP_JSX" \
+  && grep -q '_publishViewportOrbit' "$ROOT/src/library/sceneManager.js"; then
+  pass "2D viewer snap is one-way and controller stick can pan"
 else
-  fail "pop-out must keep pointerEvents none and must not write a pose every frame"
+  fail "shared-space model must follow 2D orbit and keep pointerEvents none"
+fi
+if grep -q 'function picoPopOutPitchFromPolar' "$POP_JS" \
+  && grep -q 'function picoPopOutYawFromAzimuth' "$POP_JS" \
+  && grep -q 'function picoPopOutIsCameraReset' "$POP_JS" \
+  && grep -q 'picoPopOutPitchFromPolar(Number.isFinite(polar)' "$POP_JS" \
+  && grep -q 'picoPopOutYawFromAzimuth(Number.isFinite(azimuth)' "$POP_JS" \
+  && grep -q 'toBeCloseTo(30.9638, 3)' "$ROOT/src/__tests__/picoViewportPopOut.test.js" \
+  && grep -q 'toBeCloseTo(45, 4)' "$ROOT/src/__tests__/picoViewportPopOut.test.js"; then
+  pass "2D polar/azimuth map 1:1 onto shared-space pitch/yaw, including reset"
+else
+  fail "2D viewport and shared-space rotation sync drifted"
 fi
 if grep -q 'emissiveTexture' "$ROOT/vite.config.js" && grep -q 'X-Viewport-Light' "$POP_JSX"; then
   pass "shared-space model lighting follows the Light slider"

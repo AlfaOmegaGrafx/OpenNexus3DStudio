@@ -38,8 +38,30 @@ export function picoSpatialCacheFilename(name) {
   return base.replace(/\.vrm$/i, '.glb')
 }
 
-/** The loaded mesh faces away until this yaw is applied. */
+/** The loaded mesh faces away until this yaw is applied. Orbit azimuth is added on top. */
 export const PICO_POP_OUT_YAW_DEGREES = 180
+
+/**
+ * Three.js polar angle is measured from +Y (OrbitControls.getPolarAngle / Spherical.phi).
+ * The angle above the horizon is π/2 − polar. That is the 2D view's forward-back tilt.
+ * @param {number} polarRadians
+ */
+export function picoPopOutPitchFromPolar(polarRadians) {
+  const polar = Number(polarRadians)
+  if (!Number.isFinite(polar)) return 0
+  return ((Math.PI / 2) - polar) * (180 / Math.PI)
+}
+
+/**
+ * Azimuth is OrbitControls.getAzimuthalAngle, radians from +Z toward +X.
+ * 180 faces the mesh at the user when the camera sits on +Z.
+ * @param {number} azimuthRadians
+ */
+export function picoPopOutYawFromAzimuth(azimuthRadians) {
+  const azimuth = Number(azimuthRadians)
+  if (!Number.isFinite(azimuth)) return PICO_POP_OUT_YAW_DEGREES
+  return PICO_POP_OUT_YAW_DEGREES - (azimuth * 180) / Math.PI
+}
 
 /** Level with the viewport floor. A 1 cm drop clipped the feet. */
 export const PICO_POP_OUT_DROP_PX = 0
@@ -48,6 +70,175 @@ export const PICO_POP_OUT_DROP_PX = 0
 export const PICO_POP_OUT_FORWARD_PX = 432
 
 export const PICO_POP_OUT_BRIGHTNESS = 1
+
+/** Default desktop camera (0, 2.5, 2.5) looking at (0, 1, 0). */
+export const PICO_VIEW_REST = {
+  azimuth: 0,
+  polar: Math.acos(1.5 / Math.hypot(1.5, 2.5)),
+  distance: Math.hypot(1.5, 2.5),
+  panX: 0,
+  panY: 1,
+  panZ: 0,
+}
+
+/** How far a 1 m viewer pan/zoom moves the shared-space model, in CSS px. */
+export const PICO_VIEW_PX_PER_METER = 280
+
+/**
+ * Pose that matches the 2D orbit camera. Shared-space edits do not use this in reverse.
+ * @param {{azimuth?:number,polar?:number,distance?:number,panX?:number,panY?:number}|null} view
+ * @param {typeof PICO_VIEW_REST} [rest]
+ */
+export function picoPopOutMatrixFromViewer(view, rest = PICO_VIEW_REST) {
+  const azimuth = Number(view?.azimuth)
+  const polar = Number(view?.polar)
+  const distance = Number(view?.distance)
+  const yaw = picoPopOutYawFromAzimuth(Number.isFinite(azimuth) ? azimuth : rest.azimuth)
+  const pitch = picoPopOutPitchFromPolar(Number.isFinite(polar) ? polar : rest.polar)
+  const matrix = new DOMMatrix()
+  matrix.rotateSelf(pitch, yaw, 0)
+  const dx = -((Number(view?.panX) || 0) - rest.panX) * PICO_VIEW_PX_PER_METER
+  const dy = ((Number(view?.panY) || 0) - rest.panY) * PICO_VIEW_PX_PER_METER
+  const dz = (rest.distance - (Number.isFinite(distance) ? distance : rest.distance)) * PICO_VIEW_PX_PER_METER
+  return new DOMMatrix().translate(dx, dy, dz).multiply(matrix)
+}
+
+/** Reset camera is (0, 2.5, 2.5) looking at the origin, not the load-time look point. */
+export function picoPopOutIsCameraReset(view) {
+  if (!view) return false
+  const panX = Number(view.panX) || 0
+  const panY = Number(view.panY) || 0
+  const panZ = Number(view.panZ) || 0
+  const distance = Number(view.distance)
+  const polar = Number(view.polar)
+  const azimuth = Number(view.azimuth)
+  if (![distance, polar, azimuth].every(Number.isFinite)) return false
+  return Math.abs(panX) < 0.05
+    && Math.abs(panY) < 0.05
+    && Math.abs(panZ) < 0.05
+    && Math.abs(distance - Math.hypot(2.5, 2.5)) < 0.08
+    && Math.abs(polar - Math.PI / 4) < 0.08
+    && Math.abs(azimuth) < 0.08
+}
+
+const STICK_DEAD = 0.18
+const TRIGGER_ON = 0.45
+/** One meter of controller motion, in the shared-space model's CSS pixels. */
+export const PICO_HAND_PX_PER_METER = 800
+
+function triggerDown(pad) {
+  const button = pad?.buttons?.[0]
+  return !!(button?.pressed || Number(button?.value) > TRIGGER_ON)
+}
+
+function gripDown(pad) {
+  const button = pad?.buttons?.[1]
+  return !!(button?.pressed || Number(button?.value) > TRIGGER_ON)
+}
+
+/**
+ * @param {{hand?:string,id?:string}|null|undefined} pad
+ * @param {number} index
+ * @param {number} padCount
+ * @returns {'left'|'right'|'unknown'}
+ */
+export function picoPopOutControllerHand(pad, index, padCount) {
+  const hand = String(pad?.hand || '').toLowerCase()
+  if (hand === 'left' || hand === 'right') return hand
+  const id = String(pad?.id || '').toLowerCase()
+  if (id.includes('left')) return 'left'
+  if (id.includes('right')) return 'right'
+  const slot = Number.isInteger(pad?.index) ? pad.index : index
+  if (padCount >= 1) return slot % 2 === 0 ? 'right' : 'left'
+  return 'unknown'
+}
+
+/**
+ * Physical controller position in meters, when the page exposes it.
+ * @param {{pose?:{hasPosition?:boolean,position?:ArrayLike<number>}}|null} pad
+ */
+export function picoPopOutHandPosition(pad) {
+  const pose = pad?.pose
+  const position = pose?.position
+  if (!position || position.length < 3) return null
+  if (pose.hasPosition === false) return null
+  const x = Number(position[0])
+  const y = Number(position[1])
+  const z = Number(position[2])
+  if (![x, y, z].every(Number.isFinite)) return null
+  return { x, y, z }
+}
+
+/**
+ * Left trigger pans, right trigger rotates, both triggers zoom.
+ * No connected pads means a plain drag still rotates.
+ * @returns {'pan'|'orbit'|'dolly'|null}
+ */
+export function picoPopOutTriggerMode(gamepads) {
+  const list = Array.from(gamepads || []).filter((pad) => pad && pad.connected !== false)
+  if (list.length === 0) return 'orbit'
+  let left = false
+  let right = false
+  let unknown = false
+  list.forEach((pad, index) => {
+    if (!triggerDown(pad)) return
+    const hand = picoPopOutControllerHand(pad, index, list.length)
+    if (hand === 'left') left = true
+    else if (hand === 'right') right = true
+    else unknown = true
+  })
+  if (left && right) return 'dolly'
+  if (left) return 'pan'
+  if (right) return 'orbit'
+  if (unknown) return 'orbit'
+  if (list.some(gripDown)) return 'pan'
+  return null
+}
+
+/**
+ * Zoom factor from one sample of controller motion.
+ * Up or toward the user zooms in.
+ */
+export function picoPopOutZoomFromMove(dx, dy, dz) {
+  const dist = Math.hypot(Number(dx) || 0, Number(dy) || 0, Number(dz) || 0)
+  if (dist < 0.0008) return 1
+  const toward = (Number(dy) || 0) - (Number(dz) || 0)
+  const sign = toward === 0 ? 1 : Math.sign(toward)
+  return 1 + sign * Math.min(dist, 0.4) * 2.5
+}
+
+function stickAxis(value) {
+  const n = Number(value) || 0
+  return Math.abs(n) < STICK_DEAD ? 0 : n
+}
+
+/**
+ * Alternative when the triggers are not held: left stick pans, right stick orbits or zooms, grip pans.
+ * @param {Array<{connected?:boolean,axes?:number[],buttons?:Array<{pressed?:boolean,value?:number}>}>|null} gamepads
+ * @returns {{mode:'pan'|'orbit'|'dolly',x:number,y:number}|null}
+ */
+export function picoPopOutStickCommand(gamepads) {
+  const list = Array.from(gamepads || []).filter((pad) => pad && pad.connected !== false)
+  const found = []
+  list.forEach((pad, index) => {
+    const axes = pad.axes || []
+    const hand = picoPopOutControllerHand(pad, index, list.length)
+    const grip = gripDown(pad)
+    const pairs = axes.length > 3
+      ? [
+          { hand: 'left', x: stickAxis(axes[0]), y: stickAxis(axes[1]) },
+          { hand: 'right', x: stickAxis(axes[2]), y: stickAxis(axes[3]) },
+        ]
+      : [{ hand, x: stickAxis(axes[0]), y: stickAxis(axes[1]) }]
+    pairs.forEach((pair) => {
+      if (pair.x === 0 && pair.y === 0) return
+      if (grip || pair.hand === 'left') found.push({ mode: 'pan', x: pair.x, y: pair.y, rank: grip ? 3 : 2 })
+      else found.push({ mode: 'orbit', x: pair.x, y: pair.y, rank: 1 })
+    })
+  })
+  found.sort((a, b) => b.rank - a.rank)
+  return found[0] || null
+}
 
 /** Light slider 0–2 → color-texture strength on the shared-space model (slider 1 → 0.5). */
 export function picoPopOutEmissiveGain(lightUi = 1) {
@@ -141,7 +332,11 @@ export function picoPopOutDollyMatrix(start, magnification) {
 /** Facing the window. Pico's orbit mode is not available, so gestures start from this. */
 export function picoPopOutSeatMatrix() {
   const matrix = new DOMMatrix()
-  matrix.rotateSelf(0, PICO_POP_OUT_YAW_DEGREES, 0)
+  matrix.rotateSelf(
+    picoPopOutPitchFromPolar(PICO_VIEW_REST.polar),
+    picoPopOutYawFromAzimuth(PICO_VIEW_REST.azimuth),
+    0,
+  )
   return matrix
 }
 

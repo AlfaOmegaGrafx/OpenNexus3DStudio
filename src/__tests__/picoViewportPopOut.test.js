@@ -6,10 +6,19 @@ import {
   picoPopOutControllerGesture,
   picoPopOutDollyMatrix,
   picoPopOutDragMatrix,
+  picoPopOutControllerHand,
   picoPopOutNavMode,
+  picoPopOutTriggerMode,
+  picoPopOutZoomFromMove,
   picoPopOutOrbitAngles,
   picoPopOutEmissiveGain,
   picoPopOutFloorBox,
+  picoPopOutIsCameraReset,
+  picoPopOutMatrixFromViewer,
+  picoPopOutPitchFromPolar,
+  picoPopOutYawFromAzimuth,
+  picoPopOutStickCommand,
+  PICO_VIEW_REST,
   picoPopOutMagnifyMatrix,
   picoPopOutRotateMatrix,
   picoPopOutSeatMatrix,
@@ -59,6 +68,33 @@ describe('picoViewportPopOut', () => {
     expect(picoPopOutNavMode([])).toBe('orbit')
     expect(picoPopOutNavMode([{ connected: true, buttons: [{ pressed: true, value: 1 }] }])).toBe('orbit')
     expect(picoPopOutNavMode([{ connected: true, buttons: [{ pressed: false, value: 0 }, { pressed: true, value: 1 }] }])).toBe('pan')
+    expect(picoPopOutStickCommand([{
+      connected: true,
+      axes: [0, 0, 0.8, 0],
+      buttons: [{ pressed: false, value: 0 }, { pressed: true, value: 1 }],
+    }])?.mode).toBe('pan')
+    expect(picoPopOutStickCommand([{
+      connected: true,
+      axes: [0.8, 0.2, 0, 0],
+      buttons: [{ pressed: false, value: 0 }],
+    }])?.mode).toBe('pan')
+    expect(picoPopOutControllerHand({ id: 'Pico Left' }, 0, 1)).toBe('left')
+    expect(picoPopOutControllerHand({ id: 'generic', index: 0 }, 0, 2)).toBe('right')
+    expect(picoPopOutControllerHand({ id: 'generic', index: 1 }, 1, 2)).toBe('left')
+    const held = (on) => [{ pressed: on, value: on ? 1 : 0 }]
+    expect(picoPopOutTriggerMode([
+      { connected: true, id: 'left', buttons: held(true) },
+      { connected: true, id: 'right', buttons: held(false) },
+    ])).toBe('pan')
+    expect(picoPopOutTriggerMode([
+      { connected: true, id: 'left', buttons: held(false) },
+      { connected: true, id: 'right', buttons: held(true) },
+    ])).toBe('orbit')
+    expect(picoPopOutTriggerMode([
+      { connected: true, id: 'left', buttons: held(true) },
+      { connected: true, id: 'right', buttons: held(true) },
+    ])).toBe('dolly')
+    expect(picoPopOutZoomFromMove(0, 0.1, 0)).toBeGreaterThan(1)
     expect(picoPopOutNavMode([{ connected: true, buttons: [{ pressed: false, value: 0 }] }])).toBe('orbit')
     expect(picoPopOutOrbitAngles({ x: 720, y: 0 }, 720).yawDeg).toBeCloseTo(-360, 4)
     expect(picoPopOutOrbitAngles({ x: 0, y: 360 }, 720).pitchDeg).toBeCloseTo(-180, 4)
@@ -111,11 +147,12 @@ describe('picoViewportPopOut', () => {
           return next
         }
 
-        rotateSelf(_x, y) {
+        rotateSelf(x, y) {
           if (y === 180) {
             this.m11 = -1
             this.m33 = -1
           }
+          if (x) this.rotX = x
           return this
         }
 
@@ -123,7 +160,9 @@ describe('picoViewportPopOut', () => {
           const next = new globalThis.DOMMatrix()
           next.m11 = this.m11 * other.m11
           next.m41 = this.m41 + other.m41
+          next.m42 = this.m42 + other.m42
           next.m43 = this.m43 + other.m43
+          next.rotX = other.rotX
           return next
         }
 
@@ -144,6 +183,32 @@ describe('picoViewportPopOut', () => {
     expect(turned.m11).toBeCloseTo(seat.m11, 4)
     const grown = picoPopOutMagnifyMatrix(new DOMMatrix(), 2)
     expect(grown.m11).toBeCloseTo(2, 4)
+    const matched = picoPopOutMatrixFromViewer(PICO_VIEW_REST)
+    expect(matched.m11).toBeCloseTo(-1, 4)
+    expect(matched.m41).toBeCloseTo(0, 4)
+    const panned = picoPopOutMatrixFromViewer({ ...PICO_VIEW_REST, panX: 1 })
+    expect(panned.m41).toBeLessThan(0)
+    const raised = picoPopOutMatrixFromViewer({ ...PICO_VIEW_REST, panY: PICO_VIEW_REST.panY + 1 })
+    expect(raised.m42).toBeGreaterThan(0)
+    const loadPitch = (Math.PI / 2 - PICO_VIEW_REST.polar) * (180 / Math.PI)
+    expect(picoPopOutPitchFromPolar(PICO_VIEW_REST.polar)).toBeCloseTo(loadPitch, 4)
+    expect(loadPitch).toBeCloseTo(30.9638, 3)
+    expect(picoPopOutYawFromAzimuth(0)).toBe(PICO_POP_OUT_YAW_DEGREES)
+    expect(seat.rotX).toBeCloseTo(loadPitch, 3)
+    const resetView = {
+      azimuth: 0,
+      polar: Math.PI / 4,
+      distance: Math.hypot(2.5, 2.5),
+      panX: 0,
+      panY: 0,
+      panZ: 0,
+    }
+    expect(picoPopOutPitchFromPolar(resetView.polar)).toBeCloseTo(45, 4)
+    expect(picoPopOutIsCameraReset(resetView)).toBe(true)
+    expect(picoPopOutIsCameraReset(PICO_VIEW_REST)).toBe(false)
+    const seated = picoPopOutMatrixFromViewer(resetView, resetView)
+    expect(seated.rotX).toBeCloseTo(45, 4)
+    expect(seated.m42).toBeCloseTo(0, 4)
   })
 
   it('scales shared-space color strength from the Light slider', () => {
