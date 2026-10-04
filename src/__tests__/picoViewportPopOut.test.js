@@ -3,24 +3,16 @@ import {
   isPicoSpatialModelName,
   nativePicoModelUrlFromAssetUrl,
   nativePicoModelUrlFromJobId,
-  picoPopOutControllerGesture,
-  picoPopOutDollyMatrix,
-  picoPopOutDragMatrix,
-  picoPopOutControllerHand,
-  picoPopOutNavMode,
-  picoPopOutTriggerMode,
-  picoPopOutZoomFromMove,
-  picoPopOutOrbitAngles,
   picoPopOutEmissiveGain,
   picoPopOutFloorBox,
   picoPopOutIsCameraReset,
   picoPopOutMatrixFromViewer,
+  picoPopOutRotationMatrix,
+  picoPopOutScreenPanFromViewer,
+  picoPopOutOrbitYawFromAzimuth,
   picoPopOutPitchFromPolar,
   picoPopOutYawFromAzimuth,
-  picoPopOutStickCommand,
   PICO_VIEW_REST,
-  picoPopOutMagnifyMatrix,
-  picoPopOutRotateMatrix,
   picoPopOutSeatMatrix,
   picoSpatialCacheFilename,
   PICO_POP_OUT_DROP_PX,
@@ -53,8 +45,9 @@ describe('picoViewportPopOut', () => {
       720,
     )
     expect(box.top + box.height).toBe(720 + PICO_POP_OUT_DROP_PX)
-    expect(box.left).toBeGreaterThan(320)
-    expect(box.left + box.width).toBeLessThan(1280)
+    expect(box.width).toBeLessThan(960)
+    expect(box.height).toBeGreaterThan(526)
+    expect(box.height).toBeLessThan(600)
   })
 
   it('stores a VRM under a .glb name so the headset loader accepts it', () => {
@@ -64,50 +57,7 @@ describe('picoViewportPopOut', () => {
     expect(picoSpatialCacheFilename('mesh.glb')).toBe('mesh.glb')
   })
 
-  it('orbits on the trigger and pans on the grip, like the 2D viewer', () => {
-    expect(picoPopOutNavMode([])).toBe('orbit')
-    expect(picoPopOutNavMode([{ connected: true, buttons: [{ pressed: true, value: 1 }] }])).toBe('orbit')
-    expect(picoPopOutNavMode([{ connected: true, buttons: [{ pressed: false, value: 0 }, { pressed: true, value: 1 }] }])).toBe('pan')
-    expect(picoPopOutStickCommand([{
-      connected: true,
-      axes: [0, 0, 0.8, 0],
-      buttons: [{ pressed: false, value: 0 }, { pressed: true, value: 1 }],
-    }])?.mode).toBe('pan')
-    expect(picoPopOutStickCommand([{
-      connected: true,
-      axes: [0.8, 0.2, 0, 0],
-      buttons: [{ pressed: false, value: 0 }],
-    }])?.mode).toBe('pan')
-    expect(picoPopOutControllerHand({ id: 'Pico Left' }, 0, 1)).toBe('left')
-    expect(picoPopOutControllerHand({ id: 'generic', index: 0 }, 0, 2)).toBe('right')
-    expect(picoPopOutControllerHand({ id: 'generic', index: 1 }, 1, 2)).toBe('left')
-    const held = (on) => [{ pressed: on, value: on ? 1 : 0 }]
-    expect(picoPopOutTriggerMode([
-      { connected: true, id: 'left', buttons: held(true) },
-      { connected: true, id: 'right', buttons: held(false) },
-    ])).toBe('pan')
-    expect(picoPopOutTriggerMode([
-      { connected: true, id: 'left', buttons: held(false) },
-      { connected: true, id: 'right', buttons: held(true) },
-    ])).toBe('orbit')
-    expect(picoPopOutTriggerMode([
-      { connected: true, id: 'left', buttons: held(true) },
-      { connected: true, id: 'right', buttons: held(true) },
-    ])).toBe('dolly')
-    expect(picoPopOutZoomFromMove(0, 0.1, 0)).toBeGreaterThan(1)
-    expect(picoPopOutNavMode([{ connected: true, buttons: [{ pressed: false, value: 0 }] }])).toBe('orbit')
-    expect(picoPopOutOrbitAngles({ x: 720, y: 0 }, 720).yawDeg).toBeCloseTo(-360, 4)
-    expect(picoPopOutOrbitAngles({ x: 0, y: 360 }, 720).pitchDeg).toBeCloseTo(-180, 4)
-  })
-
-  it('ignores a headset grab when a controller is present and no button is held', () => {
-    expect(picoPopOutControllerGesture([])).toBe(true)
-    expect(picoPopOutControllerGesture([null])).toBe(true)
-    expect(picoPopOutControllerGesture([{ connected: true, buttons: [{ pressed: false, value: 0 }] }])).toBe(false)
-    expect(picoPopOutControllerGesture([{ connected: true, buttons: [{ pressed: true, value: 1 }] }])).toBe(true)
-  })
-
-  it('moves, turns, and pinch-scales from the pose where the gesture began', () => {
+  it('matches the shared model to the 2D camera, including reset', () => {
     if (typeof globalThis.DOMMatrix !== 'function') {
       globalThis.DOMMatrix = class {
         constructor() {
@@ -138,31 +88,20 @@ describe('picoViewportPopOut', () => {
           return next
         }
 
-        scale(x) {
-          const next = new globalThis.DOMMatrix()
-          Object.assign(next, this)
-          next.m11 *= x
-          next.m22 *= x
-          next.m33 *= x
-          return next
-        }
-
-        rotateSelf(x, y) {
-          if (y === 180) {
-            this.m11 = -1
-            this.m33 = -1
-          }
-          if (x) this.rotX = x
-          return this
-        }
-
         multiply(other) {
           const next = new globalThis.DOMMatrix()
           next.m11 = this.m11 * other.m11
+          next.m12 = other.m12
+          next.m13 = other.m13
+          next.m21 = other.m21
+          next.m22 = other.m22
+          next.m23 = other.m23
+          next.m31 = other.m31
+          next.m32 = other.m32
+          next.m33 = other.m33
           next.m41 = this.m41 + other.m41
           next.m42 = this.m42 + other.m42
           next.m43 = this.m43 + other.m43
-          next.rotX = other.rotX
           return next
         }
 
@@ -175,26 +114,67 @@ describe('picoViewportPopOut', () => {
     }
     const seat = picoPopOutSeatMatrix()
     expect(seat.m11).toBeCloseTo(-1, 4)
-    const moved = picoPopOutDragMatrix(seat, { x: 12, y: 0, z: 4 })
-    expect(moved.m41).toBeCloseTo(12, 4)
-    expect(moved.m43).toBeCloseTo(4, 4)
-    expect(moved.m11).toBeCloseTo(-1, 4)
-    const turned = picoPopOutRotateMatrix(seat, { x: 0, y: 0, z: 0, w: 1 })
-    expect(turned.m11).toBeCloseTo(seat.m11, 4)
-    const grown = picoPopOutMagnifyMatrix(new DOMMatrix(), 2)
-    expect(grown.m11).toBeCloseTo(2, 4)
     const matched = picoPopOutMatrixFromViewer(PICO_VIEW_REST)
     expect(matched.m11).toBeCloseTo(-1, 4)
     expect(matched.m41).toBeCloseTo(0, 4)
     const panned = picoPopOutMatrixFromViewer({ ...PICO_VIEW_REST, panX: 1 })
     expect(panned.m41).toBeLessThan(0)
+    const facingBack = picoPopOutMatrixFromViewer({
+      ...PICO_VIEW_REST,
+      azimuth: Math.PI,
+      panX: 1,
+    })
+    expect(facingBack.m41).toBeGreaterThan(0)
     const raised = picoPopOutMatrixFromViewer({ ...PICO_VIEW_REST, panY: PICO_VIEW_REST.panY + 1 })
     expect(raised.m42).toBeGreaterThan(0)
+    // Top view: screen-up pan is in XZ — shared model must still move vertically.
+    const topUp = picoPopOutMatrixFromViewer({
+      ...PICO_VIEW_REST,
+      polar: 0,
+      panZ: PICO_VIEW_REST.panZ - 1,
+    })
+    expect(topUp.m42).toBeGreaterThan(0)
+    const topRight = picoPopOutMatrixFromViewer({
+      ...PICO_VIEW_REST,
+      polar: 0,
+      panX: 1,
+    })
+    expect(topRight.m41).toBeLessThan(0)
+    // Bottom view: screen-up pan is the opposite XZ direction.
+    const bottomUp = picoPopOutMatrixFromViewer({
+      ...PICO_VIEW_REST,
+      polar: Math.PI,
+      panZ: PICO_VIEW_REST.panZ + 1,
+    })
+    expect(bottomUp.m42).toBeGreaterThan(0)
+    expect(picoPopOutScreenPanFromViewer({
+      ...PICO_VIEW_REST,
+      polar: 0,
+      panZ: -1,
+    }).alongUp).toBeCloseTo(1, 4)
     const loadPitch = (Math.PI / 2 - PICO_VIEW_REST.polar) * (180 / Math.PI)
     expect(picoPopOutPitchFromPolar(PICO_VIEW_REST.polar)).toBeCloseTo(loadPitch, 4)
     expect(loadPitch).toBeCloseTo(30.9638, 3)
     expect(picoPopOutYawFromAzimuth(0)).toBe(PICO_POP_OUT_YAW_DEGREES)
-    expect(seat.rotX).toBeCloseTo(loadPitch, 3)
+    // Orbit yaw follows +azimuth at every view so shared-space matches the 2D turn.
+    expect(picoPopOutOrbitYawFromAzimuth(Math.PI / 2, Math.PI / 2)).toBeCloseTo(270, 4)
+    expect(picoPopOutOrbitYawFromAzimuth(Math.PI / 2, 0)).toBeCloseTo(270, 4)
+    expect(picoPopOutOrbitYawFromAzimuth(Math.PI / 2, Math.PI)).toBeCloseTo(270, 4)
+    expect(picoPopOutYawFromAzimuth(Math.PI / 2)).toBeCloseTo(270, 4)
+    const topFacing = picoPopOutRotationMatrix(0, 0)
+    const topTurned = picoPopOutRotationMatrix(Math.PI / 2, 0)
+    expect(topFacing.m22).toBeCloseTo(0, 4)
+    expect(topFacing.m23).toBeCloseTo(-1, 4)
+    expect(topTurned.m12).toBeCloseTo(-1, 4)
+    expect(topTurned.m11).not.toBeCloseTo(topFacing.m11, 4)
+    const bottomFacing = picoPopOutRotationMatrix(0, Math.PI)
+    const bottomTurned = picoPopOutRotationMatrix(Math.PI / 2, Math.PI)
+    expect(bottomFacing.m23).toBeCloseTo(1, 4)
+    expect(bottomTurned.m12).toBeCloseTo(1, 4)
+    expect(bottomTurned.m12).not.toBeCloseTo(bottomFacing.m12, 4)
+    const frontTurned = picoPopOutRotationMatrix(Math.PI / 2, Math.PI / 2)
+    expect(frontTurned.m11).toBeCloseTo(0, 4)
+    expect(frontTurned.m31).toBeCloseTo(1, 4)
     const resetView = {
       azimuth: 0,
       polar: Math.PI / 4,
@@ -207,7 +187,8 @@ describe('picoViewportPopOut', () => {
     expect(picoPopOutIsCameraReset(resetView)).toBe(true)
     expect(picoPopOutIsCameraReset(PICO_VIEW_REST)).toBe(false)
     const seated = picoPopOutMatrixFromViewer(resetView, resetView)
-    expect(seated.rotX).toBeCloseTo(45, 4)
+    expect(seated.m22).toBeCloseTo(Math.SQRT1_2, 4)
+    expect(seated.m23).toBeCloseTo(-Math.SQRT1_2, 4)
     expect(seated.m42).toBeCloseTo(0, 4)
   })
 

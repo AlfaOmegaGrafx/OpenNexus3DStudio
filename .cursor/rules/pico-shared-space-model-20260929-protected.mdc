@@ -6,6 +6,7 @@ alwaysApply: true
 # Pico shared-space model — user-locked (2026-09-29)
 
 **User:** Lock the shared-space 3D model at the last requested working state.
+Re-locked **2026-10-03** after 2D↔shared orbit/pan sync + forward **360** (user: all rotation orientations match; lock everything we worked on).
 
 Unlock only if the user says **`Unlock pico-shared-space-model-20260929`** in this turn.
 
@@ -13,9 +14,9 @@ Unlock only if the user says **`Unlock pico-shared-space-model-20260929`** in th
 
 | Slice | Paths | Invariant |
 |----|----|-----|
-| Pose | `src/library/picoViewportPopOut.js` | Yaw **180**. Feet drop **0**. Forward **432** px. Floor box is 64% of the viewport width and 105% of its height. |
+| Pose | `src/library/picoViewportPopOut.js` | Yaw **180**. Feet drop **0**. Forward **360** px. Floor box is **64%** of the viewport width and **105%** of its height. |
 | Light | `vite.config.js` cache plugin, `PicoViewportPopOut.jsx` | File uploads send `X-Viewport-Light`. The GLB keeps the color texture and uses that texture for emissive strength from the slider (`0.5 *` slider, slider 1 → 0.5). |
-| Navigation | `picoPopOutTriggerMode`, `picoPopOutStickCommand` | Left trigger plus moving the left controller pans. Right trigger plus moving the right controller rotates. Both triggers plus moving either controller zooms. Left stick pans. Right stick orbits. Grip pans. Controller samples use `requestAnimationFrame`. |
+| Navigation | `PicoViewportPopOut.jsx`, `picoViewportPopOut.js` | Controller movement code is deleted. Pan, orbit, and zoom come only from the 2D camera. |
 | 2D / shared sync | `picoPopOutPitchFromPolar`, `picoPopOutYawFromAzimuth`, `picoPopOutMatrixFromViewer`, `picoPopOutIsCameraReset` | Pitch and yaw follow the 2D camera absolutely. Shared-space controls never write the 2D camera. |
 | Viewer | `PicoViewportPopOut.jsx` | `pointerEvents: 'none'`. The listener stays attached and checks the Web App runtime when a model loads. |
 
@@ -26,17 +27,17 @@ OrbitControls `getPolarAngle()` is Three.js `Spherical.phi`, measured from **+Y*
 | 2D camera | Shared model |
 |----|-----|
 | Polar angle `polar` | Pitch degrees = `(π/2 − polar) × 180/π` (`picoPopOutPitchFromPolar`) |
-| Azimuth `azimuth` | Yaw degrees = `180 − azimuth × 180/π` (`picoPopOutYawFromAzimuth`) |
+| Azimuth `azimuth` | Yaw degrees = `180 + azimuth × 180/π` (`picoPopOutYawFromAzimuth`) |
 | Normal camera `(0, 2.5, 2.5)` looking at `(0, 1, 0)` | Pitch **30.9638°** (elevation above the horizon) |
 | Reset camera `(0, 2.5, 2.5)` looking at `(0, 0, 0)` | Pitch **45°**. `picoPopOutIsCameraReset` re-seats pan and distance so the model stays on the floor. |
 
-Do not put a fixed extra pitch on the load pose. Do not treat the load view as a zero so later orbit deltas ignore the camera’s real angle. Pan stays one-way: `dx` negates `panX`, `dy` follows `panY`, `dz` follows distance, each times **280** px per meter.
+Do not put a fixed extra pitch on the load pose. Do not treat the load view as a zero so later orbit deltas ignore the camera’s real angle. Rotation is `Ry(yaw)×Rx(pitch)` via `picoPopOutRotationMatrixFromDegrees` (not `rotateSelf`) so top/bottom view still spins with azimuth. Yaw is `180 + azimuth°` at every polar angle so front, back, top, and bottom orbit match the 2D view. Pan stays one-way via `picoPopOutScreenPanFromViewer`: screen left/right and up/down follow the 2D camera at every polar angle (facing back, top view, and bottom view). `dz` follows distance. Each times **280** px per meter.
 
 ## Do not
 
 - Point the headset at DGX `:8443` or change the locked 1280×720 window
 - Cover the 2D viewport with the model element
-- Require button 0 before a controller drag can orbit
+- Put controller drag, rotate, magnify, trigger, stick, or grip code back on the shared model
 - Drop a `.vrm` load because the native loader wants a `.glb` name
 
 ## Mechanical check

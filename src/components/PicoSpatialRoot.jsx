@@ -2,8 +2,6 @@ import React, { useCallback } from 'react'
 import { SpatialBoot } from '@webspatial/react-sdk'
 import { registerPicoSpatialLabScenes } from '../library/picoLabWindows.js'
 import { applyPicoStartSceneOriginFaceSize } from '../library/picoWebAppRuntime.js'
-import { runPicoVolumeDebugOnSpatialReady } from '../library/picoVolumeDebug.js'
-import PicoVolumeDepthProbe from './PicoVolumeDepthProbe.jsx'
 import PicoViewportPopOut from './PicoViewportPopOut.jsx'
 
 /**
@@ -36,16 +34,10 @@ export default function PicoSpatialRoot({ children }) {
         console.warn('[pico-webapp] Start Scene size restore failed', error?.message || error)
       }
     })
-    void runPicoVolumeDebugOnSpatialReady().catch((error) => {
-      if (typeof console !== 'undefined' && console.warn) {
-        console.warn('[pico-webapp] volume-debug failed', error?.message || error)
-      }
-    })
   }, [])
 
   return (
     <SpatialBoot onReady={onSpatialReady}>
-      <PicoVolumeDepthProbe />
       <PicoViewportPopOut />
       {children}
     </SpatialBoot>

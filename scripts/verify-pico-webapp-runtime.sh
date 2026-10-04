@@ -186,21 +186,27 @@ POP_JS="$ROOT/src/library/picoViewportPopOut.js"
 POP_JSX="$ROOT/src/components/PicoViewportPopOut.jsx"
 if grep -q 'PICO_POP_OUT_YAW_DEGREES = 180' "$POP_JS" \
   && grep -q 'PICO_POP_OUT_DROP_PX = 0' "$POP_JS" \
-  && grep -q 'PICO_POP_OUT_FORWARD_PX = 432' "$POP_JS" \
-  && grep -q "return 'orbit'" "$POP_JS" \
-  && grep -q "return 'pan'" "$POP_JS"; then
-  pass "shared-space model pose and orbit/pan navigation"
+  && grep -q 'PICO_POP_OUT_FORWARD_PX = 360' "$POP_JS" \
+  && grep -q 'PICO_POP_OUT_WIDTH_SCALE = 0.64' "$POP_JS" \
+  && grep -q 'PICO_POP_OUT_HEIGHT_SCALE = 1.05' "$POP_JS" \
+  && ! grep -q 'picoPopOutTriggerMode\|picoPopOutStickCommand\|picoPopOutDragMatrix\|picoPopOutControllerGesture\|getGamepads' "$POP_JS" \
+  && ! grep -q 'picoPopOutTriggerMode\|picoPopOutStickCommand\|picoPopOutDragMatrix\|onSpatialDrag\|getGamepads' "$POP_JSX"; then
+  pass "shared-space pose stays, and controller movement code is gone"
 else
-  fail "shared-space model pose or navigation drifted"
+  fail "shared-space model pose drifted or controller movement code remains"
 fi
 if grep -q "pointerEvents: 'none'" "$POP_JSX" \
   && grep -q 'opennexus-viewport-orbit' "$POP_JSX" \
-  && grep -q 'picoPopOutStickCommand' "$POP_JSX" \
-  && grep -q 'requestAnimationFrame' "$POP_JSX" \
+  && grep -q 'picoPopOutMatrixFromViewer' "$POP_JSX" \
+  && ! grep -q 'onSpatialDrag' "$POP_JSX" \
+  && ! grep -q 'onSpatialRotate' "$POP_JSX" \
+  && ! grep -q 'onSpatialMagnify' "$POP_JSX" \
+  && ! grep -q 'requestAnimationFrame' "$POP_JSX" \
+  && ! grep -q 'getGamepads' "$POP_JSX" \
   && grep -q '_publishViewportOrbit' "$ROOT/src/library/sceneManager.js"; then
-  pass "2D viewer snap is one-way and controller stick can pan"
+  pass "shared-space model follows the 2D camera only"
 else
-  fail "shared-space model must follow 2D orbit and keep pointerEvents none"
+  fail "shared-space model must follow 2D orbit with controller motion disconnected"
 fi
 if grep -q 'function picoPopOutPitchFromPolar' "$POP_JS" \
   && grep -q 'function picoPopOutYawFromAzimuth' "$POP_JS" \
