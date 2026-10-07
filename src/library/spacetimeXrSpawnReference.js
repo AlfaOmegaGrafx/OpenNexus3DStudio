@@ -1,6 +1,9 @@
 /**
- * Default XR spawn — corridor between Eagle Knight and Auto Rig, facing the screen.
- * Matches the reference layout: viewer behind avatar on the center path (not the podium).
+ * Default XR spawn — corridor between Eagle Knight and Auto Rig, facing the stadium.
+ *
+ * Facing vocabulary (USER 2026-10-07): post-negate forward = **stadium**.
+ * The old +X look (lookX≈8 / camX≈−2 before the 180° flip) was **corridor entrance**,
+ * not stadium — do not restore that direction under a “stadium” label.
  */
 import * as THREE from 'three';
 import { SPACETIME_XR_EYE_TO_FLOOR } from './spacetimeXrGroundFollow.js';
@@ -136,10 +139,11 @@ export function isSpacetimeViewInScene(view, fabricBounds = null) {
 }
 
 /**
- * Corridor facing: perpendicular to Eagle Knight ↔ Auto Rig, toward the screen.
- * AABB-center look is 180° wrong on sneeze (mass is behind the screen) — pick the
- * perpendicular that faces *away* from fabric center. If center lies along the
- * landmark axis, keep looking toward center.
+ * Corridor facing: perpendicular to Eagle Knight ↔ Auto Rig, toward the **stadium**.
+ *
+ * USER 2026-10-07: on sneeze, **stadium** is −X from the corridor mid (lookX≈−8);
+ * **corridor entrance** is +X (lookX≈+8). Perp math alone can land on either side
+ * depending on fabric-nodes vs reference-xz — always force stadium (−X).
  * @param {{ x: number, z: number }} mid
  * @param {{ center: THREE.Vector3 }} fabricBounds
  * @param {THREE.Object3D|null|undefined} [fabricRoot]
@@ -164,10 +168,6 @@ export function resolveSpacetimeCorridorSpawnForward(mid, fabricBounds, fabricRo
 
   if (_along.lengthSq() > 1e-6) {
     _along.normalize();
-    // Always face perpendicular to Eagle↔AutoRig (stadium), never along the props.
-    // Left perp first; flip to face away from fabric mass when that signal is clear.
-    // When center lies on the corridor axis (sneeze), use 90° clockwise (= right of
-    // Auto-Rig facing) so the avatar looks at the stadium screen again.
     out.set(_along.z, 0, -_along.x);
     const alongDot = _along.x * _toCenter.x + _along.z * _toCenter.z;
     const perpDot = out.x * _toCenter.x + out.z * _toCenter.z;
@@ -176,17 +176,22 @@ export function resolveSpacetimeCorridorSpawnForward(mid, fabricBounds, fabricRo
     } else {
       out.set(-_along.z, 0, _along.x);
     }
-    return out.normalize();
+    out.normalize();
+    // Stadium = −X; +X is corridor entrance (keep fabric-nodes + reference-xz matched).
+    if (out.x > 0) out.negate();
+    return out;
   }
 
   if (_toCenter.lengthSq() > 1e-6) {
-    return out.copy(_toCenter).normalize();
+    out.copy(_toCenter).normalize();
+    if (out.x > 0) out.negate();
+    return out;
   }
-  return out.set(0, 0, 1);
+  return out.set(-1, 0, 0);
 }
 
 /**
- * Corridor spawn between Eagle Knight + Auto Rig, facing the screen / podium.
+ * Corridor spawn between Eagle Knight + Auto Rig, facing the stadium.
  * @param {{ center: THREE.Vector3, size?: THREE.Vector3, min: THREE.Vector3, max: THREE.Vector3 }|null|undefined} fabricBounds
  * @param {number} [eyeToFloor=SPACETIME_XR_EYE_TO_FLOOR]
  * @param {THREE.Object3D|null|undefined} [fabricRoot]
@@ -302,7 +307,7 @@ export function resolveSpacetimeXrEnterView(
 }
 
 /**
- * Place walker between Eagle Knight and Auto Rig, facing the stadium screen.
+ * Place walker between Eagle Knight and Auto Rig, facing the stadium.
  * @param {THREE.Group} playerRoot
  * @param {THREE.Camera} camera
  * @param {{ center: THREE.Vector3, min: THREE.Vector3, max: THREE.Vector3, size?: THREE.Vector3 }|null|undefined} fabricBounds
@@ -324,7 +329,7 @@ export function applySpacetimeDefaultAvatarSpawn(
   snapSpacetimeWalkerToWalkSurface(playerRoot, camera, fabricBounds);
   playerRoot.updateMatrixWorld(true);
 
-  console.info('[spacetime-xr] avatar placed at corridor spawn (Eagle Knight / Auto Rig)', {
+  console.info('[spacetime-xr] avatar placed at corridor spawn facing stadium', {
     x: spawn.avatarFoot.x,
     z: spawn.avatarFoot.z,
     lookX: spawn.spawnFocus.x,

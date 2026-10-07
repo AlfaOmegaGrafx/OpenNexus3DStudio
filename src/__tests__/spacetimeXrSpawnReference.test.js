@@ -19,18 +19,18 @@ const FABRIC_BOUNDS = {
 };
 
 describe('spacetimeXrSpawnReference', () => {
-  it('builds corridor spawn between Eagle Knight and Auto Rig facing stadium (⊥ corridor)', () => {
+  it('builds corridor spawn facing stadium (−X; not corridor entrance +X)', () => {
     const spawn = buildSpacetimeDefaultSpawnView(FABRIC_BOUNDS);
     expect(spawn).not.toBeNull();
     const mid = resolveSpacetimeLandmarkMidpointXZ();
     expect(spawn.avatarFoot.x).toBeCloseTo(mid.x, 2);
     expect(spawn.avatarFoot.z).toBeCloseTo(mid.z, 2);
-    // Center lies on Eagle↔AutoRig axis → face 90° right of corridor (stadium), not Auto Rig.
+    // Stadium = look −X, camera behind on +X (same for fabric-nodes + reference-xz).
     expect(spawn.target.x).toBeLessThan(spawn.avatarFoot.x);
     expect(spawn.position.x).toBeGreaterThan(spawn.avatarFoot.x);
   });
 
-  it('faces away from fabric AABB mass when the stadium mass is beside the corridor', () => {
+  it('stadium facing stays −X when AABB mass is beside the corridor', () => {
     const sideBounds = {
       center: new THREE.Vector3(-40, 1, -0.15),
       size: new THREE.Vector3(80, 4, 40),
@@ -39,9 +39,9 @@ describe('spacetimeXrSpawnReference', () => {
     };
     const spawn = buildSpacetimeDefaultSpawnView(sideBounds);
     const mid = resolveSpacetimeLandmarkMidpointXZ();
-    // Mass at −X → face +X (perp to Eagle↔AutoRig), camera behind on −X.
-    expect(spawn.position.x).toBeLessThan(mid.x);
-    expect(spawn.target.x).toBeGreaterThan(mid.x);
+    // Stadium −X, camera on +X (corridor entrance was the +X look).
+    expect(spawn.position.x).toBeGreaterThan(mid.x);
+    expect(spawn.target.x).toBeLessThan(mid.x);
   });
 
   it('keeps desktop orbit view when entering XR from podium orbit', () => {

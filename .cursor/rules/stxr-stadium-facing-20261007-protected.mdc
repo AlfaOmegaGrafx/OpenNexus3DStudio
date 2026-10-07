@@ -1,0 +1,45 @@
+---
+description: HARD — Space-Time XR corridor spawn faces stadium (−X)
+alwaysApply: true
+---
+
+# Space-Time XR stadium facing — user-locked (2026-10-07)
+
+**User:** Lock the orientation fix for Space-Time XR (corridor spawn walker faces the stadium).
+
+Unlock only if the user says **`Unlock stxr-stadium-facing-20261007`** in this turn.
+
+## Facing vocabulary (USER 2026-10-07)
+
+| Term | Direction on sneeze corridor | Live RemoteLog |
+|------|------------------------------|----------------|
+| **Stadium** (correct) | −X from corridor mid | `lookX≈−8`, camera behind on +X |
+| **Corridor entrance** (wrong) | +X from corridor mid | old `lookX≈+8` / `camX≈−2` |
+
+Do **not** call the old +X look “stadium.”
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Corridor forward | `src/library/spacetimeXrSpawnReference.js` `resolveSpacetimeCorridorSpawnForward` | After perp math, **force stadium (−X)**: `if (out.x > 0) out.negate()` (reference-xz and fabric-nodes both). |
+| Default spawn | `buildSpacetimeDefaultSpawnView` / `applySpacetimeDefaultAvatarSpawn` | Walker + camera matched facing **stadium**. |
+| Tests | `src/__tests__/spacetimeXrSpawnReference.test.js` | Expect look −X / camera +X (stadium), not corridor entrance. |
+
+## Do not
+
+- Restore always-`negate()` or +X “stadium” labels that mean corridor entrance
+- Flip spawn forward back toward +X without Unlock + user OK this turn
+- Drive-by edit these paths while locked
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-stxr-stadium-facing.sh
+```
+
+## Related
+
+- Claim id: `lock-stxr-stadium-facing-20261007`
+- Mirror: `~/.cursor/rules/stxr-stadium-facing-20261007-protected.mdc`
+- `user-lock-do-not-touch.mdc`
