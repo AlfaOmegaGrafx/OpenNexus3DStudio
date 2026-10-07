@@ -6,7 +6,10 @@ alwaysApply: true
 # Pico shared-space model — user-locked (2026-09-29)
 
 **User:** Lock the shared-space 3D model at the last requested working state.
-Re-locked **2026-10-03** after 2D↔shared orbit/pan sync + forward **360** (user: all rotation orientations match; lock everything we worked on).
+Re-locked **2026-10-03** after 2D↔shared orbit/pan sync + forward **360**.
+Re-locked **2026-10-04** after idle motion + ground cue + richer lighting (items 1/2/4).
+Re-locked **2026-10-04** again: ground removed; lighting restored as **strong key** emissive (0.9× slider; dark solids skipped).
+**USER-LOCKED 2026-10-06** — confirm goodstate; do not drive-by edit.
 
 Unlock only if the user says **`Unlock pico-shared-space-model-20260929`** in this turn.
 
@@ -15,7 +18,10 @@ Unlock only if the user says **`Unlock pico-shared-space-model-20260929`** in th
 | Slice | Paths | Invariant |
 |----|----|-----|
 | Pose | `src/library/picoViewportPopOut.js` | Yaw **180**. Feet drop **0**. Forward **360** px. Floor box is **64%** of the viewport width and **105%** of its height. |
-| Light | `vite.config.js` cache plugin, `PicoViewportPopOut.jsx` | File uploads send `X-Viewport-Light`. The GLB keeps the color texture and uses that texture for emissive strength from the slider (`0.5 *` slider, slider 1 → 0.5). |
+| Light | `vite.config.js` cache plugin, `PicoViewportPopOut.jsx` | Uploads **and job downloads** bake through `/__pico_spatial_model` with `X-Viewport-Light`. **Strong** key emissive (`0.9 *` slider). **No** ambient fill and **no** CSS brightness boost. Dark solid materials (`picoSpatialIsDarkBaseColor`) get **no** emissive. Light slider re-bakes Shared Space. |
+| Untethered model | `picoViewportPopOut.js`, `vite.config.js`, Surface `pico-model-forward.js` | Formal LAN app (`192.168.1.32`) loads models from `http://192.168.1.32:7842` (forwarder binds `0.0.0.0`). Loopback `127.0.0.1:7842` stays for USB/wireless-adb reverse. |
+| Idle motion | `picoViewportPopOut.js`, `PicoViewportPopOut.jsx` | `<Model autoPlay loop>` for embedded clips only. **No** transform Y-bob (looked like hovering). |
+| Ground cue | `PicoViewportPopOut.jsx` | **Removed** — no ground Model / disc under the avatar. |
 | Navigation | `PicoViewportPopOut.jsx`, `picoViewportPopOut.js` | Controller movement code is deleted. Pan, orbit, and zoom come only from the 2D camera. |
 | 2D / shared sync | `picoPopOutPitchFromPolar`, `picoPopOutYawFromAzimuth`, `picoPopOutMatrixFromViewer`, `picoPopOutIsCameraReset` | Pitch and yaw follow the 2D camera absolutely. Shared-space controls never write the 2D camera. |
 | Viewer | `PicoViewportPopOut.jsx` | `pointerEvents: 'none'`. The listener stays attached and checks the Web App runtime when a model loads. |
@@ -31,7 +37,15 @@ OrbitControls `getPolarAngle()` is Three.js `Spherical.phi`, measured from **+Y*
 | Normal camera `(0, 2.5, 2.5)` looking at `(0, 1, 0)` | Pitch **30.9638°** (elevation above the horizon) |
 | Reset camera `(0, 2.5, 2.5)` looking at `(0, 0, 0)` | Pitch **45°**. `picoPopOutIsCameraReset` re-seats pan and distance so the model stays on the floor. |
 
-Do not put a fixed extra pitch on the load pose. Do not treat the load view as a zero so later orbit deltas ignore the camera’s real angle. Rotation is `Ry(yaw)×Rx(pitch)` via `picoPopOutRotationMatrixFromDegrees` (not `rotateSelf`) so top/bottom view still spins with azimuth. Yaw is `180 + azimuth°` at every polar angle so front, back, top, and bottom orbit match the 2D view. Pan stays one-way via `picoPopOutScreenPanFromViewer`: screen left/right and up/down follow the 2D camera at every polar angle (facing back, top view, and bottom view). `dz` follows distance. Each times **280** px per meter.
+Do not put a fixed extra pitch on the load pose. Do not treat the load view as a zero so later orbit deltas ignore the camera’s real angle. Rotation is `Ry(yaw)×Rx(pitch)` via `picoPopOutRotationMatrixFromDegrees` (not `rotateSelf`) so top/bottom view still spins with azimuth. Yaw is `180 + azimuth°` at every polar angle so front, back, top, and bottom orbit match the 2D view. Pan stays one-way via `picoPopOutScreenPanFromViewer`: screen left/right and up/down follow the 2D camera at every polar angle (facing back, top view, and bottom view). `dz` follows distance. Each times **280** px per meter. Pitch = `(π/2 − polar) × 180/π`. Yaw = `180 + azimuth × 180/π`. Normal camera pitch **30.9638°**. Reset camera `(0, 2.5, 2.5)` at `(0, 0, 0)` pitch **45°**, and reset re-seats pan and distance on the floor. No fixed extra load pitch. Left and right follow the 2D camera on screen when the avatar faces backward. Top and bottom view pan and orbit rotation follow too.
+
+## One-way view
+
+2D orbit, pan, and zoom snap the shared-space model. Shared-space controls never move the 2D camera.
+
+## Viewer
+
+`pointerEvents: none`. Listener stays attached.
 
 ## Do not
 
@@ -39,6 +53,8 @@ Do not put a fixed extra pitch on the load pose. Do not treat the load view as a
 - Cover the 2D viewport with the model element
 - Put controller drag, rotate, magnify, trigger, stick, or grip code back on the shared model
 - Drop a `.vrm` load because the native loader wants a `.glb` name
+- Re-add hover bob or ground disc without Unlock
+- Drop strong key emissive / `X-Viewport-Light` / dark-solid skip without Unlock
 
 ## Mechanical check
 

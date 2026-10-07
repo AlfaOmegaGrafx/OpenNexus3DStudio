@@ -82,12 +82,136 @@ function preferLanDevUrlPlugin() {
 }
 
 // https://vitejs.dev/config/
-/** Headset native 3D loader can only fetch http://127.0.0.1. Cache local VRM/GLB here. */
+/** Strong key emissive (slider 1 → 0.9). No ambient — that whitened dark features. */
+function picoSpatialEmissiveFactor(lightUi = 1) {
+  const ui = Math.min(2, Math.max(0, Number(lightUi) || 0))
+  const key = 0.9 * ui
+  return [key, key, key]
+}
+
+function picoSpatialIsDarkBaseColor(baseColorFactor) {
+  if (!Array.isArray(baseColorFactor) || baseColorFactor.length < 3) return false
+  const r = Number(baseColorFactor[0]) || 0
+  const g = Number(baseColorFactor[1]) || 0
+  const b = Number(baseColorFactor[2]) || 0
+  return (r + g + b) / 3 < 0.12
+}
+
+/**
+ * Opaque circular ground disc (not a transparent square quad).
+ * Kept for cache compatibility; Shared Space no longer mounts it.
+ */
+function ensurePicoGroundDiscGlb(cacheDir) {
+  const dest = path.join(cacheDir, 'pico-ground-disc-v2.glb')
+  const segments = 48
+  // Center + rim vertices in XZ (Y-up).
+  const positions = new Float32Array((segments + 1) * 3)
+  positions[0] = 0
+  positions[1] = 0
+  positions[2] = 0
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2
+    const o = (i + 1) * 3
+    positions[o] = Math.cos(a) * 0.5
+    positions[o + 1] = 0
+    positions[o + 2] = Math.sin(a) * 0.5
+  }
+  const indices = new Uint16Array(segments * 3)
+  for (let i = 0; i < segments; i++) {
+    const o = i * 3
+    indices[o] = 0
+    indices[o + 1] = i + 1
+    indices[o + 2] = i + 2 > segments ? 1 : i + 2
+  }
+  const bin = Buffer.alloc(positions.byteLength + indices.byteLength)
+  Buffer.from(positions.buffer, positions.byteOffset, positions.byteLength).copy(bin, 0)
+  Buffer.from(indices.buffer, indices.byteOffset, indices.byteLength).copy(bin, positions.byteLength)
+  const json = {
+    asset: { version: '2.0', generator: 'opennexus-pico-ground-v2' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: 'pico-ground-disc' }],
+    meshes: [
+      {
+        primitives: [
+          {
+            attributes: { POSITION: 0 },
+            indices: 1,
+            material: 0,
+          },
+        ],
+      },
+    ],
+    materials: [
+      {
+        name: 'ground-shadow',
+        pbrMetallicRoughness: {
+          // Opaque dark contact shadow — not glass/BLEND.
+          baseColorFactor: [0.07, 0.07, 0.08, 1],
+          metallicFactor: 0,
+          roughnessFactor: 1,
+        },
+        alphaMode: 'OPAQUE',
+        doubleSided: true,
+      },
+    ],
+    accessors: [
+      {
+        bufferView: 0,
+        componentType: 5126,
+        count: segments + 1,
+        type: 'VEC3',
+        max: [0.5, 0, 0.5],
+        min: [-0.5, 0, -0.5],
+      },
+      {
+        bufferView: 1,
+        componentType: 5123,
+        count: indices.length,
+        type: 'SCALAR',
+      },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength, target: 34962 },
+      {
+        buffer: 0,
+        byteOffset: positions.byteLength,
+        byteLength: indices.byteLength,
+        target: 34963,
+      },
+    ],
+    buffers: [{ byteLength: bin.length }],
+  }
+  let jsonBuf = Buffer.from(JSON.stringify(json))
+  const pad = (4 - (jsonBuf.length % 4)) % 4
+  if (pad) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(pad, 0x20)])
+  const binPad = (4 - (bin.length % 4)) % 4
+  const binChunk = binPad ? Buffer.concat([bin, Buffer.alloc(binPad, 0)]) : bin
+  const outLen = 12 + 8 + jsonBuf.length + 8 + binChunk.length
+  const out = Buffer.alloc(outLen)
+  out.writeUInt32LE(0x46546c67, 0)
+  out.writeUInt32LE(2, 4)
+  out.writeUInt32LE(outLen, 8)
+  out.writeUInt32LE(jsonBuf.length, 12)
+  out.writeUInt32LE(0x4e4f534a, 16)
+  jsonBuf.copy(out, 20)
+  const binOff = 20 + jsonBuf.length
+  out.writeUInt32LE(binChunk.length, binOff)
+  out.writeUInt32LE(0x004e4942, binOff + 4)
+  binChunk.copy(out, binOff + 8)
+  fs.mkdirSync(cacheDir, { recursive: true })
+  fs.writeFileSync(dest, out)
+  return dest
+}
+
+/** Headset native 3D loader can only fetch plain http. Cache local VRM/GLB here. */
 function picoSpatialModelCachePlugin() {
   return {
     name: 'pico-spatial-model-cache',
     configureServer(server) {
       const cacheDir = path.join(os.tmpdir(), 'pico-model-cache')
+      fs.mkdirSync(cacheDir, { recursive: true })
+      ensurePicoGroundDiscGlb(cacheDir)
       server.middlewares.use('/__pico_spatial_model', (req, res, next) => {
         if (req.method !== 'POST') return next()
         const rawName = String(req.headers['x-filename'] || 'model.glb')
@@ -115,16 +239,34 @@ function picoSpatialModelCachePlugin() {
             if (saved.length >= 20 && saved.readUInt32LE(0) === 0x46546c67) {
               const jsonLen = saved.readUInt32LE(12)
               const json = JSON.parse(saved.slice(20, 20 + jsonLen).toString('utf8'))
+              const lightUi = Math.min(2, Math.max(0, Number(req.headers['x-viewport-light']) || 1))
+              const emissive = picoSpatialEmissiveFactor(lightUi)
               for (const mat of json.materials || []) {
-                const pbr = mat.pbrMetallicRoughness || (mat.pbrMetallicRoughness = {})
-                pbr.metallicFactor = 0
-                if (typeof pbr.roughnessFactor !== 'number') pbr.roughnessFactor = 0.7
-                const emit = Array.isArray(mat.emissiveFactor) ? mat.emissiveFactor : [0, 0, 0]
-                mat.emissiveFactor = [
-                  Math.min(1, emit[0] + 0.55),
-                  Math.min(1, emit[1] + 0.55),
-                  Math.min(1, emit[2] + 0.55),
-                ]
+                if (!mat || typeof mat !== 'object') continue
+                const pbr = mat.pbrMetallicRoughness
+                const colorTex = pbr?.baseColorTexture
+                if (pbr) {
+                  pbr.metallicFactor = 0
+                  pbr.roughnessFactor = 1
+                }
+                // Dark solid materials (eyelashes, brows) — never emissive-wash to white.
+                if (picoSpatialIsDarkBaseColor(pbr?.baseColorFactor) && !colorTex) {
+                  delete mat.emissiveFactor
+                  delete mat.emissiveTexture
+                  continue
+                }
+                if (colorTex && Number.isInteger(colorTex.index)) {
+                  mat.emissiveTexture = { index: colorTex.index }
+                  if (Number.isInteger(colorTex.texCoord)) mat.emissiveTexture.texCoord = colorTex.texCoord
+                  mat.emissiveFactor = emissive
+                } else if (pbr?.baseColorFactor) {
+                  // Mild key only — keep authored dark colors dark.
+                  mat.emissiveFactor = emissive.map((c) => c * 0.35)
+                  delete mat.emissiveTexture
+                } else {
+                  mat.emissiveFactor = emissive.map((c) => c * 0.35)
+                  delete mat.emissiveTexture
+                }
               }
               let jsonBuf = Buffer.from(JSON.stringify(json))
               const pad = (4 - (jsonBuf.length % 4)) % 4
@@ -145,7 +287,11 @@ function picoSpatialModelCachePlugin() {
             /* keep the original bytes if brightening fails */
           }
           res.setHeader('content-type', 'application/json')
-          res.end(JSON.stringify({ url: `http://127.0.0.1:7842/pico-cache/${id}` }))
+          // Formal LAN Web App (Host 192.168.1.32) must not use USB loopback — walk untethered.
+          const reqHost = String(req.headers.host || '').split(':')[0]
+          const modelOrigin =
+            reqHost === '192.168.1.32' ? 'http://192.168.1.32:7842' : 'http://127.0.0.1:7842'
+          res.end(JSON.stringify({ url: `${modelOrigin}/pico-cache/${id}` }))
         })
         req.pipe(out)
       })
@@ -994,6 +1140,19 @@ function personaplexSurfaceProxyPlugin() {
     name: 'personaplex-surface-proxy',
     async configureServer() {
       if (!isCompanionSurfaceHost()) return
+
+      // Opt-in only — default OFF so `npm run dev` does not pull PersonaPlex/moshi online.
+      // Set PERSONAPLEX_PROXY_AUTO=1 when Companion Live Speech needs the WSS proxy.
+      const auto =
+        process.env.PERSONAPLEX_PROXY_AUTO === '1' ||
+        process.env.PERSONAPLEX_PROXY_AUTO === 'true'
+      if (!auto) {
+        console.log(
+          '[vite] PersonaPlex WSS proxy auto-start skipped (set PERSONAPLEX_PROXY_AUTO=1 to enable)',
+        )
+        return
+      }
+
       const port = Number(process.env.PERSONAPLEX_PROXY_PORT || 8455)
       if (await isPortListeningOnLan(port)) {
         console.log(`[vite] PersonaPlex WSS proxy already listening on LAN :${port}`)

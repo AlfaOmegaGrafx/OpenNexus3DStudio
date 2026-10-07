@@ -208,6 +208,16 @@ if grep -q "pointerEvents: 'none'" "$POP_JSX" \
 else
   fail "shared-space model must follow 2D orbit with controller motion disconnected"
 fi
+if grep -q 'autoPlay' "$POP_JSX" \
+  && ! grep -q 'startPicoPopOutIdleLoop' "$POP_JSX" \
+  && ! grep -q 'picoPopOutGroundModelUrl\|picoPopOutGroundBox\|groundRef\|pico-ground-disc' "$POP_JSX" \
+  && grep -q 'PICO_POP_OUT_IDLE_AMPLITUDE_PX = 0' "$POP_JS" \
+  && grep -q 'picoSpatialIsDarkBaseColor' "$ROOT/vite.config.js" \
+  && grep -q '0.9 \* ui' "$ROOT/vite.config.js"; then
+  pass "shared-space: no hover bob, no ground disc, strong dark-safe lighting"
+else
+  fail "shared-space enhance invariants drifted (idle/ground/light)"
+fi
 if grep -q 'function picoPopOutPitchFromPolar' "$POP_JS" \
   && grep -q 'function picoPopOutYawFromAzimuth' "$POP_JS" \
   && grep -q 'function picoPopOutIsCameraReset' "$POP_JS" \
@@ -219,8 +229,10 @@ if grep -q 'function picoPopOutPitchFromPolar' "$POP_JS" \
 else
   fail "2D viewport and shared-space rotation sync drifted"
 fi
-if grep -q 'emissiveTexture' "$ROOT/vite.config.js" && grep -q 'X-Viewport-Light' "$POP_JSX"; then
-  pass "shared-space model lighting follows the Light slider"
+if grep -qE 'mat\.emissiveTexture\s*=' "$ROOT/vite.config.js" \
+  && grep -q 'X-Viewport-Light' "$POP_JSX" \
+  && grep -q '0.9 \* ui' "$ROOT/src/library/picoViewportPopOut.js"; then
+  pass "shared-space model lighting follows the Light slider (strong key)"
 else
   fail "shared-space lighting bake or Light slider header missing"
 fi

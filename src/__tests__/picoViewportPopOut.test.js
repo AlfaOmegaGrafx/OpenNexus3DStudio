@@ -3,10 +3,20 @@ import {
   isPicoSpatialModelName,
   nativePicoModelUrlFromAssetUrl,
   nativePicoModelUrlFromJobId,
+  resolvePicoNativeModelOrigin,
+  PICO_NATIVE_MODEL_ORIGIN_LAN,
+  PICO_NATIVE_MODEL_ORIGIN_LOOPBACK,
+  picoPopOutCssBrightness,
+  picoPopOutEmissiveFactor,
   picoPopOutEmissiveGain,
   picoPopOutFloorBox,
+  picoPopOutGroundBox,
+  picoPopOutGroundModelUrl,
+  picoPopOutIdleLiftPx,
   picoPopOutIsCameraReset,
+  picoPopOutIsDarkBaseColor,
   picoPopOutMatrixFromViewer,
+  picoPopOutMatrixWithIdle,
   picoPopOutRotationMatrix,
   picoPopOutScreenPanFromViewer,
   picoPopOutOrbitYawFromAzimuth,
@@ -16,6 +26,8 @@ import {
   picoPopOutSeatMatrix,
   picoSpatialCacheFilename,
   PICO_POP_OUT_DROP_PX,
+  PICO_POP_OUT_GROUND_CACHE_NAME,
+  PICO_POP_OUT_IDLE_AMPLITUDE_PX,
   PICO_POP_OUT_YAW_DEGREES,
 } from '../library/picoViewportPopOut.js'
 
@@ -25,6 +37,14 @@ describe('picoViewportPopOut', () => {
   it('builds a loopback http download URL for a task job id', () => {
     expect(nativePicoModelUrlFromJobId(JOB)).toBe(
       `http://127.0.0.1:7842/api/v1/system/jobs/${JOB}/download`,
+    )
+  })
+
+  it('uses Surface LAN model origin for the Formal Wi-Fi Web App', () => {
+    expect(resolvePicoNativeModelOrigin('192.168.1.32')).toBe(PICO_NATIVE_MODEL_ORIGIN_LAN)
+    expect(resolvePicoNativeModelOrigin('127.0.0.1')).toBe(PICO_NATIVE_MODEL_ORIGIN_LOOPBACK)
+    expect(nativePicoModelUrlFromJobId(JOB, '192.168.1.32')).toBe(
+      `http://192.168.1.32:7842/api/v1/system/jobs/${JOB}/download`,
     )
   })
 
@@ -193,9 +213,35 @@ describe('picoViewportPopOut', () => {
   })
 
   it('scales shared-space color strength from the Light slider', () => {
-    expect(picoPopOutEmissiveGain(1)).toBe(0.5)
-    expect(picoPopOutEmissiveGain(2)).toBe(1)
+    expect(picoPopOutEmissiveGain(1)).toBeCloseTo(0.9, 5)
+    expect(picoPopOutEmissiveGain(2)).toBeCloseTo(1.8, 5)
     expect(picoPopOutEmissiveGain(0)).toBe(0)
+  })
+
+  it('uses strong key-only emissive and never CSS-brightens dark detail', () => {
+    expect(picoPopOutEmissiveFactor(1)).toEqual([0.9, 0.9, 0.9])
+    expect(picoPopOutEmissiveFactor(0)).toEqual([0, 0, 0])
+    expect(picoPopOutCssBrightness(0)).toBe(1)
+    expect(picoPopOutCssBrightness(2)).toBe(1)
+    expect(picoPopOutIsDarkBaseColor([0, 0, 0, 1])).toBe(true)
+    expect(picoPopOutIsDarkBaseColor([0.8, 0.7, 0.6, 1])).toBe(false)
+  })
+
+  it('does not bob the avatar (hover idle removed)', () => {
+    expect(PICO_POP_OUT_IDLE_AMPLITUDE_PX).toBe(0)
+    expect(picoPopOutIdleLiftPx(800)).toBe(0)
+    const base = picoPopOutSeatMatrix()
+    expect(picoPopOutMatrixWithIdle(base, 800)).toBe(base)
+  })
+
+  it('keeps ground helpers unused (ground cue removed from Shared Space)', () => {
+    const model = picoPopOutFloorBox(
+      { left: 320, top: 194, width: 960, height: 526, bottom: 720 },
+      1280,
+      720,
+    )
+    expect(picoPopOutGroundBox(model).width).toBe(picoPopOutGroundBox(model).height)
+    expect(picoPopOutGroundModelUrl('192.168.1.32')).toContain(PICO_POP_OUT_GROUND_CACHE_NAME)
   })
 
   it('accepts glb, gltf, and vrm names', () => {

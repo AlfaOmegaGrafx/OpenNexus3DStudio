@@ -1,27 +1,47 @@
 /**
- * Native WebSpatial Model loader on Pico only fetches plain http on 127.0.0.1
- * (self-signed https and blob: both fail in SpatializedStatic3DView).
- * Task meshes stay on the DGX API; the headset reaches them via adb reverse :7842.
+ * Native WebSpatial Model loader needs plain http (self-signed https and blob fail).
+ * Loopback works with adb reverse; Surface LAN works for the Formal Wi‑Fi Web App
+ * so the shared-space avatar loads without a USB cable.
  */
 
 const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export const PICO_NATIVE_MODEL_ORIGIN = 'http://127.0.0.1:7842'
+/** USB / wireless-adb reverse path. */
+export const PICO_NATIVE_MODEL_ORIGIN_LOOPBACK = 'http://127.0.0.1:7842'
+
+/** Formal LAN Web App path (Surface Wi‑Fi; no USB). */
+export const PICO_NATIVE_MODEL_ORIGIN_LAN = 'http://192.168.1.32:7842'
+
+/** @deprecated use resolvePicoNativeModelOrigin() — kept for older call sites/tests */
+export const PICO_NATIVE_MODEL_ORIGIN = PICO_NATIVE_MODEL_ORIGIN_LOOPBACK
 
 const JOB_IN_URL = /\/api\/v1\/system\/jobs\/([0-9a-f-]{36})\/download/i
 
-/** Build the loopback download URL the native 3D loader can fetch, or null. */
-export function nativePicoModelUrlFromJobId(jobId) {
-  const id = String(jobId || '').trim()
-  if (!JOB_ID.test(id)) return null
-  return `${PICO_NATIVE_MODEL_ORIGIN}/api/v1/system/jobs/${id}/download`
+/**
+ * Prefer Surface LAN when the Web App itself loaded from Surface Wi‑Fi.
+ * @param {{hostname?: string}|string|null|undefined} [locationOrHostname]
+ */
+export function resolvePicoNativeModelOrigin(locationOrHostname) {
+  const host =
+    typeof locationOrHostname === 'string'
+      ? locationOrHostname
+      : String(locationOrHostname?.hostname || (typeof location !== 'undefined' ? location.hostname : '') || '')
+  if (host === '192.168.1.32') return PICO_NATIVE_MODEL_ORIGIN_LAN
+  return PICO_NATIVE_MODEL_ORIGIN_LOOPBACK
 }
 
-/** Rewrite a Vite/proxy job download URL into the loopback URL, or null. */
-export function nativePicoModelUrlFromAssetUrl(url) {
+/** Build the plain-http download URL the native 3D loader can fetch, or null. */
+export function nativePicoModelUrlFromJobId(jobId, locationOrHostname) {
+  const id = String(jobId || '').trim()
+  if (!JOB_ID.test(id)) return null
+  return `${resolvePicoNativeModelOrigin(locationOrHostname)}/api/v1/system/jobs/${id}/download`
+}
+
+/** Rewrite a Vite/proxy job download URL into the native Model URL, or null. */
+export function nativePicoModelUrlFromAssetUrl(url, locationOrHostname) {
   const match = String(url || '').match(JOB_IN_URL)
   if (!match) return null
-  return nativePicoModelUrlFromJobId(match[1])
+  return nativePicoModelUrlFromJobId(match[1], locationOrHostname)
 }
 
 export function isPicoSpatialModelName(name) {
@@ -81,6 +101,18 @@ export const PICO_POP_OUT_HEIGHT_SCALE = 1.05
 export const PICO_POP_OUT_FORWARD_PX = 360
 
 export const PICO_POP_OUT_BRIGHTNESS = 1
+
+/**
+ * Idle bob removed — Y-lift read as hovering. Real idle = embedded glTF clips
+ * via Model autoPlay/loop only (no transform animation).
+ */
+export const PICO_POP_OUT_IDLE_AMPLITUDE_PX = 0
+export const PICO_POP_OUT_IDLE_PERIOD_MS = 3200
+
+/** Ground contact disc: square CSS box so a circular mesh is not stretched. */
+export const PICO_POP_OUT_GROUND_SIZE_SCALE = 0.55
+/** Native Model URL path served by Vite / Surface forwarder as plain http. */
+export const PICO_POP_OUT_GROUND_CACHE_NAME = 'pico-ground-disc-v2.glb'
 
 /** Default desktop camera (0, 2.5, 2.5) looking at (0, 1, 0). */
 export const PICO_VIEW_REST = {
@@ -222,10 +254,82 @@ export function picoPopOutIsCameraReset(view) {
     && Math.abs(azimuth) < 0.08
 }
 
-/** Light slider 0–2 → color-texture strength on the shared-space model (slider 1 → 0.5). */
+/** Light slider 0–2 → strong key emissive (slider 1 → 0.9). */
 export function picoPopOutEmissiveGain(lightUi = 1) {
   const ui = Math.min(2, Math.max(0, Number(lightUi) || 0))
-  return 0.5 * ui
+  return 0.9 * ui
+}
+
+/**
+ * Strong key-only emissive for the bake (slider 1 → 0.9). No ambient fill —
+ * ambient + CSS brightness whitened dark features (eyelashes).
+ * @param {number} [lightUi]
+ * @returns {[number, number, number]}
+ */
+export function picoPopOutEmissiveFactor(lightUi = 1) {
+  const key = picoPopOutEmissiveGain(lightUi)
+  return [key, key, key]
+}
+
+/** Keep CSS brightness at 1 — filter brightness lifts black detail to grey/white. */
+export function picoPopOutCssBrightness(_lightUi = 1) {
+  return PICO_POP_OUT_BRIGHTNESS
+}
+
+/** True when a solid baseColor is dark enough that emissive would wash it out. */
+export function picoPopOutIsDarkBaseColor(baseColorFactor) {
+  if (!Array.isArray(baseColorFactor) || baseColorFactor.length < 3) return false
+  const r = Number(baseColorFactor[0]) || 0
+  const g = Number(baseColorFactor[1]) || 0
+  const b = Number(baseColorFactor[2]) || 0
+  return (r + g + b) / 3 < 0.12
+}
+
+/** Idle bob offset in CSS px at time `tMs`. */
+export function picoPopOutIdleLiftPx(tMs = 0) {
+  const t = Number(tMs) || 0
+  const phase = (t / PICO_POP_OUT_IDLE_PERIOD_MS) * Math.PI * 2
+  return Math.sin(phase) * PICO_POP_OUT_IDLE_AMPLITUDE_PX
+}
+
+/**
+ * Compose viewer pose with standing idle (Y bob only — does not fight orbit sync).
+ * @param {DOMMatrix} matrix
+ * @param {number} [tMs]
+ */
+export function picoPopOutMatrixWithIdle(matrix, tMs = 0) {
+  const lift = picoPopOutIdleLiftPx(tMs)
+  if (!matrix || !lift) return matrix
+  return new DOMMatrix().translate(0, lift, 0).multiply(matrix)
+}
+
+/**
+ * Square floor box for the circular ground disc (equal width/height → round shadow).
+ * @param {{left:number,top:number,width:number,height:number}|null} modelBox
+ */
+export function picoPopOutGroundBox(modelBox) {
+  if (!modelBox) return null
+  const size = Math.max(48, Math.round(modelBox.width * PICO_POP_OUT_GROUND_SIZE_SCALE))
+  return {
+    left: Math.round(modelBox.left + (modelBox.width - size) / 2),
+    top: Math.round(modelBox.top + modelBox.height - size * 0.42),
+    width: size,
+    height: size,
+  }
+}
+
+/** Plain-http URL for the ground disc Model (same origin rules as avatar meshes). */
+export function picoPopOutGroundModelUrl(locationOrHostname) {
+  return `${resolvePicoNativeModelOrigin(locationOrHostname)}/pico-cache/${PICO_POP_OUT_GROUND_CACHE_NAME}`
+}
+
+/**
+ * No-op: transform idle bob was removed (looked like hovering). Kept so call
+ * sites/tests can stay stable; returns an empty stop handle.
+ * @returns {() => void}
+ */
+export function startPicoPopOutIdleLoop(_modelRef, _baseMatrixRef) {
+  return () => {}
 }
 
 /** Facing that matches the normal 2D camera. */
