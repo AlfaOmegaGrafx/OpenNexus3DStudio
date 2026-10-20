@@ -1,0 +1,42 @@
+---
+description: HARD — Space-Time XR walker feet stay on the walk floors
+alwaysApply: true
+---
+
+# Space-Time XR foot collision — user-locked (2026-10-20)
+
+**User:** Lock the walker feet to the floors on Space-Time XR.
+
+Unlock only if the user says **`Unlock stxr-foot-collision-20261020`** in this turn.
+
+Pico Host floor contact, collision, and physics stay on **`Unlock pico-floor-collision-physics-20261018`**. Do not edit `spacetime_xr_ground.cpp` or `kGravity` / `kMaxFall`.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Soles | `src/library/spacetimeXrWalker.js` `seatSpacetimeWalkerSoles` | Lowest of toes, feet, and skinned bounds is lifted onto the walker root. Lift is ignored under 0.01 m and over 3 m. |
+| Every tick | `tickSpacetimeWalkerVrm` | Calls `seatSpacetimeWalkerSoles` after `vrm.update`. |
+| Plant | `src/library/spacetimeXrGroundFollow.js` | `opts.plant` uses a 6 m step window. |
+| Lift only | `src/library/spacetimeXrWalkerSnap.js` `applyWalkerFootY` | A plant is used only when `planted.y > _worldPos.y + 0.05` and `planted.y <= headY + 0.15`. |
+| Test | `src/__tests__/spacetimeXrWalker.test.js` | `seats a sunk VRM on the walker root` stays. |
+
+The XR-enter snap in `SpaceTimeImmersive.jsx` stays on **`Unlock spacetime-xr-vr-freeze-20260918`**.
+
+## Do not
+
+- Leave a sunk VRM through the walk floor while the root sits on the hit
+- Drop the walker onto a lower hit when the stepped query misses
+- Edit Pico Host floor physics
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-stxr-foot-collision.sh
+```
+
+## Related
+
+- Claim id: `lock-stxr-foot-collision-20261020`
+- Co-presence: `Unlock stxr-copresence-20261020`
+- Mirror: `~/.cursor/rules/stxr-foot-collision-20261020-protected.mdc`

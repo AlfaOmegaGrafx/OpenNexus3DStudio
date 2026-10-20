@@ -1,0 +1,41 @@
+---
+description: HARD — Space-Time XR avatar co-presence stays on the presence socket
+alwaysApply: true
+---
+
+# Space-Time XR avatar co-presence — user-locked (2026-10-20)
+
+**User:** Lock avatar co-presence on Space-Time XR. Peer VRMs show on the other Galaxy headset.
+
+Unlock only if the user says **`Unlock stxr-copresence-20261020`** in this turn.
+
+Pico Host presence stays on **`Unlock pico-presence-20261018`**. Do not edit `spacetime_presence.cpp`.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|-------|-------|-----------|
+| Peer VRM bytes | `src/library/spacetimeXrPresence.js` `loadRemoteAvatar` | Fetch the peer avatar with `xhrArrayBuffer`, then `loadSpacetimeWalkerVrm` from those bytes. |
+| Retry | `ensureRemote` / welcome | Welcome sets `forceAvatarRetry` when that peer is missing or not `kind === 'vrm'`. An `avatar` message sets `forceAvatarRetry: true`. |
+| Soles on the peer | `loadRemoteAvatar` and `tick` | After a peer VRM loads, and while it ticks, call `seatSpacetimeWalkerSoles`. |
+| Six-hour rest | `scripts/spacetime-presence-server.mjs` | `REST_MS = 6 * 60 * 60 * 1000`. `releaseOtherHeadset` replaces the previous visitor from the same headset. |
+| Avatar URL | `storeAvatar` | Public path is `/presence/avatar/${id}?v=${Date.now()}`. |
+
+## Do not
+
+- Draw remote walkers as capsules once their avatar bytes have loaded
+- Send voice on this socket
+- Drop the six-hour rest or the same-headset replace
+- Edit Pico Host presence
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-stxr-copresence.sh
+```
+
+## Related
+
+- Claim id: `lock-stxr-copresence-20261020`
+- Feet: `Unlock stxr-foot-collision-20261020`
+- Mirror: `~/.cursor/rules/stxr-copresence-20261020-protected.mdc`

@@ -102,6 +102,20 @@ function applyWalkerFootY(playerRoot, referenceFootY, headY) {
       { airborne: true, headY },
     );
 
+  if (!surface) {
+    const planted = querySpacetimeWalkSurface(
+      _worldPos.x,
+      _worldPos.z,
+      headY + 8,
+      referenceFootY,
+      { plant: true, headY },
+    );
+    // Only lift a foot that is sitting inside the deck. A miss must not drop.
+    if (planted && planted.y > _worldPos.y + 0.05 && planted.y <= headY + 0.15) {
+      surface = planted;
+    }
+  }
+
   if (!surface) return null;
 
   _worldPos.y = surface.y;
@@ -236,15 +250,36 @@ export function orientSpacetimeWalkerToView(playerRoot, camera) {
  * @param {THREE.Group} playerRoot
  * @param {THREE.Camera} camera
  * @param {{ min?: THREE.Vector3, max?: THREE.Vector3, size?: THREE.Vector3 }|null|undefined} [bounds]
+ * @param {{ preferAvatarFootY?: boolean }} [opts]
  * @returns {number|null}
  */
-export function snapSpacetimeWalkerToWalkSurface(playerRoot, camera, bounds = null) {
+export function snapSpacetimeWalkerToWalkSurface(
+  playerRoot,
+  camera,
+  bounds = null,
+  opts = {},
+) {
   if (!playerRoot || !camera) return null;
 
   camera.getWorldPosition(_camPos);
-  const headY = _camPos.y;
-  // Head-relative hint — never reuse playerRoot Y (sticky scene floor after leaving capsule).
-  const referenceFootY = headY - SPACETIME_XR_EYE_TO_FLOOR;
+  const preferAvatarFootY = opts?.preferAvatarFootY === true;
+
+  let headY;
+  let referenceFootY;
+  if (preferAvatarFootY) {
+    // Mode transitions (avatar → third_follow): camera may still sit at local-floor
+    // height while the walker is on an elevated capsule. Prefer the planted foot Y
+    // so the viewpoint pull cannot yank feet into a lower surface.
+    playerRoot.updateMatrixWorld(true);
+    playerRoot.getWorldPosition(_worldPos);
+    referenceFootY = _worldPos.y;
+    headY = Math.max(_camPos.y, referenceFootY + SPACETIME_XR_EYE_TO_FLOOR);
+  } else {
+    headY = _camPos.y;
+    // Head-relative hint — never reuse playerRoot Y during locomotion (sticky
+    // scene floor after leaving capsule).
+    referenceFootY = headY - SPACETIME_XR_EYE_TO_FLOOR;
+  }
 
   return applyWalkerFootY(playerRoot, referenceFootY, headY);
 }

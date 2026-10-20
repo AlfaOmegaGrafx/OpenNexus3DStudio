@@ -1,10 +1,11 @@
 /**
  * Space-Time XR presence client — joins Services.Presence, publishes local
- * walker pose, spawns remote capsule (or VRM) peers in the fabric scene.
+ * walker pose, spawns remote scared-ghost capsule peers in the fabric scene.
  *
  * Local blob:/file: VRMs are uploaded once (WS binary preferred; HTTP PUT
- * fallback) so peers can fetch a shareable URL. Capsules stay until VRM
- * load succeeds. Viewpoint ghost capsules only appear when separated.
+ * fallback) so peers can fetch a shareable URL. A remote with an avatar URL
+ * wears that VRM; the scared-ghost capsule stands in until the bytes load.
+ * Viewpoint ghosts only appear when separated.
  */
 import * as THREE from 'three';
 import {
@@ -17,8 +18,13 @@ import {
   resolvePeerAvatarFetchUrl,
   resolvePresenceConnectUrl,
 } from './spacetimePresenceProtocol.js';
-import { loadSpacetimeWalkerVrm, disposeSpacetimeWalkerVrm } from './spacetimeXrWalker.js';
 import {
+  disposeSpacetimeWalkerVrm,
+  loadSpacetimeWalkerVrm,
+  seatSpacetimeWalkerSoles,
+} from './spacetimeXrWalker.js';
+import {
+  attachScaredGhostCapsule,
   createViewpointGhostCapsule,
   disposeViewpointGhostCapsule,
   isViewpointSeparated,
@@ -26,11 +32,46 @@ import {
 
 const POSE_INTERVAL_MS = 50;
 const STABLE_CLIENT_KEY = 'spacetime-presence-client-id';
+const HEADSET_KEY = 'spacetime-presence-headset-id';
 const UPLOAD_FAIL_BACKOFF_MS = 8000;
+const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+/**
+ * Prefer native XHR — core3dService patches window.fetch; Galaxy XR RemoteLog
+ * shows blob GET + large PUT failing as TypeError: Failed to fetch at
+ * core3dService.js (even when "rawFetch" was bound after the patch).
+ * @param {string} url
+ * @param {{ method?: string, headers?: Record<string,string>, body?: ArrayBuffer|Blob|null }} [opts]
+ * @returns {Promise<ArrayBuffer>}
+ */
+function xhrArrayBuffer(url, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(String(opts.method || 'GET'), url, true);
+    xhr.responseType = 'arraybuffer';
+    const headers = opts.headers || {};
+    for (const [k, v] of Object.entries(headers)) {
+      if (v != null) xhr.setRequestHeader(k, String(v));
+    }
+    xhr.onload = () => {
+      const ok = xhr.status >= 200 && xhr.status < 300 || xhr.status === 0;
+      if (!ok) {
+        reject(new Error(`xhr ${xhr.status || 'error'}`));
+        return;
+      }
+      resolve(xhr.response);
+    };
+    xhr.onerror = () => reject(new Error('xhr network'));
+    xhr.ontimeout = () => reject(new Error('xhr timeout'));
+    xhr.timeout = 120000;
+    xhr.send(opts.body ?? null);
+  });
+}
 
 /**
  * Prefer native fetch — core3dService patches window.fetch and large PUTs
  * through Vite often fail on Surface (RemoteLog: Failed to fetch).
+ * Captured at call time via XHR instead; keep bind for non-avatar callers.
  */
 const rawFetch =
   typeof globalThis !== 'undefined' && typeof globalThis.fetch === 'function'
@@ -39,33 +80,54 @@ const rawFetch =
       ? fetch.bind(globalThis)
       : null;
 
-/**
- * @param {string} id
- */
-function colorForId(id) {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  const hue = h % 360;
-  return new THREE.Color().setHSL(hue / 360, 0.65, 0.55);
+function storageStores() {
+  const stores = [];
+  if (typeof localStorage !== 'undefined') stores.push(localStorage);
+  if (typeof sessionStorage !== 'undefined') stores.push(sessionStorage);
+  return stores;
 }
 
-function readStableClientId() {
-  try {
-    const id = sessionStorage.getItem(STABLE_CLIENT_KEY);
-    if (id && /^[A-Za-z0-9_-]{8,64}$/.test(id)) return id;
-  } catch {
-    /* private mode */
+function readStoredId(key) {
+  for (const store of storageStores()) {
+    try {
+      const id = store.getItem(key);
+      if (id && ID_RE.test(id)) return id;
+    } catch {
+      /* private mode */
+    }
   }
   return '';
 }
 
-function writeStableClientId(id) {
-  if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) return;
-  try {
-    sessionStorage.setItem(STABLE_CLIENT_KEY, id);
-  } catch {
-    /* ignore */
+function writeStoredId(key, id) {
+  if (!id || !ID_RE.test(id)) return;
+  for (const store of storageStores()) {
+    try {
+      store.setItem(key, id);
+    } catch {
+      /* ignore */
+    }
   }
+}
+
+function readStableClientId() {
+  return readStoredId(STABLE_CLIENT_KEY);
+}
+
+function writeStableClientId(id) {
+  writeStoredId(STABLE_CLIENT_KEY, id);
+}
+
+/** Same headset across tab restarts. sessionStorage alone minted a new visitor each visit. */
+function readHeadsetId() {
+  const existing = readStoredId(HEADSET_KEY);
+  if (existing) return existing;
+  const created =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `headset-${Date.now().toString(36)}`;
+  writeStoredId(HEADSET_KEY, created);
+  return created;
 }
 
 /**
@@ -76,29 +138,7 @@ function writeStableClientId(id) {
 function createCapsulePeer(parent, id, displayName) {
   const root = new THREE.Group();
   root.name = `PresencePeer:${id}`;
-  const body = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.28, 1.1, 4, 8),
-    new THREE.MeshStandardMaterial({
-      color: colorForId(id),
-      roughness: 0.55,
-      metalness: 0.05,
-      emissive: colorForId(id),
-      emissiveIntensity: 0.35,
-    }),
-  );
-  body.position.y = 0.95;
-  body.castShadow = true;
-  root.add(body);
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.18, 12, 12),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: colorForId(id),
-      emissiveIntensity: 0.6,
-    }),
-  );
-  head.position.y = 1.65;
-  root.add(head);
+  attachScaredGhostCapsule(root, id);
   parent.add(root);
   return {
     id,
@@ -120,30 +160,7 @@ function createCapsulePeer(parent, id, displayName) {
  */
 function restoreCapsuleMeshes(remote) {
   disposeSpacetimeWalkerVrm(remote.root);
-  const col = colorForId(remote.id);
-  const body = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.28, 1.1, 4, 8),
-    new THREE.MeshStandardMaterial({
-      color: col,
-      roughness: 0.55,
-      metalness: 0.05,
-      emissive: col,
-      emissiveIntensity: 0.35,
-    }),
-  );
-  body.position.y = 0.95;
-  body.castShadow = true;
-  remote.root.add(body);
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.18, 12, 12),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: col,
-      emissiveIntensity: 0.6,
-    }),
-  );
-  head.position.y = 1.65;
-  remote.root.add(head);
+  attachScaredGhostCapsule(remote.root, remote.id);
   remote.kind = 'capsule';
   remote.vrm = null;
 }
@@ -280,6 +297,11 @@ export function createSpacetimeXrPresence(opts) {
         reject(new Error('presence ws not open'));
         return;
       }
+      const bytes = buf?.byteLength || 0;
+      if (bytes <= 0) {
+        reject(new Error('invalid avatar-bin size'));
+        return;
+      }
       const timeout = setTimeout(() => {
         if (avatarStoredWaiter) avatarStoredWaiter = null;
         reject(new Error('avatar-stored timeout'));
@@ -293,12 +315,13 @@ export function createSpacetimeXrPresence(opts) {
       ws.send(
         JSON.stringify(
           makePresenceMessage('avatar-bin', {
-            bytes: buf.byteLength,
+            bytes,
             mime: 'model/gltf-binary',
           }),
         ),
       );
-      ws.send(buf);
+      // Blob is more reliable than raw ArrayBuffer on Pico / some XR browsers.
+      ws.send(new Blob([buf], { type: 'model/gltf-binary' }));
     });
   }
 
@@ -307,14 +330,11 @@ export function createSpacetimeXrPresence(opts) {
    * @param {ArrayBuffer} buf
    */
   async function uploadAvatarViaHttp(uploadUrl, buf) {
-    if (!rawFetch) throw new Error('fetch unavailable');
-    const put = await rawFetch(uploadUrl, {
+    await xhrArrayBuffer(uploadUrl, {
       method: 'PUT',
       headers: { 'Content-Type': 'model/gltf-binary' },
       body: buf,
     });
-    if (!put.ok) throw new Error(`upload ${put.status}`);
-    return put;
   }
 
   /**
@@ -343,9 +363,8 @@ export function createSpacetimeXrPresence(opts) {
       let buf = cachedLocalAvatarBytes;
       if (!buf || cachedLocalAvatarSource !== src) {
         try {
-          const res = await (rawFetch || fetch)(src);
-          if (!res.ok) throw new Error(`local fetch ${res.status}`);
-          buf = await res.arrayBuffer();
+          buf = await xhrArrayBuffer(src);
+          if (!buf || buf.byteLength <= 0) throw new Error('empty avatar bytes');
           cachedLocalAvatarBytes = buf;
           cachedLocalAvatarSource = src;
         } catch (fetchErr) {
@@ -368,18 +387,20 @@ export function createSpacetimeXrPresence(opts) {
         return;
       }
 
-      let via = 'ws';
+      // Prefer HTTP XHR (RemoteLog: Galaxy .224 Failed to fetch via patched fetch;
+      // Pico/Galaxy often get WS "invalid avatar-bin size" through the Vite proxy).
+      let via = 'http';
+      const uploadUrl = resolveAvatarUploadUrl(connectUrl, uploadClientId, uploadPath);
       try {
-        await uploadAvatarViaWs(buf);
-      } catch (wsErr) {
-        console.warn(
-          '[spacetime-xr] presence avatar WS upload failed; trying HTTP',
-          wsErr?.message || wsErr,
-        );
-        const uploadUrl = resolveAvatarUploadUrl(connectUrl, uploadClientId, uploadPath);
-        if (!uploadUrl) throw wsErr;
-        via = 'http';
+        if (!uploadUrl) throw new Error('no avatar upload url');
         await uploadAvatarViaHttp(uploadUrl, buf);
+      } catch (httpErr) {
+        console.warn(
+          '[spacetime-xr] presence avatar HTTP upload failed; trying WS',
+          httpErr?.message || httpErr,
+        );
+        via = 'ws';
+        await uploadAvatarViaWs(buf);
       }
 
       if (closed || clientId !== uploadClientId) return;
@@ -427,51 +448,94 @@ export function createSpacetimeXrPresence(opts) {
       applyViewpointPose(remote, peer.pose);
     }
 
-    const rawAvatar = typeof peer.avatarUrl === 'string' ? peer.avatarUrl.trim() : '';
-    const fetchUrl = resolvePeerAvatarFetchUrl(rawAvatar, connectUrl);
-    if (!fetchUrl) return;
-    if (remote.kind === 'vrm' && remote.avatarUrl === fetchUrl) return;
-    if (remote.avatarLoading) return;
-    const forceRetry = peer.forceAvatarRetry === true;
-    if (remote.avatarFailed && remote.avatarUrl === fetchUrl && !forceRetry) return;
-
-    remote.avatarUrl = fetchUrl;
-    remote.avatarLoading = true;
-    remote.avatarFailed = false;
-    try {
-      if (forceRetry) {
-        await new Promise((r) => setTimeout(r, 250));
+    const fetchUrl = resolvePeerAvatarFetchUrl(String(peer.avatarUrl || ''), connectUrl);
+    const retry = peer.forceAvatarRetry === true;
+    if (
+      remote.avatarFailed &&
+      remote.avatarRetryAt &&
+      performance.now() >= remote.avatarRetryAt &&
+      (remote.avatarAttempts || 0) < 4
+    ) {
+      remote.avatarFailed = false;
+    }
+    if (fetchUrl && (retry || remote.avatarUrl !== fetchUrl || remote.kind !== 'vrm')) {
+      if (retry) {
+        remote.avatarFailed = false;
+        remote.avatarLoading = false;
       }
-      // Load into a temp group so a failed fetch never blanks the capsule.
-      const holder = new THREE.Group();
-      const loaded = await loadSpacetimeWalkerVrm(holder, fetchUrl);
-      if (closed || !remotes.has(peer.id)) {
-        disposeSpacetimeWalkerVrm(holder);
+      const cooling =
+        !retry && remote.avatarRetryAt && performance.now() < remote.avatarRetryAt;
+      if (
+        !remote.avatarFailed &&
+        !cooling &&
+        (!remote.avatarLoading || remote.avatarUrl !== fetchUrl)
+      ) {
+        void loadRemoteAvatar(remote, fetchUrl);
+      }
+      return;
+    }
+    if (!fetchUrl && remote.kind !== 'vrm' && !remote.loggedNoAvatar) {
+      remote.loggedNoAvatar = true;
+      console.info('[spacetime-xr] presence peer capsule (no avatar url)', { id: peer.id });
+    }
+
+    if (remote.kind !== 'vrm' && !remote.root.getObjectByName('ScaredGhostFace')) {
+      restoreCapsuleMeshes(remote);
+    }
+  }
+
+  /**
+   * Replace the capsule with the peer's VRM. The root pose stays on the group.
+   * @param {ReturnType<typeof createCapsulePeer>} remote
+   * @param {string} fetchUrl
+   */
+  async function loadRemoteAvatar(remote, fetchUrl) {
+    const gen = (remote.avatarGen || 0) + 1;
+    remote.avatarGen = gen;
+    remote.avatarLoading = true;
+    remote.avatarUrl = fetchUrl;
+    remote.avatarAttempts = (remote.avatarAttempts || 0) + 1;
+    let blobUrl = '';
+    console.info('[spacetime-xr] presence peer VRM start', {
+      id: remote.id,
+      bytesUrl: fetchUrl,
+    });
+    try {
+      const buf = await xhrArrayBuffer(fetchUrl);
+      if (!buf || buf.byteLength < 32) throw new Error('empty avatar');
+      blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+      const loaded = await loadSpacetimeWalkerVrm(remote.root, blobUrl);
+      if (closed || remotes.get(remote.id) !== remote) return;
+      if (remote.avatarGen !== gen) {
+        const current = remote.avatarUrl;
+        if (current && current !== fetchUrl) void loadRemoteAvatar(remote, current);
         return;
       }
-      disposeSpacetimeWalkerVrm(remote.root);
-      for (const child of [...holder.children]) {
-        remote.root.add(child);
-      }
-      remote.root.visible = true;
-      remote.kind = 'vrm';
       remote.vrm = loaded?.vrm || null;
-      console.info('[spacetime-xr] presence remote avatar ready', {
-        id: peer.id,
-        url: fetchUrl,
-      });
-    } catch (err) {
-      remote.avatarFailed = true;
-      if (remote.kind !== 'capsule' || remote.root.children.length === 0) {
+      remote.kind = remote.vrm ? 'vrm' : 'capsule';
+      if (remote.vrm) {
+        remote.avatarFailed = false;
+        remote.avatarAttempts = 0;
+        seatSpacetimeWalkerSoles(remote.vrm);
+      } else {
         restoreCapsuleMeshes(remote);
       }
-      console.warn('[spacetime-xr] presence remote avatar failed', {
-        id: peer.id,
-        url: fetchUrl,
-        err: err?.message || String(err),
+      console.info('[spacetime-xr] presence peer VRM', {
+        id: remote.id,
+        kind: remote.kind,
       });
+    } catch (err) {
+      console.warn('[spacetime-xr] presence peer VRM failed', remote.id, err?.message || err);
+      if (remotes.get(remote.id) === remote && remote.avatarGen === gen) {
+        remote.avatarFailed = (remote.avatarAttempts || 0) >= 4;
+        remote.avatarRetryAt = performance.now() + 4000;
+        restoreCapsuleMeshes(remote);
+      }
     } finally {
-      remote.avatarLoading = false;
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      if (remotes.get(remote.id) === remote && remote.avatarGen === gen) {
+        remote.avatarLoading = false;
+      }
     }
   }
 
@@ -491,7 +555,11 @@ export function createSpacetimeXrPresence(opts) {
         typeof msg.avatarUploadPath === 'string' ? msg.avatarUploadPath : '';
       const peers = Array.isArray(msg.peers) ? msg.peers : [];
       peers.forEach((p) => {
-        void ensureRemote(p);
+        const existing = p?.id ? remotes.get(p.id) : null;
+        void ensureRemote({
+          ...p,
+          forceAvatarRetry: !existing || existing.kind !== 'vrm',
+        });
       });
 
       if (msg.avatarReady && clientId) {
@@ -594,6 +662,10 @@ export function createSpacetimeXrPresence(opts) {
           t: Date.now(),
           p: local.p,
           yaw: local.yaw,
+          anim:
+            local.anim === 'walk' || local.anim === 'run' || local.anim === 'wave'
+              ? local.anim
+              : 'idle',
           avatarUrl: sharedAvatarUrl || undefined,
           ...(viewSeparated
             ? {
@@ -626,17 +698,24 @@ export function createSpacetimeXrPresence(opts) {
       sharedAvatarUrl = '';
       lastLocalAvatarSource = '';
       const stableId = readStableClientId();
+      const headsetId = readHeadsetId();
       ws.send(
         JSON.stringify(
           makePresenceMessage('hello', {
             fabricKey: room,
             displayName,
             avatarUrl: '',
+            headsetId,
             ...(stableId ? { clientId: stableId } : {}),
           }),
         ),
       );
-      console.info('[spacetime-xr] presence connected', { connectUrl, room, stableId: stableId || null });
+      console.info('[spacetime-xr] presence connected', {
+        connectUrl,
+        room,
+        stableId: stableId || null,
+        headsetId,
+      });
     });
     ws.addEventListener('message', (ev) => {
       if (typeof ev.data !== 'string') return;
@@ -692,6 +771,7 @@ export function createSpacetimeXrPresence(opts) {
         if (remote.vrm) {
           try {
             remote.vrm.update(POSE_INTERVAL_MS / 1000);
+            seatSpacetimeWalkerSoles(remote.vrm);
           } catch {
             /* ignore */
           }

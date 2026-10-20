@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { VRMLoader } from './vrmLoader.js';
 import { applySpacetimePbrMaterialFix } from './spacetimeFabricScene.js';
+import { getSkinnedDisplayWorldBounds } from './rigBoneUtils.js';
 
 export {
   SPACETIME_WALKER_STANDOFF_M,
@@ -84,14 +85,32 @@ export function scaleSpacetimeWalkerToHeight(scene, targetHeightM = SPACETIME_WA
 }
 
 /**
+ * Lowest world Y of the visible body. Skinned soles sit below the bind-pose box,
+ * which left the VRM through the capsule walk surface while the root stayed on it.
+ * @param {THREE.Object3D} scene
+ * @returns {number|null}
+ */
+function walkerBodyMinY(scene) {
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(scene);
+  let minY = box.isEmpty() ? null : box.min.y;
+  scene.traverse((child) => {
+    if (!child.isSkinnedMesh) return;
+    const skinned = getSkinnedDisplayWorldBounds(child);
+    if (skinned.isEmpty()) return;
+    minY = minY == null ? skinned.min.y : Math.min(minY, skinned.min.y);
+  });
+  return minY;
+}
+
+/**
  * @param {THREE.Object3D} scene
  */
 export function anchorSpacetimeWalkerFeetToFloor(scene) {
   if (!scene) return 0;
-  scene.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(scene);
-  if (box.isEmpty()) return 0;
-  const lift = -box.min.y;
+  const minY = walkerBodyMinY(scene);
+  if (minY == null) return 0;
+  const lift = -minY;
   scene.position.y += lift;
   return lift;
 }
@@ -122,9 +141,15 @@ export async function loadSpacetimeWalkerVrm(playerRoot, source) {
   scaleSpacetimeWalkerToHeight(scene);
   anchorSpacetimeWalkerFeetToFloor(scene);
 
+  scene.traverse((child) => {
+    child.frustumCulled = false;
+  });
+
   playerRoot.clear();
   playerRoot.add(scene);
-  playerRoot.visible = false;
+  seatSpacetimeWalkerSoles(vrm);
+  // Do not force-hide: remotes must stay visible. Local callers set visibility
+  // (playerRoot starts hidden; reloadWalker / spawn turns it on).
 
   console.info('[spacetime-xr] walker VRM loaded', {
     name: vrm.meta?.name || scene.name,
@@ -134,10 +159,44 @@ export async function loadSpacetimeWalkerVrm(playerRoot, source) {
   return { vrm, scene };
 }
 
+const _soleWorld = new THREE.Vector3();
+const _rootWorld = new THREE.Vector3();
+
 /**
+ * Soles sit on the walker root. Bind-pose boxes miss the deformed foot, so the
+ * VRM stays through the capsule deck while the root is already on the hit.
  * @param {import('@pixiv/three-vrm').VRM|null|undefined} vrm
- * @param {number} deltaSeconds
  */
+export function seatSpacetimeWalkerSoles(vrm) {
+  const scene = vrm?.scene;
+  const root = scene?.parent;
+  if (!scene || !root) return 0;
+
+  scene.updateMatrixWorld(true);
+  root.updateMatrixWorld(true);
+  root.getWorldPosition(_rootWorld);
+
+  let soleY = null;
+  const humanoid = vrm.humanoid;
+  if (humanoid?.getNormalizedBoneNode) {
+    for (const name of ['leftToes', 'rightToes', 'leftFoot', 'rightFoot']) {
+      const node = humanoid.getNormalizedBoneNode(name);
+      if (!node) continue;
+      node.updateWorldMatrix(true, false);
+      node.getWorldPosition(_soleWorld);
+      soleY = soleY == null ? _soleWorld.y : Math.min(soleY, _soleWorld.y);
+    }
+  }
+  const skinnedMin = walkerBodyMinY(scene);
+  if (skinnedMin != null) soleY = soleY == null ? skinnedMin : Math.min(soleY, skinnedMin);
+  if (soleY == null) return 0;
+
+  const lift = _rootWorld.y - soleY;
+  if (!Number.isFinite(lift) || Math.abs(lift) < 0.01 || Math.abs(lift) > 3) return 0;
+  scene.position.y += lift;
+  return lift;
+}
+
 export function tickSpacetimeWalkerVrm(vrm, deltaSeconds) {
   if (!vrm) return;
   try {
@@ -145,6 +204,7 @@ export function tickSpacetimeWalkerVrm(vrm, deltaSeconds) {
   } catch {
     /* optional spring bones */
   }
+  seatSpacetimeWalkerSoles(vrm);
 }
 
 /**

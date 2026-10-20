@@ -793,8 +793,10 @@ function pickHighestWalkableUnderHead(candidates, referenceFootY, headY, opts = 
   if (!candidates?.length) return null;
 
   const airborne = opts.airborne === true;
-  const maxStepUp = airborne ? SPACETIME_MAX_STEP_UP_M * 2 : SPACETIME_MAX_STEP_UP_M;
-  const maxStepDown = SPACETIME_MAX_STEP_DOWN_M;
+  // Plant ignores the per-frame stair window so a persisted foot inside the
+  // capsule can reach the deck. Callers only accept a plant that lifts.
+  const maxStepUp = opts.plant ? 6 : airborne ? SPACETIME_MAX_STEP_UP_M * 2 : SPACETIME_MAX_STEP_UP_M;
+  const maxStepDown = opts.plant ? 6 : SPACETIME_MAX_STEP_DOWN_M;
 
   let best = null;
   for (const hit of candidates) {

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   anchorSpacetimeWalkerFeetToFloor,
   placeSpacetimeWalkerStandoff,
+  seatSpacetimeWalkerSoles,
   rememberSpacetimeWalkerVrm,
   resolveSpacetimeWalkerVrmSource,
   scaleSpacetimeWalkerToHeight,
@@ -45,6 +46,22 @@ describe('spacetime walker scale and floor', () => {
     const box = new THREE.Box3().setFromObject(scene);
     expect(box.min.y).toBeCloseTo(0, 2);
     expect(box.getSize(new THREE.Vector3()).y).toBeCloseTo(1.8, 1);
+  });
+
+  it('seats a sunk VRM on the walker root', () => {
+    const root = new THREE.Group();
+    root.position.y = 1;
+    const scene = new THREE.Group();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.8, 0.4));
+    mesh.position.y = 0.4;
+    scene.add(mesh);
+    root.add(scene);
+
+    seatSpacetimeWalkerSoles({ scene });
+
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(scene);
+    expect(box.min.y).toBeCloseTo(1, 2);
   });
 });
 
