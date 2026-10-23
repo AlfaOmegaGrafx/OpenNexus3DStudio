@@ -419,6 +419,33 @@ async function ensureGarbedBodyPreview(project, node, ctx) {
   return next;
 }
 
+/**
+ * Start the fully clothed preview when the body image is already saved
+ * and the in-page pipeline that would have followed it is gone.
+ * @param {object} project
+ * @param {object} deps
+ */
+export async function resumeGarbedBodyPreview(project, deps) {
+  const template = getStudioTemplate(project?.templateId);
+  const image = project?.nodes?.find((n) => n.kind === 'text_to_image');
+  if (!template || !image) return project;
+  let current = project;
+  const emit = (next) => {
+    current = next;
+    deps.onProjectChange?.(current);
+  };
+  const modelPreference =
+    image.data?.modelPreference || template.imageModel || 'krea2_turbo_text_to_image';
+  return ensureGarbedBodyPreview(current, image, {
+    deps,
+    emit,
+    onStatus: deps.onStatus,
+    template,
+    modelPreference,
+    studioScope: studioTaskScopeOptions(current),
+  });
+}
+
 function throwIfStudioPipelineAborted(opts) {
   const aborted =
     typeof opts?.isAborted === 'function'
@@ -538,6 +565,23 @@ export async function runStudioPipeline(project, deps, opts = {}) {
           continue;
         }
       } else {
+        const live = current.nodes.find((n) => n.id === node.id) || node;
+        if (
+          live.kind === 'text_to_image' &&
+          template?.includeClothing &&
+          !live.data?.garbedImageUrl
+        ) {
+          const modelPreference =
+            live.data?.modelPreference || template.imageModel || 'krea2_turbo_text_to_image';
+          current = await ensureGarbedBodyPreview(current, live, {
+            deps,
+            emit,
+            onStatus,
+            template,
+            modelPreference,
+            studioScope,
+          });
+        }
         continue;
       }
     }
@@ -1099,6 +1143,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               meshUrl: riggedUrl || meshUrl,
               objectName,
               modelPreference: options.model_preference,
+              statusMessage: null,
               rigMode,
               format:
                 apiResult?.format ||
@@ -1114,35 +1159,9 @@ export async function runStudioPipeline(project, deps, opts = {}) {
           }),
         );
 
-        // Bone preview canvas is not the main viewport — load VRM so motion /
-        // expressions see currentVRM.humanoid (otherwise: "Load an avatar first").
-        if (
-          typeof window !== 'undefined' &&
-          (riggedUrl || rigJobId) &&
-          (rigMode === AUTO_RIG_MODES.TEMPLATE ||
-            rigMode === AUTO_RIG_MODES.TEMPLATE_WRAP ||
-            rigMode === AUTO_RIG_MODES.APPEARANCE_COMPONENT)
-        ) {
-          const loadPayload = {
-            ...(apiResult && typeof apiResult === 'object' ? apiResult : {}),
-            job_id: rigJobId,
-            feature: 'auto_rig',
-            format:
-              apiResult?.format ||
-              apiResult?.result?.format ||
-              'vrm',
-            mesh_url: riggedUrl || `/api/v1/system/jobs/${rigJobId}/download`,
-          };
-          window.dispatchEvent(
-            new CustomEvent('loadModelFromUrl', {
-              detail: {
-                result: loadPayload,
-                taskId: rigJobId ? `job_${rigJobId}` : null,
-                source: 'studio-auto-rig',
-              },
-            }),
-          );
-        }
+        // Do not auto-load the wrapped VRM here. Template wrap outputs are
+        // hundreds of MB and freeze the page on "Loading 3D…" before clothing
+        // can start. The Auto Rig card has Open in viewport for that file.
 
         const clothingNode = current.nodes.find((n) => n.kind === 'appearance_clothing');
         const exportNode = current.nodes.find((n) => n.kind === 'export_asset');

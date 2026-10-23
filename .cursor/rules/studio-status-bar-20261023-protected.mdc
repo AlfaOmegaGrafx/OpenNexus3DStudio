@@ -1,0 +1,37 @@
+---
+description: HARD — Clothing Studio status bar stays up for every job and after refresh (2026-10-23) is user-locked
+alwaysApply: true
+---
+
+# Clothing Studio status bar — user-locked (2026-10-23)
+
+**User:** Lock the status bar. It stays up for every job, and it stays up after a hard refresh.
+
+Unlock only if the user says **`Unlock studio-status-bar-20261023`** in this turn.
+
+| Slice | Paths | Invariant |
+|----|----|-----|
+| Running jobs | `src/library/studioGraph.js` `studioProjectHasInFlightWork` | A node with status `running`, an open clothing result, or an owed fully clothed preview keeps the job in flight. |
+| Clothed preview | `studioClothedPreviewOwed` | A finished body image with no clothed preview still counts as in flight on Body+Cloth. |
+| Refresh | `getStudioRefreshBannerMessage` / `studioBannerByWorkspace` | A hard refresh restores the in-flight line, or the finished image, mesh, rig, or clothing line. |
+| Page | `src/pages/StudioPage.jsx` | `running` includes `studioProjectHasInFlightWork`. The first status state is `studioBannerByWorkspace(loadWorkspaceStore())`. |
+| Test | `src/__tests__/studioGraph.test.js` | `keeps the status bar up while the fully clothed preview is still owed` and `restores the status bar after a hard refresh from the saved project` |
+
+## Do not
+
+- Start the status state as an empty object
+- Drop `projectInFlight` from the running flag
+- Treat a Body+Cloth body image with no clothed preview as idle
+- Clear a saved `running` node on refresh
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-studio-sync-invariants.sh
+```
+
+## Related
+
+- Claim id: `lock-studio-status-bar-20261023`
+- Mirror: `~/.cursor/rules/studio-status-bar-20261023-protected.mdc`
+- `user-lock-do-not-touch.mdc`

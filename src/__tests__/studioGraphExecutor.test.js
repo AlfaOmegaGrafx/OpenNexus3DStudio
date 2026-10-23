@@ -10,7 +10,7 @@ import {
   setClothingEditPrompt,
   updateNode,
 } from '../library/studioGraph.js';
-import { runStudioPipeline, fetchImageAsFile } from '../library/studioGraphExecutor.js';
+import { runStudioPipeline, fetchImageAsFile, resumeGarbedBodyPreview } from '../library/studioGraphExecutor.js';
 
 describe('studioGraphExecutor', () => {
   it('fetchImageAsFile builds a File from a successful fetch', async () => {
@@ -646,6 +646,41 @@ describe('studioGraphExecutor', () => {
     const meshNode = next.nodes.find((n) => n.kind === 'image_to_3d');
     expect(meshNode.status).toBe('completed');
     vi.unstubAllGlobals();
+  });
+
+  it('resumeGarbedBodyPreview follows a saved body image without regenerating it', async () => {
+    let project = createKreaComposableAvatarBodyTemplate({
+      prompt: 'athletic runner',
+      projectName: 'ResumeGarbed',
+      clothingText: 'Chest: navy hoodie',
+    });
+    project = setPromptText(project, 'athletic runner');
+    project = setClothingText(project, 'Chest: navy hoodie');
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    project = updateNode(project, image.id, {
+      status: 'completed',
+      data: {
+        imageUrl: '/api/v1/system/jobs/nude-body/download',
+        jobId: 'nude-body',
+      },
+    });
+    const createAndStartTask = vi.fn(async () => ({
+      job_id: 'garbed-1',
+      feature: 'text_to_image',
+      status: 'completed',
+      image_url: '/api/v1/system/jobs/garbed-1/download',
+    }));
+    const next = await resumeGarbedBodyPreview(project, {
+      createAndStartTask,
+      listTasks: () => [],
+      apiEndpoint: 'http://127.0.0.1:7842',
+    });
+    const imageNode = next.nodes.find((n) => n.kind === 'text_to_image');
+    expect(imageNode.data.imageUrl).toContain('nude-body');
+    expect(imageNode.data.jobId).toBe('nude-body');
+    expect(imageNode.data.garbedImageUrl).toContain('garbed-1');
+    expect(createAndStartTask).toHaveBeenCalledTimes(1);
+    expect(createAndStartTask.mock.calls[0][0].options.studio_preview_role).toBe('garbed');
   });
 
   it('clothing force-rerun with editPrompt runs Mage Edit then remesh', async () => {

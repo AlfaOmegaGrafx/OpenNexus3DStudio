@@ -1590,6 +1590,7 @@ export function clearStaleStudioInFlightNodes(project, tasks = [], opts = {}) {
  */
 export function studioProjectHasInFlightWork(project) {
   if (!project?.nodes?.length) return false;
+  if (studioClothedPreviewOwed(project)) return true;
   return project.nodes.some((n) => {
     if (n.status === 'running') return true;
     if (n.kind !== 'appearance_clothing' || !Array.isArray(n.data?.results)) {
@@ -1604,6 +1605,27 @@ export function studioProjectHasInFlightWork(project) {
 }
 
 /**
+ * Body image is done and the fully clothed preview has not finished.
+ * The preview is a second image job, so the image node is already `completed`
+ * while that job is still running.
+ * @param {object} [project]
+ */
+export function studioClothedPreviewOwed(project) {
+  const template = getStudioTemplate(project?.templateId);
+  if (!template?.includeClothing) return false;
+  const image = project?.nodes?.find((n) => n.kind === 'text_to_image');
+  if (!image || image.status !== 'completed' || !image.data?.imageUrl) return false;
+  if (image.data.garbedImageUrl) return false;
+  const msg = String(image.data.garbedStatusMessage || '');
+  if (/failed|skipped/i.test(msg)) return false;
+  if (image.data.garbedCompletedAt) return false;
+  const opts = image.data.promptOptions || {};
+  if (opts.headless_body === false) return false;
+  if (!opts.headless_body && project.templateId !== 'krea_composable_avatar_body') return false;
+  return true;
+}
+
+/**
  * Status copy for the sticky Studio banner when React statusById was wiped by refresh.
  * @param {object} [project]
  * @returns {string}
@@ -1615,6 +1637,13 @@ export function getStudioInFlightStatusMessage(project) {
     const msg = String(runningNode.data?.statusMessage || '').trim();
     if (msg) return msg;
     return `${runningNode.label || runningNode.kind} in progress…`;
+  }
+  if (studioClothedPreviewOwed(project)) {
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    return (
+      String(image?.data?.garbedStatusMessage || '').trim() ||
+      'Generating fully clothed preview image…'
+    );
   }
   const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
   if (clothing && studioProjectHasInFlightWork(project)) {
@@ -1635,6 +1664,54 @@ export function getStudioStickyBannerMessage(project, liveStatus) {
     return getStudioInFlightStatusMessage(project);
   }
   return String(liveStatus || '').trim();
+}
+
+/**
+ * Status line restored after a hard refresh. React status state is empty then;
+ * the saved project still knows whether the last job is running, failed, or done.
+ * @param {object} [project]
+ * @returns {string}
+ */
+export function getStudioRefreshBannerMessage(project) {
+  if (!project?.nodes?.length) return '';
+  if (studioProjectHasInFlightWork(project)) {
+    return getStudioInFlightStatusMessage(project);
+  }
+  const failed = project.nodes.find((n) => n.status === 'failed');
+  if (failed) {
+    return String(failed.data?.statusMessage || '').trim() || 'Pipeline failed';
+  }
+  const image = project.nodes.find((n) => n.kind === 'text_to_image');
+  const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+  const rig = project.nodes.find((n) => n.kind === 'auto_rigging');
+  const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
+  if (clothing?.status === 'completed' && Array.isArray(clothing.data?.results) && clothing.data.results.some((r) => r?.traitUrl || r?.meshUrl || r?.imageUrl)) {
+    return 'Body wrap + clothing complete';
+  }
+  if (rig?.status === 'completed' && rig.data?.meshUrl) {
+    return 'Auto-rig ready — bound completed Task Manager job to this chain';
+  }
+  if (mesh?.status === 'completed' && mesh.data?.meshUrl) {
+    return 'Mesh ready — review, then Auto-rig mesh (or Run full pipeline)';
+  }
+  if (image?.status === 'completed' && image.data?.imageUrl) {
+    return 'Image ready — review preview, then Generate mesh';
+  }
+  return '';
+}
+
+/**
+ * @param {{ activeId?: string, workspaces?: object[] }} [store]
+ * @returns {Record<string, string>}
+ */
+export function studioBannerByWorkspace(store) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const ws of store?.workspaces || []) {
+    const msg = getStudioRefreshBannerMessage(ws?.project);
+    if (msg && ws?.id) out[ws.id] = msg;
+  }
+  return out;
 }
 
 function taskTerminalSuccess(task) {
@@ -3127,6 +3204,22 @@ export function saveWorkspaceStore(store) {
     // Keep legacy key as the active project for older readers.
     const active = store.workspaces.find((w) => w.id === store.activeId);
     if (active?.project) saveProjectToStorage(active.project);
+    try {
+      // Cross-device Clothing Studio graph (jobIds/prompts only — see labContinuity).
+      import('./labContinuity.js').then(
+        ({
+          isApplyingLabContinuity,
+          publishLabContinuity,
+          stripClothingWorkspacesForContinuity,
+        }) => {
+          if (isApplyingLabContinuity()) return;
+          const clothing = stripClothingWorkspacesForContinuity(store);
+          if (clothing) publishLabContinuity({ clothing, route: '/studio' });
+        },
+      );
+    } catch {
+      /* ignore */
+    }
     return true;
   } catch {
     return false;

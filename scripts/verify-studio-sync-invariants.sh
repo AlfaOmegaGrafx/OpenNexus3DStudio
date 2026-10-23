@@ -453,6 +453,22 @@ need "src/pages/StudioPage.jsx" 'project\?\.templateId === tpl\.id && !hasHeadTr
 need "src/__tests__/labContinuity.test.js" 'keeps image options and the clothing list across a refresh snapshot' \
   "Refresh settings persistence test"
 
+# --- Clothing Studio status bar stays up (2026-10-23) ---
+need "src/library/studioGraph.js" 'export function studioProjectHasInFlightWork' \
+  "Status bar stays up while a studio job is running"
+need "src/library/studioGraph.js" 'export function studioClothedPreviewOwed' \
+  "Status bar stays up while the fully clothed preview is still owed"
+need "src/library/studioGraph.js" 'export function getStudioRefreshBannerMessage' \
+  "Status bar text is restored from the saved project"
+need "src/pages/StudioPage.jsx" 'studioBannerByWorkspace\(loadWorkspaceStore\(\)\)' \
+  "Hard refresh restores the Clothing Studio status bar"
+need "src/pages/StudioPage.jsx" 'const running = Boolean\(runningById\[activeId\]\) \|\| projectInFlight' \
+  "Running status bar follows saved in-flight work"
+need "src/__tests__/studioGraph.test.js" 'keeps the status bar up while the fully clothed preview is still owed' \
+  "Status bar in-flight test"
+need "src/__tests__/studioGraph.test.js" 'restores the status bar after a hard refresh from the saved project' \
+  "Status bar refresh test"
+
 echo ""
 if [[ "$fail" -ne 0 ]]; then
   echo "RESULT: FAIL — fix regressions before sync-changes-to-pc.sh --include-src" >&2

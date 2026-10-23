@@ -25,6 +25,7 @@ import {
   healStudioWorkspaceChain,
   getStudioInFlightStatusMessage,
   getStudioStickyBannerMessage,
+  studioBannerByWorkspace,
   loadWorkspaceStore,
   reconcileStudioChainArtifacts,
   recoverInterruptedStudioNodes,
@@ -32,6 +33,7 @@ import {
   bindProjectToWorkspace,
   saveWorkspaceStore,
   studioProjectHasInFlightWork,
+  studioClothedPreviewOwed,
   setClothingText,
   setFaceSelfieMeta,
   setHeadJobId,
@@ -45,6 +47,10 @@ import {
   updateWorkspaceProject,
 } from '../library/studioGraph.js';
 import { previewTextToImagePrompt } from '../library/textToImagePromptOptions.js';
+import { resumeGarbedBodyPreview } from '../library/studioGraphExecutor.js';
+
+/** One clothed-preview start per body image, including a React remount. */
+const clothedPreviewKickKeys = new Set();
 import { sampleFaceSkinSwatch } from '../library/sampleFaceSkinSwatch.js';
 import {
   BODY_CLOTH_STUDIO_PATH,
@@ -117,7 +123,7 @@ function StudioPageInner() {
   /** @type {[{ hex: string, phrase: string }|null, function]} */
   const [faceSkinSwatch, setFaceSkinSwatch] = useState(null);
   const [runningById, setRunningById] = useState({});
-  const [statusById, setStatusById] = useState({});
+  const [statusById, setStatusById] = useState(() => studioBannerByWorkspace(loadWorkspaceStore()));
   const [errorById, setErrorById] = useState({});
   const [stoppingById, setStoppingById] = useState({});
   const [searchParams, setSearchParams] = useSearchParams();
@@ -963,6 +969,74 @@ function StudioPageInner() {
     ],
   );
 
+  const runningByIdRef = useRef(runningById);
+  runningByIdRef.current = runningById;
+
+  // The clothed preview is a second image job. A refresh ends the pipeline
+  // that would have started it, while the body image is already saved.
+  useEffect(() => {
+    if (!isConnected || !activeId || !project) return undefined;
+    if (userStoppedRef.current || pipelineCancelRef.current.aborted) return undefined;
+    if (runningByIdRef.current[activeId]) return undefined;
+    if (!studioClothedPreviewOwed(project)) return undefined;
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    const key = `${activeId}:${image?.data?.jobId || image?.data?.imageUrl || ''}`;
+    if (!key || clothedPreviewKickKeys.has(key)) return undefined;
+    clothedPreviewKickKeys.add(key);
+    const wsId = activeId;
+    const snapshot = project;
+    setRunningById((prev) => ({ ...prev, [wsId]: true }));
+    setStatusById((prev) => ({
+      ...prev,
+      [wsId]: 'Generating fully clothed preview image…',
+    }));
+    const endpoint =
+      getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
+    void (async () => {
+      try {
+        const next = await resumeGarbedBodyPreview(snapshot, {
+          createAndStartTask,
+          getTask,
+          listTasks: getAllTasks,
+          taskManager,
+          apiEndpoint: endpoint,
+          onProjectChange: (proj) => patchWorkspaceProject(wsId, proj),
+          onStatus: (msg) => {
+            setStatusById((prev) => ({ ...prev, [wsId]: msg }));
+          },
+        });
+        patchWorkspaceProject(wsId, next);
+        const garbed = next.nodes.find((n) => n.kind === 'text_to_image')?.data;
+        setStatusById((prev) => ({
+          ...prev,
+          [wsId]: garbed?.garbedImageUrl
+            ? 'Clothed preview ready — nude body still used for mesh'
+            : garbed?.garbedStatusMessage || 'Clothed preview skipped',
+        }));
+      } catch (err) {
+        const detail = err?.message || 'Clothed preview failed';
+        setStatusById((prev) => ({ ...prev, [wsId]: detail }));
+        patchWorkspaceProject(wsId, (proj) => {
+          const node = proj.nodes.find((n) => n.kind === 'text_to_image');
+          if (!node) return proj;
+          return updateNode(proj, node.id, { data: { garbedStatusMessage: detail } });
+        });
+      } finally {
+        setRunningById((prev) => ({ ...prev, [wsId]: false }));
+      }
+    })();
+    return undefined;
+  }, [
+    isConnected,
+    activeId,
+    project,
+    createAndStartTask,
+    getTask,
+    getAllTasks,
+    getApiEndpoint,
+    taskManager,
+    patchWorkspaceProject,
+  ]);
 
   // Body+Cloth: if mesh finished (incl. after refresh / lost JS await) but wrap
   // never started, continue template_wrap + clothing once per mesh job.

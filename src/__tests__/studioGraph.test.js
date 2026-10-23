@@ -22,8 +22,11 @@ import {
   recoverInterruptedStudioNodes,
   clearStaleStudioInFlightNodes,
   studioProjectHasInFlightWork,
+  studioClothedPreviewOwed,
   getStudioInFlightStatusMessage,
+  getStudioRefreshBannerMessage,
   getStudioStickyBannerMessage,
+  studioBannerByWorkspace,
   hydrateStudioImageFromTasks,
   hydrateStudioClothingFromTasks,
   hydrateStudioProjectFromTasks,
@@ -377,6 +380,46 @@ describe('studioGraph', () => {
         'Building Standard Image to Textured 3D Mesh mesh…',
       ),
     ).toMatch(/template_wrap|Auto-rigging/i);
+  });
+
+  it('restores the status bar after a hard refresh from the saved project', () => {
+    let project = createKreaTrellisTemplate({ prompt: 'cyberpunk' });
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    project = updateNode(project, image.id, {
+      status: 'completed',
+      data: { imageUrl: '/api/v1/system/jobs/job-done/download', jobId: 'job-done' },
+    });
+    expect(getStudioRefreshBannerMessage(project)).toBe(
+      'Image ready — review preview, then Generate mesh',
+    );
+    const running = updateNode(project, image.id, {
+      status: 'running',
+      data: { startedAt: '2026-10-23T03:09:02.000Z', statusMessage: 'Generating image…' },
+    });
+    expect(getStudioRefreshBannerMessage(running)).toMatch(/Generating image/i);
+    expect(studioBannerByWorkspace({ activeId: 'ws-1', workspaces: [{ id: 'ws-1', project }] })).toEqual({
+      'ws-1': 'Image ready — review preview, then Generate mesh',
+    });
+  });
+
+  it('keeps the status bar up while the fully clothed preview is still owed', () => {
+    let project = createKreaComposableAvatarBodyTemplate({ prompt: 'cyberpunk' });
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    project = updateNode(project, image.id, {
+      status: 'completed',
+      data: {
+        imageUrl: '/api/v1/system/jobs/body-1/download',
+        jobId: 'body-1',
+      },
+    });
+    expect(studioClothedPreviewOwed(project)).toBe(true);
+    expect(studioProjectHasInFlightWork(project)).toBe(true);
+    expect(getStudioInFlightStatusMessage(project)).toBe('Generating fully clothed preview image…');
+    project = updateNode(project, image.id, {
+      data: { garbedImageUrl: '/api/v1/system/jobs/garbed-1/download' },
+    });
+    expect(studioClothedPreviewOwed(project)).toBe(false);
+    expect(studioProjectHasInFlightWork(project)).toBe(false);
   });
 
   it('studioProjectHasInFlightWork is false when all nodes idle', () => {
