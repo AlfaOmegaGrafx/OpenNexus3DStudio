@@ -53,7 +53,7 @@ import {
 } from '../library/avatarPipelineCatalog.js';
 import { runStudioPipeline } from '../library/studioGraphExecutor.js';
 import { resolveTextToImageDownloadUrl } from '../library/taskModelUrl.js';
-import { setLabContinuityAdapters, publishLabContinuity } from '../library/labContinuity.js';
+import { keepLocalClothingSettings, setLabContinuityAdapters, publishLabContinuity } from '../library/labContinuity.js';
 import TextToImagePromptOptions from '../components/TextToImagePromptOptions.jsx';
 import StudioGraphView from '../components/studio/StudioGraphView.jsx';
 import StudioKanbanView from '../components/studio/StudioKanbanView.jsx';
@@ -160,9 +160,10 @@ function StudioPageInner() {
     setLabContinuityAdapters({
       applyClothing: async (clothing) => {
         if (!clothing?.workspaces?.length) return;
+        const kept = keepLocalClothingSettings(clothing, storeRef.current);
         const next = {
-          activeId: clothing.activeId || clothing.workspaces[0].id,
-          workspaces: clothing.workspaces.map((w) => ({
+          activeId: kept.activeId || kept.workspaces[0].id,
+          workspaces: kept.workspaces.map((w) => ({
             ...w,
             project: recoverInterruptedStudioNodes(
               migrateStudioProject(bindProjectToWorkspace(w.project, w.id)),
@@ -252,16 +253,26 @@ function StudioPageInner() {
     const tpl = getStudioTemplate(requested);
     if (!tpl || tpl.id !== requested) return;
     deepLinkTemplateAppliedRef.current = true;
-    const headTrack = normalizeHeadTrack(searchParams.get('head_track'));
+    const headTrackRaw = searchParams.get('head_track');
+    const hasHeadTrack = headTrackRaw != null && String(headTrackRaw).trim() !== '';
+    const headTrack = hasHeadTrack ? normalizeHeadTrack(headTrackRaw) : null;
+    // Clothing Studio opens with ?template= on every refresh. That entry must
+    // not replace the image options, clothing list, or head track already saved.
+    if (project?.templateId === tpl.id && !hasHeadTrack) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('template');
+      setSearchParams(next, { replace: true });
+      return;
+    }
     const promptOpts = {
       ...getTextToImagePromptOptions(project),
-      head_track: headTrack,
+      ...(hasHeadTrack ? { head_track: headTrack } : {}),
     };
     if (project?.templateId !== tpl.id) {
       setProject((prev) =>
         setTextToImagePromptOptions(
           applyStudioTemplate(prev, tpl.id, {
-            promptOptions: { head_track: headTrack },
+            promptOptions: promptOpts,
           }),
           promptOpts,
         ),
@@ -558,6 +569,9 @@ function StudioPageInner() {
   const apiEndpoint =
     getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
   const imageReady = Boolean(imageUrl) && imageNode?.status === 'completed';
+  const canContinueLastRun =
+    imageReady ||
+    (rigNode?.status === 'completed' && Boolean(rigNode?.data?.meshUrl));
   // jobId alone is enough to unlock Auto-rig if meshUrl hydration lagged after refresh.
   const meshReady =
     meshNode?.status === 'completed' &&
@@ -744,9 +758,18 @@ function StudioPageInner() {
       const finishedBodyImage = currentProject.nodes.find(
         (n) => n.kind === 'text_to_image' && n.status === 'completed' && n.data?.imageUrl,
       );
-      const resumeBodyImage = mode === 'full' && Boolean(finishedBodyImage);
+      const finishedRig = currentProject.nodes.find(
+        (n) => n.kind === 'auto_rigging' && n.status === 'completed' && n.data?.meshUrl,
+      );
+      // Run full pipeline always starts over. Continue from last run keeps finished cards.
+      const resumeClothing =
+        (mode === 'continue' || mode === 'clothing') && Boolean(finishedRig);
+      const resumeBodyImage =
+        mode === 'continue' && Boolean(finishedBodyImage) && !resumeClothing;
       const label =
-        resumeBodyImage
+        mode === 'clothing' || resumeClothing
+          ? 'Continuing clothing from the finished auto-rig…'
+          : resumeBodyImage
           ? 'Continuing full pipeline from the finished body image…'
           : mode === 'image'
           ? multi
@@ -767,15 +790,16 @@ function StudioPageInner() {
 
       // Wipe cards for stages this mode will regenerate — not upstream inputs.
       // Auto-rig must keep image + mesh cards (meshUrl) or the chain has no input.
-      const clearFromKind =
-        resumeBodyImage || mode === 'mesh'
+      const clearFromKind = resumeClothing
+        ? null
+        : resumeBodyImage || mode === 'mesh'
           ? 'image_to_3d'
           : mode === 'rig'
             ? 'auto_rigging'
             : 'text_to_image';
-      let next = clearStudioStageCardsForNewRun(currentProject, {
-        fromKind: clearFromKind,
-      });
+      let next = clearFromKind
+        ? clearStudioStageCardsForNewRun(currentProject, { fromKind: clearFromKind })
+        : currentProject;
       patchWorkspaceProject(wsId, next);
 
       try {
@@ -852,6 +876,16 @@ function StudioPageInner() {
           setStatusById((prev) => ({
             ...prev,
             [wsId]: 'Image ready — review preview, then Generate mesh',
+          }));
+        } else if (mode === 'clothing' || resumeClothing) {
+          next = await runStudioPipeline(next, deps, {
+            skipKinds: ['text_to_image', 'image_to_3d', 'auto_rigging'],
+            skipArc2AvatarHead: true,
+            isAborted,
+          });
+          setStatusById((prev) => ({
+            ...prev,
+            [wsId]: 'Body wrap + clothing complete',
           }));
         } else {
           next = await runStudioPipeline(next, deps, {
@@ -967,6 +1001,41 @@ function StudioPageInner() {
     activeId,
     runPipeline,
   ]);
+
+  // Body+Cloth: rig finished but clothing never started (page stayed on the huge VRM).
+  useEffect(() => {
+    if (!isComposableBody || !isConnected || running) return undefined;
+    if (userStoppedRef.current) return undefined;
+    const rig = project.nodes.find((n) => n.kind === 'auto_rigging');
+    const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
+    if (rig?.status !== 'completed' || !rig?.data?.meshUrl) return undefined;
+    const accessories = Array.isArray(clothing?.data?.accessories)
+      ? clothing.data.accessories
+      : [];
+    const results = Array.isArray(clothing?.data?.results) ? clothing.data.results : [];
+    const started = results.some((r) => r?.imageUrl || r?.meshUrl || r?.traitUrl || r?.jobId);
+    if (!accessories.length || started) return undefined;
+    if (
+      clothing?.status === 'running' ||
+      clothing?.status === 'completed' ||
+      clothing?.status === 'failed'
+    ) {
+      return undefined;
+    }
+    if (studioProjectHasInFlightWork(project)) return undefined;
+    const key = `cloth:${String(rig.data.jobId || rig.data.meshUrl)}`;
+    if (bodyClothAutoContinueRef.current.has(key)) return undefined;
+    bodyClothAutoContinueRef.current.add(key);
+    const t = setTimeout(() => {
+      if (userStoppedRef.current) return;
+      setStatusById((prev) => ({
+        ...prev,
+        [activeId]: 'Auto-rig ready — continuing clothing…',
+      }));
+      void runPipeline('clothing');
+    }, 800);
+    return () => clearTimeout(t);
+  }, [isComposableBody, isConnected, running, project, activeId, runPipeline]);
 
   const rerunClothingGarment = useCallback(
     async (accessoryIndex) => {
@@ -1133,16 +1202,41 @@ function StudioPageInner() {
                   Auto-rig mesh
                 </button>
               </span>
-              <span className="studio-btn-wrap" title={promptGatedTitle('Run full pipeline')}>
-                <button
-                  type="button"
-                  className="studio-btn primary"
-                  onClick={() => void runPipeline('full')}
-                  disabled={running || !isConnected || !prompt.trim()}
+              <div className="studio-run-stack">
+                <span className="studio-btn-wrap" title={promptGatedTitle('Run full pipeline')}>
+                  <button
+                    type="button"
+                    className="studio-btn primary"
+                    data-testid="studio-run-full-btn"
+                    onClick={() => void runPipeline('full')}
+                    disabled={running || !isConnected || !prompt.trim()}
+                  >
+                    {running ? 'Running…' : 'Run full pipeline'}
+                  </button>
+                </span>
+                <span
+                  className="studio-btn-wrap"
+                  title={
+                    running
+                      ? 'Pipeline already running in this workspace'
+                      : !isConnected
+                        ? 'Connect the API (API Status) first'
+                        : canContinueLastRun
+                          ? 'Keep the finished image, mesh, and rig, and continue from there'
+                          : 'Finish an image or auto-rig first'
+                  }
                 >
-                  {running ? 'Running…' : 'Run full pipeline'}
-                </button>
-              </span>
+                  <button
+                    type="button"
+                    className="studio-btn ghost"
+                    data-testid="studio-continue-last-run-btn"
+                    onClick={() => void runPipeline('continue')}
+                    disabled={running || !isConnected || !canContinueLastRun}
+                  >
+                    Continue from last run.
+                  </button>
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -1471,7 +1565,7 @@ function StudioPageInner() {
         ) : imageReady ? (
           <span className="studio-footer-hint">
             Image ready below — click <strong>Generate mesh</strong> when you are satisfied, or{' '}
-            <strong>Run full pipeline</strong> to continue automatically.
+            <strong>Continue from last run.</strong> Run full pipeline starts over.
           </span>
         ) : (
           <span className="studio-footer-hint">

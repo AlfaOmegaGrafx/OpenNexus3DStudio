@@ -1,0 +1,34 @@
+---
+description: HARD — Clothing Studio settings survive refresh (2026-10-23) is user-locked
+alwaysApply: true
+---
+
+# Clothing Studio settings survive refresh — user-locked (2026-10-23)
+
+**User:** Lock the refresh fix. Image options, the clothing list, and the head job id stay after a reload. This worked, then stopped, then was restored.
+
+Unlock only if the user says **`Unlock studio-settings-persist-20261023`** in this turn.
+
+| Slice | Paths | Invariant |
+|----|----|-----|
+| Saved settings travel with the studio snapshot | `src/library/labContinuity.js` | Strip keeps `promptOptions`, `clothingText`, and `modelPreference`. Project data keeps `clothingText`, `headJobId`, `headSplatUrl`, and `faceSelfieName`. `keepLocalClothingSettings` fills any of those the snapshot omitted. |
+| Refresh entry does not reset options | `src/pages/StudioPage.jsx` | `?template=` with no `head_track` leaves a matching template's saved prompt options alone. |
+| Test | `src/__tests__/labContinuity.test.js` | `keeps image options and the clothing list across a refresh snapshot` |
+
+## Do not
+
+- Drop `promptOptions` or `clothingText` from the continuity strip
+- Apply a remote clothing snapshot over a tab that already has those settings
+- Force `head_track` back to the default on every Clothing Studio refresh
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-studio-sync-invariants.sh
+```
+
+## Related
+
+- Claim id: `lock-studio-settings-persist-20261023`
+- Mirror: `~/.cursor/rules/studio-settings-persist-20261023-protected.mdc`
+- `user-lock-do-not-touch.mdc`

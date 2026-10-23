@@ -441,6 +441,18 @@ else
   die "missing scripts/verify-msf-browser-root.sh"
 fi
 
+# --- Clothing Studio settings survive refresh (2026-10-23) ---
+need "src/library/labContinuity.js" 'promptOptions' \
+  "Continuity strip keeps image prompt options"
+need "src/library/labContinuity.js" 'keepLocalClothingSettings' \
+  "Refresh keeps local clothing settings the snapshot omitted"
+need "src/library/labContinuity.js" 'clothingText' \
+  "Continuity keeps the clothing list"
+need "src/pages/StudioPage.jsx" 'project\?\.templateId === tpl\.id && !hasHeadTrack' \
+  "Clothing Studio refresh does not reset saved image options"
+need "src/__tests__/labContinuity.test.js" 'keeps image options and the clothing list across a refresh snapshot' \
+  "Refresh settings persistence test"
+
 echo ""
 if [[ "$fail" -ne 0 ]]; then
   echo "RESULT: FAIL — fix regressions before sync-changes-to-pc.sh --include-src" >&2

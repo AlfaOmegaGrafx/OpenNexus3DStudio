@@ -159,6 +159,11 @@ export function stripClothingWorkspacesForContinuity(store) {
     const nodes = Array.isArray(project.nodes)
       ? project.nodes.map((n) => stripStudioNode(n))
       : [];
+    const projectData = project.data && typeof project.data === 'object' ? project.data : {};
+    const data = {};
+    for (const key of ['clothingText', 'headJobId', 'headSplatUrl', 'faceSelfieName']) {
+      if (projectData[key] != null && projectData[key] !== '') data[key] = projectData[key];
+    }
     return {
       id: ws.id,
       name: ws.name || project.name || 'Workspace',
@@ -167,6 +172,7 @@ export function stripClothingWorkspacesForContinuity(store) {
         id: project.id,
         name: project.name,
         templateId: project.templateId,
+        data,
         nodes,
         edges: Array.isArray(project.edges) ? project.edges : [],
       },
@@ -175,6 +181,51 @@ export function stripClothingWorkspacesForContinuity(store) {
   return {
     activeId: store.activeId || workspaces[0]?.id || null,
     workspaces,
+  };
+}
+
+const CLOTHING_SETTINGS_NODE_KEYS = ['promptOptions', 'clothingText', 'modelPreference', 'editPrompt'];
+const CLOTHING_SETTINGS_PROJECT_KEYS = ['clothingText', 'headJobId', 'headSplatUrl', 'faceSelfieName'];
+
+/**
+ * A refresh pulls the last cross-device snapshot. Older snapshots omitted
+ * image options and the clothing list. Keep those from the tab that already
+ * has them.
+ * @param {object|null|undefined} remoteClothing
+ * @param {{ workspaces?: object[] }|null|undefined} localStore
+ */
+export function keepLocalClothingSettings(remoteClothing, localStore) {
+  if (!remoteClothing?.workspaces?.length) return remoteClothing;
+  const localById = new Map((localStore?.workspaces || []).map((ws) => [ws.id, ws]));
+  return {
+    ...remoteClothing,
+    workspaces: remoteClothing.workspaces.map((ws) => {
+      const localProject = localById.get(ws.id)?.project;
+      const remoteProject = ws.project || {};
+      if (!localProject) return ws;
+      const data = { ...(remoteProject.data || {}) };
+      const localData = localProject.data || {};
+      for (const key of CLOTHING_SETTINGS_PROJECT_KEYS) {
+        if ((data[key] == null || data[key] === '') && localData[key]) {
+          data[key] = localData[key];
+        }
+      }
+      const localNodes = Array.isArray(localProject.nodes) ? localProject.nodes : [];
+      const nodes = (remoteProject.nodes || []).map((node) => {
+        const localNode =
+          localNodes.find((n) => n.id === node.id) ||
+          localNodes.find((n) => n.kind && n.kind === node.kind);
+        if (!localNode?.data) return node;
+        const nextData = { ...(node.data || {}) };
+        for (const key of CLOTHING_SETTINGS_NODE_KEYS) {
+          if (nextData[key] == null && localNode.data[key] != null) {
+            nextData[key] = localNode.data[key];
+          }
+        }
+        return { ...node, data: nextData };
+      });
+      return { ...ws, project: { ...remoteProject, data, nodes } };
+    }),
   };
 }
 
@@ -202,8 +253,13 @@ function stripStudioNode(node) {
     'garbedStartedAt',
     'garbedCompletedAt',
     'meshUrl',
+    'inputMeshUrl',
+    'inputMeshJobId',
     'model',
+    'modelPreference',
     'rigMode',
+    'promptOptions',
+    'clothingText',
     'appearance_slot',
     'clothing_label',
     'accessories',
@@ -217,7 +273,7 @@ function stripStudioNode(node) {
       slim.results = data.results.map((r) => stripResultEntry(r)).filter(Boolean);
       continue;
     }
-    if ((key === 'imageUrl' || key === 'garbedImageUrl' || key === 'meshUrl') && typeof data[key] === 'string') {
+    if ((key === 'imageUrl' || key === 'garbedImageUrl' || key === 'meshUrl' || key === 'inputMeshUrl') && typeof data[key] === 'string') {
       slim[key] = sanitizeContinuityUrl(data[key]) || data[key];
       continue;
     }
