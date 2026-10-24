@@ -171,6 +171,32 @@ need "src/components/studio/StudioGraphView.jsx" "onClothingEditPromptChange" \
 need "src/library/studioGraph.js" "setClothingEditPrompt" \
   "Per-garment Mage Edit prompt helper"
 
+# --- Run controls locked 2026-10-24 (Mage Edit, Re-run, charge, zoom, status, settings) ---
+need "src/components/studio/StudioStagePreviews.jsx" "studio-rerun-btn" \
+  "Stage garment cards keep Re-run"
+need "src/components/studio/StudioStagePreviews.jsx" "onRerunClothing" \
+  "Stage Re-run calls onRerunClothing"
+need "src/components/studio/StudioFlowNode.jsx" "studio-rerun-btn" \
+  "Graph garment cards keep Re-run"
+need "src/pages/StudioPage.jsx" "onRerunClothing" \
+  "Studio wires Re-run"
+need "src/library/paidApiClient.js" "askMeshChargeChoice" \
+  "Mesh charge dialog"
+need "src/library/paidApiClient.js" "This mesh charges" \
+  "Charge dialog title uses the quote"
+need "src/library/paidApiClient.js" "This charge only" \
+  "Charge dialog keeps This charge only"
+need "src/library/paidApiClient.js" "Batch selected clothing" \
+  "Charge dialog keeps Batch selected clothing"
+need "src/components/TaskMeshPreview.jsx" "keepWheelOnMesh" \
+  "Card zoom keeps the wheel on the mesh"
+need "src/components/TaskMeshPreview.jsx" "nowheel" \
+  "Card preview keeps the nowheel class"
+need "src/library/labContinuity.js" "promptOptions" \
+  "Saved image options survive the continuity strip"
+need "src/library/labContinuity.js" "clothingText" \
+  "Saved clothing list survives the continuity strip"
+
 # --- Grab-scroll + task/studio previews (regressions: HTML SPA for mesh, missing drag) ---
 need "src/components/TaskManager.jsx" 'useDragToScroll' "Task Manager imports useDragToScroll"
 need "src/components/TaskManager.jsx" 'completedScrollRef' "Completed list drag-scroll ref"

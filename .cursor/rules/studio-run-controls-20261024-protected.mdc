@@ -1,0 +1,42 @@
+---
+description: HARD — Clothing Studio Mage Edit, Re-run, charge dialog, zoom, status bar, and saved settings are user-locked
+alwaysApply: true
+---
+
+# Clothing Studio run controls — user-locked (2026-10-24)
+
+Mirror of `~/.cursor/rules/studio-run-controls-20261024-protected.mdc`.
+
+**User:** Lock Mage Edit, Re-run, the charge dialog, the zoom fix, the status bar, and the saved settings.
+
+Unlock only if the user says **`Unlock studio-run-controls-20261024`** in this turn.
+
+Mage Edit, the status bar, and saved settings also stay on `Unlock mage-edit-clothing-cards`, `Unlock studio-status-bar-20261023`, and `Unlock studio-settings-persist-20261023`.
+
+| Slice | Paths | Invariant |
+|----|----|-----|
+| Mage Edit | `StudioStagePreviews.jsx`, `StudioFlowNode.jsx`, `StudioPage.jsx`, `StudioGraphView.jsx`, `studioGraph.js`, `StudioPage.css` | **Mage Edit** textarea (`.studio-clothing-mage-field`) stays on each garment card. `onClothingEditPromptChange` / `setClothingEditPrompt` stay wired. |
+| Re-run | `StudioStagePreviews.jsx`, `StudioFlowNode.jsx`, `StudioPage.jsx`, `StudioGraphView.jsx` | Each garment card keeps **Re-run** (`.studio-rerun-btn`) calling `onRerunClothing`. |
+| Charge dialog | `src/library/paidApiClient.js` | `askMeshChargeChoice` opens only after a **402**. Title is `This mesh charges ${price}.` Buttons stay **This charge only**, **Batch charge**, **Batch selected clothing**, and **Cancel**. Amounts come from the 402 quote. Do not hardcode a price. |
+| Zoom | `src/components/TaskMeshPreview.jsx` | The card wheel listener is `keepWheelOnMesh` with `preventDefault`, registered `{ passive: false }`. The preview root keeps the `nowheel` class. |
+| Status bar | `studioGraph.js`, `StudioPage.jsx` | `studioProjectHasInFlightWork` stays in the running flag. A Body+Cloth body image with no clothed preview stays in flight. Refresh restores the saved line. Do not start the status state as `{}`. |
+| Saved settings | `labContinuity.js`, `StudioPage.jsx` | A refresh keeps `promptOptions`, `clothingText`, `modelPreference`, and `headJobId`. `?template=` with no `head_track` does not reset saved prompt options. |
+
+## Do not
+
+- Remove Mage Edit or Re-run while fixing a card fetch
+- Open the charge dialog when the probe is not 402, or invent a new price
+- Remove `keepWheelOnMesh` or the `nowheel` class
+- Start the status state as an empty object, or treat a Body+Cloth body image with no clothed preview as idle
+- Drop `promptOptions` or `clothingText` from the continuity strip
+
+## Mechanical check
+
+```bash
+bash scripts/verify-studio-sync-invariants.sh
+```
+
+## Related
+
+- Claim id: `lock-studio-run-controls-20261024`
+- `user-lock-do-not-touch.mdc`
