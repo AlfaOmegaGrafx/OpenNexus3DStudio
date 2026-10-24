@@ -2,7 +2,9 @@ import React, { memo } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import TaskMeshPreview from '../TaskMeshPreview.jsx';
 import StudioAuthenticatedThumb from './StudioAuthenticatedThumb.jsx';
-import { nodeHasStudioArtifact, formatStudioNodeTiming } from '../../library/studioGraph.js';
+import { clothingCardPromptName, nodeHasStudioArtifact, formatStudioNodeTiming } from '../../library/studioGraph.js';
+import { rigCardPreviewUrl } from '../../library/taskModelUrl.js';
+import { buildMainAppLoadMeshHref } from '../../library/studioCombinedOutfit.js';
 
 const STATUS_CLASS = {
   idle: 'studio-status-idle',
@@ -129,7 +131,7 @@ function StudioFlowNode({ data }) {
         <div className="studio-flow-node-preview nodrag nopan" onClick={(e) => e.stopPropagation()}>
           <TaskMeshPreview
             className="studio-node-mesh-preview"
-            meshUrl={payload.meshUrl}
+            meshUrl={kind === 'auto_rigging' ? (rigCardPreviewUrl(payload.meshUrl) || payload.meshUrl) : payload.meshUrl}
             apiEndpoint={apiEndpoint}
             boneToggle={kind === 'auto_rigging'}
             defaultShowBones={kind === 'auto_rigging'}
@@ -148,13 +150,19 @@ function StudioFlowNode({ data }) {
                   objectName: acc.object_name,
                 }))
           ).map((item, index) => {
-            const url = item.traitUrl || item.meshUrl;
+            const url = item.traitUrl || null;
             const accessories = clothingAccessories;
-            const accessoryIndex = accessories.findIndex(
+            let accessoryIndex = accessories.findIndex(
               (a) =>
                 (a.label === item.label && a.appearance_slot === item.appearance_slot) ||
                 (item.objectName && a.object_name === item.objectName),
             );
+            if (accessoryIndex < 0 && !item.label && item.appearance_slot) {
+              const slotHits = accessories
+                .map((a, slotIndex) => ({ a, slotIndex }))
+                .filter((row) => row.a.appearance_slot === item.appearance_slot);
+              if (slotHits.length === 1) accessoryIndex = slotHits[0].slotIndex;
+            }
             const resolvedIndex = accessoryIndex >= 0 ? accessoryIndex : index;
             const acc = accessories[resolvedIndex] || null;
             const editPrompt = typeof acc?.editPrompt === 'string' ? acc.editPrompt : '';
@@ -162,13 +170,16 @@ function StudioFlowNode({ data }) {
               typeof data?.onRerunClothing === 'function' &&
               resolvedIndex >= 0 &&
               Boolean(item.traitUrl || item.meshUrl || item.imageUrl);
+            const cardName =
+              clothingCardPromptName(acc, item) || item.appearance_slot || 'Clothing';
+            const viewportHrefForPiece = buildMainAppLoadMeshHref(url);
             return (
               <div
                 key={`${item.objectName || item.label || 'garment'}_${index}`}
                 className="studio-flow-node-clothing-item"
               >
                 <div className="studio-flow-node-clothing-item-label">
-                  {item.appearance_slot || item.label || `#${index + 1}`}
+                  {cardName}
                   {canRerun ? (
                     <button
                       type="button"
@@ -185,6 +196,19 @@ function StudioFlowNode({ data }) {
                       }
                     >
                       Re-run
+                    </button>
+                  ) : null}
+                  {viewportHrefForPiece ? (
+                    <button
+                      type="button"
+                      className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        window.location.assign(viewportHrefForPiece);
+                      }}
+                      title="Load this rigged garment into the main OpenNexus 3D viewport"
+                    >
+                      Open in viewport
                     </button>
                   ) : null}
                 </div>
@@ -206,7 +230,7 @@ function StudioFlowNode({ data }) {
                     />
                   </label>
                 ) : null}
-                {item.imageUrl && !url ? (
+                {item.imageUrl ? (
                   <StudioAuthenticatedThumb
                     imageUrl={item.imageUrl}
                     apiEndpoint={apiEndpoint}
@@ -218,11 +242,13 @@ function StudioFlowNode({ data }) {
                     className="studio-node-mesh-preview"
                     meshUrl={url}
                     apiEndpoint={apiEndpoint}
+                    label={item.appearance_slot || 'Rigged'}
                     boneToggle
-                    defaultShowBones={Boolean(item.traitUrl)}
-                    label={item.traitUrl ? 'Trait' : 'Mesh'}
+                    defaultShowBones
+                    boneSlot={item.appearance_slot || acc?.appearance_slot || ''}
                   />
-                ) : !item.imageUrl ? (
+                ) : null}
+                {!item.imageUrl && !url ? (
                   <div className="studio-flow-node-hint">Pending…</div>
                 ) : null}
               </div>

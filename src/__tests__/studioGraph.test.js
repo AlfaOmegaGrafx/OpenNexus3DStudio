@@ -28,6 +28,7 @@ import {
   getStudioStickyBannerMessage,
   studioBannerByWorkspace,
   hydrateStudioImageFromTasks,
+  clothingCardPromptName,
   hydrateStudioClothingFromTasks,
   hydrateStudioProjectFromTasks,
   reconcileStudioChainArtifacts,
@@ -1367,6 +1368,19 @@ describe('studioGraph', () => {
     expect(project.nodes.find((n) => n.kind === 'auto_rigging').data.meshUrl).toContain('job-rig');
   });
 
+  it('clothing card title uses the clothing prompt line', () => {
+    expect(
+      clothingCardPromptName(
+        { label: 'chrome electric cyan techwear high-top sneakers' },
+        { label: null, appearance_slot: 'Shoes' },
+      ),
+    ).toBe('chrome electric cyan techwear high-top sneakers');
+    expect(clothingCardPromptName(null, { label: 'Garment 2' })).toBe('');
+    expect(clothingCardPromptName({ label: '' }, { clothing_label: 'acid green gloves' })).toBe(
+      'acid green gloves',
+    );
+  });
+
   it('hydrateStudioClothingFromTasks reattaches MeshMonk garments by object_name', () => {
     let project = createKreaComposableAvatarBodyTemplate({ prompt: 'body' });
     project = { ...project, name: 'MeshMonk' };
@@ -1487,6 +1501,93 @@ describe('studioGraph', () => {
     expect(total).toBe(1);
     expect(done).toBe(1);
     expect(results[0]?.traitUrl).toContain('job-api-chest');
+  });
+
+  it('hydrateStudioClothingFromTasks fills a stripped card from the garment token', () => {
+    let project = createKreaComposableAvatarBodyTemplate({ prompt: 'body' });
+    project = { ...project, name: 'Textured 3D Mesh' };
+    project = setClothingText(
+      project,
+      'Chest: chrome electric cyan circuit-print coat\nLegs: chrome acid green wear chrome shin guards',
+    );
+    const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
+    const accessories = clothing.data.accessories;
+    project = updateNode(project, clothing.id, {
+      status: 'completed',
+      data: {
+        accessories,
+        results: [
+          {
+            label: null,
+            objectName: null,
+            appearance_slot: 'Chest',
+            imageUrl: null,
+            meshUrl: null,
+            traitUrl: null,
+          },
+          {
+            label: null,
+            objectName: null,
+            appearance_slot: 'Legs',
+            imageUrl: '/api/v1/system/jobs/legs-img/download',
+            meshUrl: '/api/v1/system/jobs/legs-mesh/download',
+            traitUrl: null,
+            jobId: 'legs-rig',
+          },
+        ],
+      },
+    });
+
+    project = hydrateStudioClothingFromTasks(project, [
+      {
+        id: 't-chest-img',
+        type: 'text-to-image',
+        status: 'completed',
+        job_id: 'chest-img',
+        prompt: 'chrome electric cyan circuit-print coat, Chest slot wearable',
+        result: { feature: 'text_to_image' },
+      },
+      {
+        id: 't-chest-mesh',
+        type: 'image-to-3d',
+        status: 'completed',
+        job_id: 'chest-mesh',
+        options: {
+          object_name: 'studio_bc_20261024T0924_chrome_electric_cyan_circuit_print_coat_',
+          appearance_slot: 'Chest',
+        },
+        result: {
+          feature: 'image_to_textured_mesh',
+          mesh_url: '/api/v1/system/jobs/chest-mesh/download',
+        },
+      },
+      {
+        id: 't-legs-rig',
+        type: 'auto-rigging',
+        status: 'completed',
+        job_id: 'legs-rig',
+        options: {
+          object_name: 'studio_bc_20261024T0936_chrome_acid_green_wear_chrome_shin_guard',
+          appearance_slot: 'Legs',
+          rig_mode: AUTO_RIG_MODES.APPEARANCE_COMPONENT,
+        },
+        result: {
+          feature: 'auto_rig',
+          inputs: { rig_mode: AUTO_RIG_MODES.APPEARANCE_COMPONENT, appearance_slot: 'Legs' },
+          mesh_url: '/api/v1/system/jobs/legs-rig/download',
+        },
+      },
+    ]);
+
+    const results = project.nodes.find((n) => n.kind === 'appearance_clothing').data.results;
+    const chest = results.find((r) => r.appearance_slot === 'Chest');
+    const legs = results.find((r) => r.appearance_slot === 'Legs');
+    expect(results.filter((r) => r.appearance_slot === 'Chest')).toHaveLength(1);
+    expect(chest.meshUrl).toContain('chest-mesh');
+    expect(chest.imageUrl).toContain('chest-img');
+    expect(chest.label).toContain('circuit-print coat');
+    expect(legs.traitUrl).toContain('legs-rig');
+    expect(legs.meshUrl).toContain('legs-mesh');
   });
 
   it('hydrateStudioProjectFromTasks also recovers clothing via heal path', () => {

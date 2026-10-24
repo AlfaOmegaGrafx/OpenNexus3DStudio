@@ -1303,7 +1303,22 @@ export function findClothingAccessoryIndex(project, item) {
     );
     if (byName >= 0) return byName;
   }
+  if (!item.label && item.appearance_slot) {
+    const slotHits = accessories
+      .map((a, index) => ({ a, index }))
+      .filter((row) => row.a.appearance_slot === item.appearance_slot);
+    if (slotHits.length === 1) return slotHits[0].index;
+  }
   return -1;
+}
+
+/** Clothing-card title: the accessory line from the clothing prompt. */
+export function clothingCardPromptName(accessory, result) {
+  const name = String(
+    accessory?.label || result?.label || result?.clothing_label || '',
+  ).trim();
+  if (!name || /^garment\s*\d+$/i.test(name)) return '';
+  return name;
 }
 
 export function getTextToImagePromptOptions(project) {
@@ -2208,6 +2223,7 @@ export function studioClothingObjectName(project, acc, index = 0) {
 function taskAppearanceSlot(task) {
   return String(
     task?.options?.appearance_slot ||
+      task?.result?.inputs?.appearance_slot ||
       task?.result?.generation_info?.appearance_slot ||
       task?.result?.rig_info?.appearance_slot ||
       task?.result?.rig_info?.equip_slot ||
@@ -2233,9 +2249,69 @@ function findClothingResultForAccessory(results, acc, objectName) {
     results.find(
       (r) =>
         (objectName && r?.objectName === objectName) ||
-        (r?.label === acc.label && r?.appearance_slot === acc.appearance_slot),
+        (r?.label === acc.label && r?.appearance_slot === acc.appearance_slot) ||
+        (r?.appearance_slot === acc.appearance_slot && !r?.label && !r?.objectName),
     ) || null
   );
+}
+
+function garmentToken(acc) {
+  return String(
+    slugifyObjectName(acc?.object_name || acc?.label || '', '') || '',
+  ).toLowerCase();
+}
+
+function taskNameIncludesGarment(task, acc) {
+  const token = garmentToken(acc).replace(/-/g, '_');
+  if (!token || token.length < 8) return false;
+  const name = String(taskObjectName(task) || '')
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, '_')
+    .replace(/[^\w.]+/g, '_');
+  if (!name) return false;
+  if (name.includes(token) || token.includes(name)) return true;
+  const head = token.slice(0, Math.min(token.length, 28));
+  return head.length >= 8 && name.includes(head);
+}
+
+function pickClothingTaskByGarment(
+  tasks,
+  { types = [], features = [], slot = '', acc = null, expectedRigMode = null } = {},
+) {
+  const wantSlot = String(slot || '').trim().toLowerCase();
+  const typeSet = new Set(types);
+  const featureSet = new Set(features);
+  const matches = sortTasksNewestFirst(
+    (tasks || []).filter((t) => {
+      if (!taskTerminalSuccess(t)) return false;
+      const typeOk = typeSet.has(t.type);
+      const featureOk = featureSet.has(t.result?.feature) || featureSet.has(t.feature);
+      if (!typeOk && !featureOk) return false;
+      if (wantSlot && String(taskAppearanceSlot(t) || '').toLowerCase() !== wantSlot) return false;
+      if (expectedRigMode && !taskMatchesExpectedBodyRig(t, expectedRigMode)) return false;
+      return taskNameIncludesGarment(t, acc);
+    }),
+  );
+  return matches[0] || null;
+}
+
+function pickGarmentImageTask(tasks, acc) {
+  const label = String(acc?.label || '').trim().toLowerCase();
+  if (label.length < 8) return null;
+  const matches = sortTasksNewestFirst(
+    (tasks || []).filter((t) => {
+      if (!taskTerminalSuccess(t)) return false;
+      const typeOk = t.type === 'text-to-image';
+      const featureOk = t.feature === 'text_to_image' || t.result?.feature === 'text_to_image';
+      if (!typeOk && !featureOk) return false;
+      const prompt = String(
+        t.prompt || t.result?.generation_info?.text_prompt || t.result?.text_prompt || '',
+      ).toLowerCase();
+      return prompt.includes(label);
+    }),
+  );
+  return matches[0] || null;
 }
 
 /**
@@ -2312,7 +2388,8 @@ function upsertClothingHydrateResult(results, entry) {
   const idx = next.findIndex(
     (r) =>
       (entry.objectName && r?.objectName === entry.objectName) ||
-      (r?.label === entry.label && r?.appearance_slot === entry.appearance_slot),
+      (r?.label === entry.label && r?.appearance_slot === entry.appearance_slot) ||
+      (r?.appearance_slot === entry.appearance_slot && !r?.label && !r?.objectName),
   );
   if (idx >= 0) {
     next[idx] = { ...next[idx], ...entry };
@@ -2403,7 +2480,7 @@ export function hydrateStudioClothingFromTasks(project, tasks = [], opts = {}) {
     if (!acc) return;
     const objectName = studioClothingObjectName(project, acc, index);
     const existing = findClothingResultForAccessory(results, acc, objectName);
-    if (clothingResultHasTrait(existing)) return;
+    if (existing?.traitUrl) return;
 
     let rigTask = pickWorkspaceScopedTask(list, {
       types: ['auto-rigging'],
@@ -2423,7 +2500,47 @@ export function hydrateStudioClothingFromTasks(project, tasks = [], opts = {}) {
       });
     }
 
-    if (!rigTask) return;
+    if (!rigTask) {
+      rigTask = pickClothingTaskByGarment(list, {
+        types: ['auto-rigging'],
+        features: ['auto_rig', 'auto_rigging', 'appearance_component'],
+        slot: acc.appearance_slot,
+        acc,
+        expectedRigMode: AUTO_RIG_MODES.APPEARANCE_COMPONENT,
+      });
+    }
+
+    if (!rigTask) {
+      if (existing?.meshUrl) return;
+      const meshOnly = pickClothingTaskByGarment(list, {
+        types: ['image-to-3d'],
+        features: ['image_to_3d', 'image_to_textured_mesh'],
+        slot: acc.appearance_slot,
+        acc,
+      });
+      const meshOnlyUrl = meshUrlFromTask(meshOnly);
+      if (!meshOnlyUrl) return;
+      const imageTask = pickGarmentImageTask(list, acc);
+      const slotName = acc.appearance_slot || 'Chest';
+      results = upsertClothingHydrateResult(results, {
+        label: acc.label,
+        appearance_slot: slotName,
+        objectName: taskObjectName(meshOnly) || objectName,
+        imageUrl: existing?.imageUrl || imageUrlFromTask(imageTask, opts.resolveImageUrl),
+        imageJobId: existing?.imageJobId || taskJobId(imageTask),
+        meshUrl: meshOnlyUrl,
+        meshJobId: taskJobId(meshOnly),
+        traitUrl: null,
+        jobId: null,
+        equipped: Boolean(existing?.equipped),
+        equipSlot: existing?.equipSlot || slotName,
+        statusMessage: null,
+        hydratedFromTasks: true,
+        ...timingFieldsFromTask(meshOnly, existing),
+      });
+      changed = true;
+      return;
+    }
 
     const traitUrl = meshUrlFromTask(rigTask);
     if (!traitUrl) return;
@@ -2455,6 +2572,13 @@ export function hydrateStudioClothingFromTasks(project, tasks = [], opts = {}) {
         imageJobId = taskJobId(imgTask) || imageJobId;
       }
     }
+    if (!imageUrl) {
+      const imageTask = pickGarmentImageTask(list, acc);
+      if (imageTask) {
+        imageUrl = imageUrlFromTask(imageTask, opts.resolveImageUrl);
+        imageJobId = taskJobId(imageTask) || imageJobId;
+      }
+    }
 
     let meshUrl = existing?.meshUrl || null;
     let meshJobId = existing?.meshJobId || null;
@@ -2464,6 +2588,18 @@ export function hydrateStudioClothingFromTasks(project, tasks = [], opts = {}) {
         features: ['image_to_3d', 'image_to_textured_mesh'],
         workspaceId,
         objectName: resolvedObjectName,
+      });
+      if (meshTask) {
+        meshUrl = meshUrlFromTask(meshTask);
+        meshJobId = taskJobId(meshTask) || meshJobId;
+      }
+    }
+    if (!meshUrl) {
+      const meshTask = pickClothingTaskByGarment(list, {
+        types: ['image-to-3d'],
+        features: ['image_to_3d', 'image_to_textured_mesh'],
+        slot: acc.appearance_slot,
+        acc,
       });
       if (meshTask) {
         meshUrl = meshUrlFromTask(meshTask);

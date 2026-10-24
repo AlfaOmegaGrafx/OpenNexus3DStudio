@@ -110,9 +110,39 @@ export function findPrimarySkinnedMesh(root) {
  */
 export const SKELETON_JOINT_SPHERE_RADIUS = 0.012;
 
+/** Hand / finger joints — smaller so clustered finger balls do not blob over the mesh. */
+export const SKELETON_HAND_JOINT_SPHERE_RADIUS = 0.0035;
+
+/**
+ * True for wrist + finger bones (Mixamo / VRM humanoid naming).
+ * @param {string|null|undefined} name
+ * @returns {boolean}
+ */
+export function isHandSkeletonBoneName(name) {
+  if (typeof name !== 'string' || !name) return false;
+  const n = name.replace(/^Normalized_/, '');
+  return /^(Left|Right)?Hand/i.test(n) || /(Thumb|Index|Middle|Ring|Pinky|Little)/i.test(n);
+}
+
 /** @returns {number} */
 export function getSkeletonJointSphereRadius() {
   return SKELETON_JOINT_SPHERE_RADIUS;
+}
+
+/**
+ * @param {string|{name?: string}|null|undefined} boneOrName
+ * @returns {number}
+ */
+export function getSkeletonJointSphereRadiusForBone(boneOrName) {
+  const name =
+    typeof boneOrName === 'string'
+      ? boneOrName
+      : boneOrName && typeof boneOrName === 'object'
+        ? boneOrName.name
+        : '';
+  return isHandSkeletonBoneName(name)
+    ? SKELETON_HAND_JOINT_SPHERE_RADIUS
+    : SKELETON_JOINT_SPHERE_RADIUS;
 }
 
 /**
@@ -1019,6 +1049,49 @@ export function getPrimarySkeletonBones(root) {
     return skinned.skeleton.bones;
   }
   return collectModelBones(root);
+}
+
+/**
+ * Clothing-card bone filter. A shoe card draws the feet, gloves the hands,
+ * pants the legs, a shirt the chest and arms, and a hat the head.
+ * The full template skeleton stays in the file; the card does not draw it.
+ * @param {string|null|undefined} slot
+ * @param {string|null|undefined} boneName
+ */
+export function clothingSlotShowsBone(slot, boneName) {
+  const n = String(boneName || '')
+    .toLowerCase()
+    .replace(/^normalized_/, '')
+    .replace(/^mixamorig[:_]/, '')
+    .replace(/^j_bip_[clr]_/, '');
+  const key = String(slot || '').trim().toLowerCase();
+  const has = (...parts) => parts.some((part) => n.includes(part));
+  if (key === 'shoes') {
+    return has('foot', 'toe') || (has('leg') && !has('upleg', 'upperleg'));
+  }
+  if (key === 'hands') {
+    return has('hand', 'forearm', 'lowerarm', 'thumb', 'index', 'middle', 'ring', 'pinky');
+  }
+  if (key === 'legs') {
+    return (
+      has('hips', 'upleg', 'upperleg', 'leg', 'foot', 'toe') &&
+      !has('spine', 'arm', 'hand', 'head', 'neck', 'shoulder')
+    );
+  }
+  if (key === 'chest' || key === 'body') {
+    return (
+      has('spine', 'chest', 'shoulder', 'upperarm', 'arm', 'hips') &&
+      !has('hand', 'leg', 'foot', 'head', 'neck', 'toe', 'thumb', 'index', 'middle', 'ring', 'pinky')
+    );
+  }
+  if (key === 'head' || key === 'hair') {
+    return has('head', 'eye', 'jaw', 'brow') && !has('neck');
+  }
+  if (key === 'neck') return has('neck') && !has('head');
+  if (key === 'waist') {
+    return has('hips', 'spine', 'upleg', 'upperleg') && !has('chest', 'head', 'arm', 'foot', 'hand');
+  }
+  return false;
 }
 
 /** @param {import('three').Bone[]} bones */

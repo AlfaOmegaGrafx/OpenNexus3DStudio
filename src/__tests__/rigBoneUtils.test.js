@@ -6,9 +6,13 @@ import {
   alignSkinnedMeshToRig,
   ensureCreatureTemplateFacesForward,
   getBoneDisplayWorldPosition,
+  clothingSlotShowsBone,
   getPrimarySkeletonBones,
   getSkeletonJointSphereRadius,
   SKELETON_JOINT_SPHERE_RADIUS,
+  SKELETON_HAND_JOINT_SPHERE_RADIUS,
+  getSkeletonJointSphereRadiusForBone,
+  isHandSkeletonBoneName,
   getSkinnedDisplayWorldBounds,
   getViewportLayoutBounds,
   anchorModelFeetToFloor,
@@ -43,6 +47,38 @@ describe('rigBoneUtils', () => {
   it('uses a fixed joint sphere radius for every model', () => {
     expect(getSkeletonJointSphereRadius()).toBe(SKELETON_JOINT_SPHERE_RADIUS);
     expect(getSkeletonJointSphereRadius()).toBe(0.012);
+  });
+
+  it('uses a smaller sphere radius for hand and finger bones', () => {
+    expect(isHandSkeletonBoneName('LeftHand')).toBe(true);
+    expect(isHandSkeletonBoneName('RightHandIndex2')).toBe(true);
+    expect(isHandSkeletonBoneName('Normalized_LeftHandThumb1')).toBe(true);
+    expect(isHandSkeletonBoneName('Hips')).toBe(false);
+    expect(getSkeletonJointSphereRadiusForBone('LeftHand')).toBe(
+      SKELETON_HAND_JOINT_SPHERE_RADIUS,
+    );
+    expect(getSkeletonJointSphereRadiusForBone('Spine')).toBe(SKELETON_JOINT_SPHERE_RADIUS);
+  });
+
+  it('clothing cards draw the slot bones and not the rest of the skeleton', () => {
+    expect(clothingSlotShowsBone('Shoes', 'LeftFoot')).toBe(true);
+    expect(clothingSlotShowsBone('Shoes', 'RightToeBase')).toBe(true);
+    expect(clothingSlotShowsBone('Shoes', 'LeftLeg')).toBe(true);
+    expect(clothingSlotShowsBone('Shoes', 'Head')).toBe(false);
+    expect(clothingSlotShowsBone('Shoes', 'LeftUpLeg')).toBe(false);
+    expect(clothingSlotShowsBone('Hands', 'LeftHand')).toBe(true);
+    expect(clothingSlotShowsBone('Hands', 'RightHandIndex2')).toBe(true);
+    expect(clothingSlotShowsBone('Hands', 'Hips')).toBe(false);
+    expect(clothingSlotShowsBone('Legs', 'LeftUpLeg')).toBe(true);
+    expect(clothingSlotShowsBone('Legs', 'RightFoot')).toBe(true);
+    expect(clothingSlotShowsBone('Legs', 'Spine')).toBe(false);
+    expect(clothingSlotShowsBone('Chest', 'Spine2')).toBe(true);
+    expect(clothingSlotShowsBone('Chest', 'LeftArm')).toBe(true);
+    expect(clothingSlotShowsBone('Chest', 'LeftHand')).toBe(false);
+    expect(clothingSlotShowsBone('Head', 'Head')).toBe(true);
+    expect(clothingSlotShowsBone('Head', 'Hips')).toBe(false);
+    expect(clothingSlotShowsBone('Neck', 'Neck')).toBe(true);
+    expect(clothingSlotShowsBone('Neck', 'Head')).toBe(false);
   });
 
   it('prefers active skinned skeleton bones for visualization', () => {

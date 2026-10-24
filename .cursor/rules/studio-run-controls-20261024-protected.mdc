@@ -21,6 +21,7 @@ Mage Edit, the status bar, and saved settings also stay on `Unlock mage-edit-clo
 | Zoom | `src/components/TaskMeshPreview.jsx` | The card wheel listener is `keepWheelOnMesh` with `preventDefault`, registered `{ passive: false }`. The preview root keeps the `nowheel` class. |
 | Status bar | `studioGraph.js`, `StudioPage.jsx` | `studioProjectHasInFlightWork` stays in the running flag. A Body+Cloth body image with no clothed preview stays in flight. Refresh restores the saved line. Do not start the status state as `{}`. |
 | Saved settings | `labContinuity.js`, `StudioPage.jsx` | A refresh keeps `promptOptions`, `clothingText`, `modelPreference`, and `headJobId`. `?template=` with no `head_track` does not reset saved prompt options. |
+| Clothing card rig | `StudioStagePreviews.jsx`, `StudioFlowNode.jsx`, `TaskMeshPreview.jsx`, `rigBoneUtils.js` | Each garment card title is the clothing-prompt name (`clothingCardPromptName`). The 3D view is the rigged garment (`traitUrl`), with the auto-rig **Bones** toggle on and **Open in viewport**. The overlay draws that slot's bones (`boneSlot` / `clothingSlotShowsBone`): shoes on the feet, gloves on the hands, pants on the legs, shirts on the chest and arms, headwear on the head. |
 
 ## Do not
 
@@ -29,6 +30,9 @@ Mage Edit, the status bar, and saved settings also stay on `Unlock mage-edit-clo
 - Remove `keepWheelOnMesh` or the `nowheel` class
 - Start the status state as an empty object, or treat a Body+Cloth body image with no clothed preview as idle
 - Drop `promptOptions` or `clothingText` from the continuity strip
+- Show the source mannequin mesh on a clothing card, or draw the full skeleton on that card
+- Replace the clothing-prompt name with `Garment 1` / `Garment 2`
+- Remove the clothing-card Bones toggle or Open in viewport button
 
 ## Mechanical check
 

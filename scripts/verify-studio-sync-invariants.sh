@@ -196,6 +196,18 @@ need "src/library/labContinuity.js" "promptOptions" \
   "Saved image options survive the continuity strip"
 need "src/library/labContinuity.js" "clothingText" \
   "Saved clothing list survives the continuity strip"
+need "src/library/studioGraph.js" "export function clothingCardPromptName" \
+  "Clothing card title is the clothing prompt name"
+need "src/components/studio/StudioStagePreviews.jsx" "boneSlot" \
+  "Stage clothing cards draw the slot bones"
+need "src/components/studio/StudioStagePreviews.jsx" "Open in viewport" \
+  "Stage clothing cards keep Open in viewport"
+need "src/components/studio/StudioFlowNode.jsx" "boneSlot" \
+  "Graph clothing cards draw the slot bones"
+need "src/library/rigBoneUtils.js" "export function clothingSlotShowsBone" \
+  "Clothing bone overlay is limited to the slot"
+need "src/components/TaskMeshPreview.jsx" "keepWheelOnMesh" \
+  "Card zoom wheel handler stays"
 
 # --- Grab-scroll + task/studio previews (regressions: HTML SPA for mesh, missing drag) ---
 need "src/components/TaskManager.jsx" 'useDragToScroll' "Task Manager imports useDragToScroll"

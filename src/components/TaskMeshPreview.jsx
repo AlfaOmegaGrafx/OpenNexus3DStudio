@@ -3,16 +3,28 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { get3daigcAuthHeaders } from '../library/taskManager.js';
-import { resolveTaskModelUrl } from '../library/taskModelUrl.js';
+import { resolveTaskModelUrl, rigCardPreviewUrl } from '../library/taskModelUrl.js';
 import {
+  clothingSlotShowsBone,
   getBoneDisplayWorldPosition,
   getPrimarySkeletonBones,
   getSkeletonJointSphereRadius,
+  getSkeletonJointSphereRadiusForBone,
 } from '../library/rigBoneUtils.js';
+import { meshPreviewViewLimits } from '../library/taskMeshPreviewClip.js';
 import {
   getStudioRouteVisible,
   subscribeStudioRouteVisible,
 } from '../library/studioRouteVisibility.js';
+import {
+  claimPicoSharedSpaceOrbit,
+  isPicoSharedSpaceStudioHost,
+  picoSharedSpaceOrbitFromControls,
+  publishPicoSharedSpaceModel,
+  publishPicoSharedSpaceOrbit,
+  rectFromElement,
+  releasePicoSharedSpaceOrbit,
+} from '../library/picoSharedSpaceBus.js';
 import './TaskMeshPreview.css';
 
 /**
@@ -42,6 +54,38 @@ function tryGrantPreviewWaiters() {
     const next = previewSlotWaiters.shift();
     if (next) next();
   }
+}
+
+/**
+ * Largest file a stage card will download. Lite head+bones rigs are ~118 MB VRM /
+ * ~87 MB GLB; older template-wrap VRMs (~600 MB) still stay out of the card.
+ */
+export const TASK_MESH_CARD_MAX_BYTES = 160 * 1024 * 1024;
+export const TASK_MESH_CARD_TOO_LARGE_MESSAGE =
+  'Rigged file is too large for this card. Use Open in viewport.';
+
+function isVrmMeshUrl(url) {
+  if (typeof url !== 'string') return false;
+  if (/[?&]asset=vrm(?:&|#|$)/i.test(url)) return true;
+  const path = url.split(/[?#]/)[0];
+  return /\.vrm$/i.test(path);
+}
+
+/**
+ * Ordered URLs a stage card should try. Job downloads can be served as the
+ * skinned preview GLB (`?asset=glb&preview=1`, cached by the API as
+ * `<stem>.preview.glb`). Rigged cards (VRM URLs, or `preferPreview`) try that
+ * first; plain mesh cards keep the original first and only fall back to the
+ * preview when the original is too large or fails.
+ * @param {string|null|undefined} meshUrl
+ * @param {{ preferPreview?: boolean }} [options]
+ * @returns {string[]}
+ */
+export function taskMeshCardUrlCandidates(meshUrl, { preferPreview = false } = {}) {
+  if (!meshUrl || typeof meshUrl !== 'string') return [];
+  const preview = rigCardPreviewUrl(meshUrl);
+  if (!preview || preview === meshUrl) return [meshUrl];
+  return preferPreview || isVrmMeshUrl(meshUrl) ? [preview, meshUrl] : [meshUrl, preview];
 }
 
 /** In-memory GLB bytes so remount / keep-alive resume skips a second network fetch. */
@@ -153,8 +197,11 @@ function rectIntersectsViewport(rect) {
  * @param {boolean} [props.showBones] Controlled bone overlay visibility
  * @param {boolean} [props.boneToggle] Show Bones checkbox
  * @param {boolean} [props.defaultShowBones]
+ * @param {boolean} [props.preferPreviewGlb] Try the job's skinned preview GLB first
+ *   (defaults to `boneToggle`, i.e. rigged cards)
  * @param {string} [props.className]
  * @param {string} [props.label]
+ * @param {string} [props.boneSlot] Draw only this clothing slot's bones
  */
 export default function TaskMeshPreview({
   meshUrl,
@@ -163,17 +210,21 @@ export default function TaskMeshPreview({
   showBones,
   boneToggle = false,
   defaultShowBones = false,
+  preferPreviewGlb,
   className = '',
   label = '',
+  boneSlot = '',
 }) {
   const hostRef = useRef(null);
   const [inView, setInView] = useState(false);
   const [slotReady, setSlotReady] = useState(false);
   const [meshStatus, setMeshStatus] = useState('idle');
   const [meshError, setMeshError] = useState(null);
+  const [sharedSpaceActive, setSharedSpaceActive] = useState(false);
   const [bonesOn, setBonesOn] = useState(
     typeof showBones === 'boolean' ? showBones : defaultShowBones,
   );
+  const sharedSpaceKey = `studio-card:${String(meshUrl || label || 'mesh')}`;
 
   useEffect(() => {
     if (typeof showBones === 'boolean') {
@@ -184,9 +235,16 @@ export default function TaskMeshPreview({
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return undefined;
+    // Wheel zooms the mesh. It must not scroll the card out of the pane,
+    // which drops the canvas and looks like the card vanished.
+    const keepWheelOnMesh = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    el.addEventListener('wheel', keepWheelOnMesh, { passive: false });
     if (typeof IntersectionObserver === 'undefined') {
       setInView(true);
-      return undefined;
+      return () => el.removeEventListener('wheel', keepWheelOnMesh);
     }
 
     const inStudioKeepAlive = Boolean(el.closest('.studio-route-keepalive'));
@@ -229,6 +287,7 @@ export default function TaskMeshPreview({
       : () => {};
 
     return () => {
+      el.removeEventListener('wheel', keepWheelOnMesh);
       io.disconnect();
       unsubStudio();
     };
@@ -266,13 +325,38 @@ export default function TaskMeshPreview({
   const shouldLoad = Boolean(autoLoad3d && meshUrl && inView && slotReady);
   const effectiveBones = boneToggle ? bonesOn : Boolean(showBones);
 
+  useEffect(() => {
+    if (!sharedSpaceActive) return undefined;
+    return () => {
+      releasePicoSharedSpaceOrbit(sharedSpaceKey);
+    };
+  }, [sharedSpaceActive, sharedSpaceKey]);
+
+  const activateSharedSpace = () => {
+    const el = hostRef.current;
+    // Clothing Studio only — do not auto-activate Task Manager thumbs on main OpenNexus.
+    if (!isPicoSharedSpaceStudioHost(el) || !meshUrl) return;
+    claimPicoSharedSpaceOrbit(sharedSpaceKey);
+    setSharedSpaceActive(true);
+    publishPicoSharedSpaceModel({
+      url: meshUrl,
+      source: 'clothing-studio-card',
+      orbitKey: sharedSpaceKey,
+      anchorRect: rectFromElement(el),
+    });
+  };
+
   return (
     <div
       ref={hostRef}
-      className={`task-mesh-preview ${className}`.trim()}
+      className={`task-mesh-preview nowheel ${className}`.trim()}
       data-no-drag-scroll
+      data-pico-shared-space-active={sharedSpaceActive ? '1' : undefined}
       onClick={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        activateSharedSpace();
+      }}
     >
       {(label || boneToggle) && (
         <div className="task-mesh-preview-toolbar">
@@ -300,9 +384,14 @@ export default function TaskMeshPreview({
           <TaskMeshOrbitCanvas
             meshUrl={meshUrl}
             apiEndpoint={apiEndpoint}
+            preferPreview={
+              typeof preferPreviewGlb === 'boolean' ? preferPreviewGlb : Boolean(boneToggle)
+            }
             showBones={effectiveBones}
+            boneSlot={boneSlot}
             onStatus={setMeshStatus}
             onError={setMeshError}
+            sharedSpaceOrbitKey={sharedSpaceActive ? sharedSpaceKey : null}
           />
           {meshStatus === 'loading' ? (
             <div className="task-mesh-preview-hint">Loading 3D…</div>
@@ -327,13 +416,17 @@ function frameObject(camera, controls, object) {
   const fov = (camera.fov * Math.PI) / 180;
   const distance = Math.max((maxDim / (2 * Math.tan(fov / 2))) * 1.45, maxDim * 0.9);
   const dir = new THREE.Vector3(1.05, 0.65, 1.15).normalize();
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const radius = Math.max(sphere.radius, maxDim * 0.5, 1e-4);
+  const limits = meshPreviewViewLimits(distance, radius);
   camera.position.copy(center).addScaledVector(dir, distance);
-  camera.near = Math.max(distance / 200, 0.001);
-  camera.far = Math.max(distance * 40, maxDim * 40, 50);
+  camera.near = limits.near;
+  camera.far = limits.far;
+  controls.minDistance = limits.minDistance;
   camera.updateProjectionMatrix();
   controls.target.copy(center);
   controls.update();
-  return true;
+  return radius;
 }
 
 function brightenMaterials(root) {
@@ -379,15 +472,21 @@ function setMeshOpacity(root, opacity) {
  * @param {THREE.Object3D} modelRoot
  * @returns {THREE.Group|null}
  */
-export function buildBoneOverlay(modelRoot) {
-  const bones = getPrimarySkeletonBones(modelRoot);
+export function buildBoneOverlay(modelRoot, opts = {}) {
+  const slot = String(opts.slot || '').trim();
+  let bones = getPrimarySkeletonBones(modelRoot);
+  if (slot) {
+    bones = bones.filter((bone) => clothingSlotShowsBone(slot, bone?.name));
+  }
   if (!bones.length) return null;
 
   const group = new THREE.Group();
   group.name = 'TaskMeshBoneOverlay';
 
-  const radius = Math.max(getSkeletonJointSphereRadius() * 1.4, 0.008);
-  const sphereGeo = new THREE.SphereGeometry(radius, 8, 8);
+  const baseRadius = Math.max(getSkeletonJointSphereRadius() * 1.4, 0.008);
+  const handRadius = Math.max(getSkeletonJointSphereRadiusForBone('LeftHand') * 1.4, 0.0025);
+  const bodyGeo = new THREE.SphereGeometry(baseRadius, 8, 8);
+  const handGeo = new THREE.SphereGeometry(handRadius, 8, 8);
   const jointMat = new THREE.MeshBasicMaterial({
     color: 0xff8c2a,
     depthTest: false,
@@ -410,7 +509,11 @@ export function buildBoneOverlay(modelRoot) {
     const local = modelRoot.worldToLocal(tmp.clone());
     positions.set(bone, local);
 
-    const joint = new THREE.Mesh(sphereGeo, jointMat);
+    const geo =
+      getSkeletonJointSphereRadiusForBone(bone?.name) < getSkeletonJointSphereRadius()
+        ? handGeo
+        : bodyGeo;
+    const joint = new THREE.Mesh(geo, jointMat);
     joint.position.copy(local);
     joint.renderOrder = 10;
     group.add(joint);
@@ -436,16 +539,29 @@ export function buildBoneOverlay(modelRoot) {
   return group;
 }
 
-function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onError }) {
+function TaskMeshOrbitCanvas({
+  meshUrl,
+  apiEndpoint,
+  preferPreview = false,
+  showBones,
+  boneSlot = '',
+  onStatus,
+  onError,
+  sharedSpaceOrbitKey = null,
+}) {
   const mountRef = useRef(null);
   const onStatusRef = useRef(onStatus);
   const onErrorRef = useRef(onError);
   const showBonesRef = useRef(showBones);
+  const sharedOrbitKeyRef = useRef(sharedSpaceOrbitKey);
   const rootRef = useRef(null);
   const boneOverlayRef = useRef(null);
+  const controlsRef = useRef(null);
+  const cameraRef = useRef(null);
   onStatusRef.current = onStatus;
   onErrorRef.current = onError;
   showBonesRef.current = showBones;
+  sharedOrbitKeyRef.current = sharedSpaceOrbitKey;
 
   const applyBonesVisibility = (root, overlay, visible) => {
     if (overlay) overlay.visible = Boolean(visible);
@@ -501,6 +617,30 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.target.set(0, 0, 0);
+    controlsRef.current = controls;
+    cameraRef.current = camera;
+    let publishCardOrbit = () => {
+      const key = sharedOrbitKeyRef.current;
+      if (!key) return;
+      const view = picoSharedSpaceOrbitFromControls(camera, controls);
+      if (view) publishPicoSharedSpaceOrbit(view, key);
+    };
+    let viewRadius = 1;
+    const syncClip = () => {
+      const limits = meshPreviewViewLimits(
+        camera.position.distanceTo(controls.target),
+        viewRadius,
+      );
+      if (camera.near === limits.near && camera.far === limits.far) return;
+      camera.near = limits.near;
+      camera.far = limits.far;
+      camera.updateProjectionMatrix();
+    };
+    const onControlsChange = () => {
+      syncClip();
+      publishCardOrbit();
+    };
+    controls.addEventListener('change', onControlsChange);
 
     const setSize = () => {
       const width = Math.max(mount.clientWidth || 0, 160);
@@ -531,15 +671,36 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
     onStatusRef.current?.('loading');
     onErrorRef.current?.(null);
 
-    const abs = resolveTaskModelUrl(meshUrl, apiEndpoint);
-    const loadBuffer = () => {
+    const candidates = taskMeshCardUrlCandidates(meshUrl, { preferPreview })
+      .map((u) => resolveTaskModelUrl(u, apiEndpoint))
+      .filter((u, i, all) => u && all.indexOf(u) === i);
+    const fetchCandidate = (abs, attempt = 0) => {
       const cached = getCachedMeshBuffer(abs);
       if (cached) return Promise.resolve(cached);
       return fetch(abs, { headers: get3daigcAuthHeaders() }).then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!response.ok) {
+          if ((response.status === 504 || response.status === 502) && attempt < 1 && !cancelled) {
+            return new Promise((resolve) => {
+              setTimeout(resolve, 1500);
+            }).then(() => fetchCandidate(abs, attempt + 1));
+          }
+          throw new Error(`HTTP ${response.status}`);
+        }
         const type = response.headers.get('content-type') || '';
         if (type.includes('text/html')) {
           throw new Error('Mesh URL returned HTML (check API proxy)');
+        }
+        const bytes = Number(response.headers.get('content-length') || 0);
+        // Old template-wrap VRMs are ~600MB. Pulling that into the card never finishes.
+        if (bytes > TASK_MESH_CARD_MAX_BYTES) {
+          try {
+            response.body?.cancel?.();
+          } catch {
+            /* stream already closed */
+          }
+          const tooLarge = new Error(TASK_MESH_CARD_TOO_LARGE_MESSAGE);
+          tooLarge.tooLarge = true;
+          throw tooLarge;
         }
         return response.arrayBuffer().then((buffer) => {
           cacheMeshBuffer(abs, buffer);
@@ -547,6 +708,19 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
         });
       });
     };
+    // Preview GLB first for rigged cards; on any failure try the next URL.
+    // Report "too large" over a later HTTP error so the card says why.
+    const loadBuffer = () =>
+      candidates.reduce(
+        (prev, abs) =>
+          prev.catch((prevErr) => {
+            if (cancelled) throw prevErr;
+            return fetchCandidate(abs).catch((err) => {
+              throw prevErr?.tooLarge ? prevErr : err;
+            });
+          }),
+        Promise.reject(new Error('Mesh URL missing')),
+      );
 
     loadBuffer()
       .then(
@@ -576,7 +750,7 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
         scene.add(root);
         rootRef.current = root;
 
-        boneOverlay = buildBoneOverlay(root);
+        boneOverlay = buildBoneOverlay(root, { slot: boneSlot });
         if (boneOverlay) {
           root.add(boneOverlay);
           boneOverlayRef.current = boneOverlay;
@@ -584,9 +758,12 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
         applyBonesVisibility(root, boneOverlay, showBonesRef.current);
 
         setSize();
-        if (!frameObject(camera, controls, root)) {
+        const radius = frameObject(camera, controls, root);
+        if (!radius) {
           throw new Error('Mesh has no visible geometry');
         }
+        viewRadius = radius;
+        syncClip();
         onStatusRef.current?.('ready');
       })
       .catch((err) => {
@@ -599,7 +776,14 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
       cancelled = true;
       cancelAnimationFrame(animationId);
       resizeObserver?.disconnect();
+      try {
+        controls?.removeEventListener?.('change', onControlsChange);
+      } catch {
+        /* already gone */
+      }
       controls?.dispose();
+      controlsRef.current = null;
+      cameraRef.current = null;
       rootRef.current = null;
       boneOverlayRef.current = null;
       if (root) {
@@ -621,7 +805,15 @@ function TaskMeshOrbitCanvas({ meshUrl, apiEndpoint, showBones, onStatus, onErro
         mount.removeChild(renderer.domElement);
       }
     };
-  }, [meshUrl, apiEndpoint]);
+  }, [meshUrl, apiEndpoint, preferPreview, boneSlot]);
+
+  useEffect(() => {
+    if (!sharedSpaceOrbitKey) return;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    const view = picoSharedSpaceOrbitFromControls(camera, controls);
+    if (view) publishPicoSharedSpaceOrbit(view, sharedSpaceOrbitKey);
+  }, [sharedSpaceOrbitKey]);
 
   return <div ref={mountRef} className="task-mesh-preview-canvas" />;
 }

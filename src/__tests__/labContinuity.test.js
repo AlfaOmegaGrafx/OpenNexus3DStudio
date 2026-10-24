@@ -173,6 +173,40 @@ describe('labContinuity', () => {
     expect(stripped.workspaces[0].project.data.clothingText).toBe('jacket\nboots');
     expect(stripped.workspaces[0].project.data.headJobId).toBe('head-9');
 
+    const withGarment = stripClothingWorkspacesForContinuity({
+      activeId: 'ws_1',
+      workspaces: [
+        {
+          id: 'ws_1',
+          project: {
+            id: 'p1',
+            nodes: [
+              {
+                id: 'cloth',
+                kind: 'appearance_clothing',
+                data: {
+                  results: [
+                    {
+                      label: 'chrome coat',
+                      objectName: 'studio_bc_coat',
+                      appearance_slot: 'Chest',
+                      traitUrl: '/api/v1/system/jobs/rig-1/download',
+                      meshUrl: '/api/v1/system/jobs/mesh-1/download',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const keptResult = withGarment.workspaces[0].project.nodes[0].data.results[0];
+    expect(keptResult.label).toBe('chrome coat');
+    expect(keptResult.objectName).toBe('studio_bc_coat');
+    expect(keptResult.traitUrl).toContain('rig-1');
+    expect(keptResult.meshUrl).toContain('mesh-1');
+
     const kept = keepLocalClothingSettings(
       {
         activeId: 'ws_1',

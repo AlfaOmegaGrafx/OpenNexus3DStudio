@@ -2,12 +2,15 @@ import React from 'react';
 import TaskMeshPreview from '../TaskMeshPreview.jsx';
 import StudioAuthenticatedThumb from './StudioAuthenticatedThumb.jsx';
 import {
+  clothingCardPromptName,
   findClothingAccessoryIndex,
   getClothingProgress,
   nodeHasStudioArtifact,
   formatStudioNodeTiming,
   formatStudioGarbedTiming,
 } from '../../library/studioGraph.js';
+import { rigCardPreviewUrl } from '../../library/taskModelUrl.js';
+import { buildMainAppLoadMeshHref } from '../../library/studioCombinedOutfit.js';
 import { formatTaskTimestamp, formatStudioPreviewLabel } from '../../library/taskPersistence.js';
 
 /**
@@ -55,6 +58,13 @@ export default function StudioStagePreviews({
   const editImageUrl = editNode?.data?.imageUrl || null;
   const meshUrl = meshNode?.data?.meshUrl || null;
   const rigUrl = rigNode?.data?.meshUrl || null;
+  const rigPreviewUrl = rigCardPreviewUrl(rigUrl) || rigUrl;
+  const exportNode = project.nodes.find((n) => n.kind === 'export_asset');
+  const combinedOutfit = exportNode?.data?.combinedOutfit || clothingNode?.data?.combinedOutfit || null;
+  const combinedOutfitUrl = combinedOutfit?.url || exportNode?.data?.combinedOutfitUrl || null;
+  const combinedOutfitError = exportNode?.data?.combinedOutfitError || null;
+  // Main app handoff: the combined VRM (body + head + every piece); body VRM until merged.
+  const viewportHref = buildMainAppLoadMeshHref(combinedOutfitUrl || rigUrl);
   const clothingProgress = clothingNode ? getClothingProgress(clothingNode) : null;
   const clothingResults = clothingProgress?.results?.length ? clothingProgress.results : [];
   const clothingAccessories = clothingNode?.data?.accessories || [];
@@ -218,31 +228,13 @@ export default function StudioStagePreviews({
               className="studio-btn ghost studio-rerun-btn"
               disabled={running || !rigUrl}
               onClick={() => {
-                const jobId = rigNode?.data?.jobId || null;
-                const format =
-                  rigNode?.data?.format ||
-                  (/\.vrm(\?|#|$)/i.test(String(rigUrl)) ? 'vrm' : undefined);
-                window.dispatchEvent(
-                  new CustomEvent('loadModelFromUrl', {
-                    detail: {
-                      result: {
-                        job_id: jobId,
-                        feature: 'auto_rig',
-                        format: format || 'vrm',
-                        mesh_url: rigUrl,
-                        output_mesh_path: rigUrl,
-                        rig_info: {
-                          rig_mode: rigNode?.data?.rigMode || 'template_wrap',
-                          generation_method: 'humanoid_vrm_template',
-                        },
-                      },
-                      taskId: jobId ? `job_${jobId}` : null,
-                      source: 'studio-stage-open-viewport',
-                    },
-                  }),
-                );
+                if (viewportHref) window.location.assign(viewportHref);
               }}
-              title="Load this VRM into the main OpenNexus 3D viewport (required for motion)"
+              title={
+                combinedOutfitUrl
+                  ? 'Open the combined outfit VRM (body + head + all pieces) in the main OpenNexus 3D app'
+                  : 'Load this VRM into the main OpenNexus 3D viewport (required for motion)'
+              }
             >
               Open in viewport
             </button>
@@ -263,7 +255,7 @@ export default function StudioStagePreviews({
           ) : null}
           <TaskMeshPreview
             className="studio-stage-preview-viewer"
-            meshUrl={rigUrl}
+            meshUrl={rigPreviewUrl}
             apiEndpoint={apiEndpoint}
             label={previewLabelFor(rigNode, 'rig')}
             boneToggle
@@ -302,16 +294,17 @@ export default function StudioStagePreviews({
                 typeof onRerunClothing === 'function' &&
                 resolvedIndex >= 0 &&
                 Boolean(item.traitUrl || item.meshUrl || item.imageUrl);
-              const previewUrl = item.traitUrl || item.meshUrl || null;
+              const previewUrl = item.traitUrl || null;
+              const cardName =
+                clothingCardPromptName(acc, item) || item.appearance_slot || 'Clothing';
+              const viewportHrefForPiece = buildMainAppLoadMeshHref(previewUrl);
               return (
                 <article
                   key={`${item.objectName || item.label || 'garment'}_${index}`}
                   className="studio-clothing-preview-item"
                 >
                   <div className="studio-clothing-preview-meta">
-                    <span className="studio-clothing-preview-label">
-                      {item.label || item.objectName || `Garment ${index + 1}`}
-                    </span>
+                    <span className="studio-clothing-preview-label">{cardName}</span>
                     <span className="studio-clothing-preview-slot">
                       {item.appearance_slot || 'Chest'}
                     </span>
@@ -334,6 +327,16 @@ export default function StudioStagePreviews({
                         }
                       />
                     </label>
+                  ) : null}
+                  {viewportHrefForPiece ? (
+                    <button
+                      type="button"
+                      className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+                      onClick={() => window.location.assign(viewportHrefForPiece)}
+                      title="Load this rigged garment into the main OpenNexus 3D viewport"
+                    >
+                      Open in viewport
+                    </button>
                   ) : null}
                   {canRerun ? (
                     <button
@@ -362,9 +365,10 @@ export default function StudioStagePreviews({
                       className="studio-stage-preview-viewer"
                       meshUrl={previewUrl}
                       apiEndpoint={apiEndpoint}
-                      label={item.traitUrl ? 'Rigged trait' : 'Mesh'}
+                      label={item.appearance_slot || 'Rigged'}
                       boneToggle
-                      defaultShowBones={Boolean(item.traitUrl)}
+                      defaultShowBones
+                      boneSlot={item.appearance_slot || acc?.appearance_slot || ''}
                     />
                   ) : (
                     <p className="studio-clothing-preview-missing">No mesh URL yet</p>
@@ -373,6 +377,34 @@ export default function StudioStagePreviews({
               );
             })}
           </div>
+        </div>
+      ) : null}
+
+      {combinedOutfitUrl || combinedOutfitError ? (
+        <div className="studio-stage-preview-card studio-combined-outfit-card">
+          <header className="studio-stage-preview-header">
+            <h2>Combined outfit</h2>
+            <span>
+              {combinedOutfitError
+                ? 'Merge failed'
+                : `Body + head + ${(combinedOutfit?.slots || []).length} piece(s) · one VRM 1.0`}
+            </span>
+            {combinedOutfitUrl ? (
+              <a className="studio-btn primary studio-rerun-btn" href={buildMainAppLoadMeshHref(combinedOutfitUrl)}>
+                Open outfit in viewport
+              </a>
+            ) : null}
+          </header>
+          {combinedOutfitError ? (
+            <p className="studio-clothing-preview-missing">{combinedOutfitError}</p>
+          ) : (
+            <TaskMeshPreview
+              className="studio-stage-preview-viewer"
+              meshUrl={combinedOutfitUrl}
+              apiEndpoint={apiEndpoint}
+              label={previewLabelFor(exportNode, 'outfit')}
+            />
+          )}
         </div>
       ) : null}
     </section>
