@@ -1,27 +1,30 @@
 ---
-description: HARD — Clothing Studio Body+Cloth drag divider is user-locked
+description: HARD — Clothing Studio Body+Cloth form columns and drag divider are user-locked
 alwaysApply: true
 ---
 
-# Clothing Studio Body+Cloth divider — user-locked (2026-10-24)
+# Clothing Studio Body+Cloth form — user-locked (2026-10-24)
 
-**User:** Lock the drag divider between the subject prompt and Clothing / Accessories.
+**User:** Lock the drag divider, and lock the left, middle, and right columns of the Body+Cloth form.
 
 Unlock only if the user says **`Unlock studio-body-cloth-split-20261024`** in this turn.
 
-| Slice | Paths | Invariant |
+| Column | Paths | Invariant |
 |----|----|-----|
-| Divider | `src/pages/StudioPage.jsx` | Body+Cloth renders `.studio-split-handle` between the prompt and the clothing list. It is a vertical separator, `data-no-drag-scroll`, and drags `promptShare` between **0.22** and **0.78**. |
-| Memory | `src/pages/StudioPage.jsx` | The share is stored in `localStorage` key `studio-body-cloth-split` and restored on load. |
-| Columns | `src/pages/StudioPage.css` | Body+Cloth grid is the fixed project column, `--studio-prompt-share`, a **10px** handle column, then `--studio-cloth-share`. Clothing stays `grid-column: 4`. The handle is `.studio-split-handle`. |
-| Narrow | `src/pages/StudioPage.css` | At `max-width: 960px` the handle is `display: none` and the columns stack. |
+| Left | `StudioPage.jsx`, `StudioPage.css` | `.studio-controls-left` is grid column **1** and spans both rows. It holds **Project name** and **Face selfie (one photo → head + body tone)**. |
+| Middle | `StudioPage.jsx`, `StudioPage.css` | `.studio-controls-prompt` is grid column **2**, row 1. It holds **Subject prompt** and the pipeline chips **Mesh**, **Edit+Mesh**, **6-View**, **Body+Cloth**. **Head job id (optional override)** stays under the prompt (`.studio-controls-head`, column 2, row 2). |
+| Right | `StudioPage.jsx`, `StudioPage.css`, `StudioClothingAccessoriesEditor.jsx` | `.studio-clothing-field` is grid column **4** and spans both rows. The header stays **Clothing / accessories**, with **AI customize · randomize**. |
+| Divider | `StudioPage.jsx`, `StudioPage.css` | `.studio-split-handle` sits between the prompt and the clothing list. It is a vertical separator, `data-no-drag-scroll`, and drags `promptShare` between **0.22** and **0.78**. The share is stored in `localStorage` key `studio-body-cloth-split`. |
+| Grid | `StudioPage.css` | Wide layout is the fixed project column, `--studio-prompt-share`, a **10px** handle, then `--studio-cloth-share`. At `max-width: 960px` the handle is `display: none` and the columns stack. |
 
 ## Do not
 
+- Move Project name or the face selfie out of the left column
+- Move the subject prompt, the pipeline chips, or the head job id out of the middle column
+- Move Clothing / accessories out of the right column, or drop AI customize · randomize
 - Remove the divider, or make the prompt and clothing columns equal again
 - Let page grab-scroll take the handle (keep `data-no-drag-scroll`)
 - Drop `studio-body-cloth-split` from `localStorage`
-- Move Clothing / Accessories off column 4 on the wide layout
 
 ## Mechanical check
 

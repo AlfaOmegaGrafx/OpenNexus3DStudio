@@ -224,6 +224,30 @@ need "src/pages/StudioPage.css" "grid-column: 4" \
   "Body+Cloth clothing list stays in column 4"
 need ".cursor/rules/studio-body-cloth-split-20261024-protected.mdc" "Unlock studio-body-cloth-split-20261024" \
   "Body+Cloth divider lock phrase"
+need "src/pages/StudioPage.jsx" "studio-controls-left" \
+  "Body+Cloth left column wraps project and face"
+need "src/pages/StudioPage.jsx" "Project name" \
+  "Body+Cloth form keeps Project name"
+need "src/pages/StudioPage.jsx" "Face selfie \\(one photo" \
+  "Body+Cloth form keeps the face selfie"
+need "src/pages/StudioPage.jsx" "studio-controls-prompt" \
+  "Body+Cloth middle column is the subject prompt"
+need "src/pages/StudioPage.jsx" "Subject prompt" \
+  "Body+Cloth form keeps Subject prompt"
+need "src/pages/StudioPage.jsx" "Head job id \\(optional override\\)" \
+  "Body+Cloth head job id stays under the prompt"
+need "src/pages/StudioPage.css" "studio-controls-left" \
+  "Body+Cloth left column rule"
+need "src/pages/StudioPage.css" "studio-controls-prompt" \
+  "Body+Cloth prompt column rule"
+need "src/pages/StudioPage.css" "studio-controls-head" \
+  "Body+Cloth head job stays in the prompt column"
+need "src/library/studioGraph.js" "shortLabel: 'Body\\+Cloth'" \
+  "Body+Cloth pipeline chip label"
+need "src/components/studio/StudioClothingAccessoriesEditor.jsx" "Clothing / accessories" \
+  "Body+Cloth right column header"
+need "src/components/studio/StudioClothingAccessoriesEditor.jsx" "studio-clothing-randomize" \
+  "Body+Cloth clothing column keeps AI customize"
 
 # --- Grab-scroll + task/studio previews (regressions: HTML SPA for mesh, missing drag) ---
 need "src/components/TaskManager.jsx" 'useDragToScroll' "Task Manager imports useDragToScroll"
