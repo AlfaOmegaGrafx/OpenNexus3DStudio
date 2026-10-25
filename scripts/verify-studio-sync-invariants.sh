@@ -314,24 +314,57 @@ if [[ -f "${ROOT}/src/pages/StudioPage.jsx" ]]; then
 from pathlib import Path
 import os, re
 jsx = Path(os.environ["ROOT_JSX"]).read_text()
-# API pill lives under brand (left); actions live in toolbar (right) — never inside actions.
+# API under Reset, wallet under Generate image, both on the Run full row.
 brand = re.search(r'className="studio-page-brand"[^>]*>(.*?)</div>\s*<div className="studio-page-toolbar"', jsx, re.S)
 toolbar = re.search(r'className="studio-page-toolbar"[^>]*>(.*?)</div>\s*</div>\s*</header>', jsx, re.S)
 brand_block = brand.group(1) if brand else ""
 toolbar_block = toolbar.group(1) if toolbar else ""
 pill_in_brand = "studio-api-pill" in brand_block
 actions_in_toolbar = "studio-page-actions" in toolbar_block
-pill_in_actions = "studio-api-pill" in (re.search(r'className="studio-page-actions"[^>]*>(.*)', toolbar_block, re.S).group(1) if re.search(r'className="studio-page-actions"', toolbar_block) else "")
 nav_has_clothing_self = bool(re.search(r'className="studio-page-nav"[^>]*>.*?Clothing Studio.*?</nav>', jsx, re.S))
-if pill_in_brand and actions_in_toolbar and not pill_in_actions:
-    print("OK  API pill under brand (left); actions in toolbar (right)")
+graph_at = toolbar_block.find("studio-view-toggle")
+reset_at = toolbar_block.find("studio-header-reset")
+image_at = toolbar_block.find("studio-header-image")
+nav_at = toolbar_block.find("studio-page-nav")
+pill_at = toolbar_block.find("studio-api-pill")
+wallet_at = toolbar_block.find("studio-header-wallet-slot")
+run_at = toolbar_block.find("studio-run-stack")
+placed = (
+    graph_at != -1 and reset_at != -1 and image_at != -1 and nav_at != -1
+    and pill_at != -1 and wallet_at != -1 and run_at != -1
+    and graph_at < reset_at < image_at < nav_at < pill_at < wallet_at < run_at
+)
+if (not pill_in_brand) and actions_in_toolbar and placed:
+    print("OK  API under Reset and wallet under Generate image, on the Run full row")
 else:
-    print("FAIL: API pill must be under studio-page-brand LEFT; actions in toolbar RIGHT (not inside actions)", flush=True)
+    print("FAIL: API belongs under Reset, wallet under Generate image, on the Run full row", flush=True)
     raise SystemExit(1)
 if nav_has_clothing_self:
     print("FAIL: Clothing Studio page nav must omit Clothing Studio self-link", flush=True)
     raise SystemExit(1)
 print("OK  Studio nav omits Clothing Studio self-link")
+PY
+fi
+need "src/pages/StudioPage.css" 'grid-column: 2' "API shares the Reset column"
+need "src/pages/StudioPage.css" 'grid-column: 3' "Wallet shares the Generate image column"
+need "src/pages/StudioPage.css" 'grid-row: 2' "API and wallet sit on the Run full row"
+need "src/pages/StudioPage.css" 'flex-wrap: nowrap' "Header row does not drop under the title"
+need "src/pages/StudioPage.css" '#12824a' "Connected API and wallet pills are green"
+need "src/pages/StudioPage.css" '#b4232c' "Disconnected API and wallet pills are red"
+need "src/components/PaymentWalletBridge.jsx" 'studio-wallet-pill' "Wallet control is a pill"
+need "src/components/PaymentWalletBridge.jsx" "account?.address ? 'ok' : 'down'" "Wallet pill is red when it has no address"
+if [[ -f "${ROOT}/src/pages/StudioPage.css" ]]; then
+  ROOT_CSS="${ROOT}/src/pages/StudioPage.css" python3 - <<'PY' || fail=1
+from pathlib import Path
+import os, re
+css = Path(os.environ["ROOT_CSS"]).read_text()
+run = re.search(r'\.studio-page-actions \.studio-run-stack \{([^}]*)\}', css)
+block = run.group(1) if run else ""
+if "grid-column: 1 / -1" in block and "justify-self: end" in block and "width: max-content" in block:
+    print("OK  Run full row stays right without opening a gap before the lab links")
+else:
+    print("FAIL: Run full row must stay right and must not widen the lab column", flush=True)
+    raise SystemExit(1)
 PY
 fi
 need "src/App.css" 'title-xr-lab-link:not\(:last-child\)::after' "Main lab links use header-style dividers"

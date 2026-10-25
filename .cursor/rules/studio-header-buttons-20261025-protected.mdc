@@ -1,0 +1,41 @@
+---
+description: HARD — Clothing Studio header buttons stay on the lab row
+alwaysApply: true
+---
+
+# Clothing Studio header buttons — user-locked (2026-10-25)
+
+**User:** Lock the header buttons.
+
+Unlock only if the user says **`Unlock studio-header-buttons-20261025`** in this turn.
+
+This is the header button map. Do not put the API pill back under the brand.
+
+| Slice | Paths | Invariant |
+|----|----|-----|
+| Lab links | `StudioPage.jsx` `.studio-page-nav` | **XR Lab** and **AI Companion Studio** stay at the top right. The page does not link to itself. |
+| Top row | `StudioPage.jsx`, `StudioPage.css` | Graph, Kanban, Reset template, Generate image, Generate mesh + clothing, and Auto-rig sit on that same row, immediately left of the lab links. `.studio-page-header-main` stays `flex-wrap: nowrap`. |
+| API pill | `StudioPage.jsx`, `StudioPage.css` | The API pill is under Reset template (`grid-column: 2`, `grid-row: 2`). |
+| Wallet pill | `PaymentWalletBridge.jsx`, `StudioPage.css` | The wallet control is a pill under Generate image (`grid-column: 3`, `grid-row: 2`). |
+| Run row | `StudioPage.jsx`, `StudioPage.css` | Run full pipeline and Continue from last run stay on that lower row, at the right. `.studio-page-actions .studio-run-stack` is `grid-column: 1 / -1`, `justify-self: end`, `width: max-content`, so it does not open a gap between Auto-rig and the lab links. |
+| Connected | `StudioPage.css` | API `.ok` and wallet `.ok` are green `#12824a` with white text. |
+| Not connected | `StudioPage.css`, `PaymentWalletBridge.jsx` | API `.down` and wallet `.down` are red `#b4232c` with white text. No address, reconnecting, and “Wallet not restored” use `.down`. |
+
+## Do not
+
+- Move the lab links
+- Drop Graph through Auto-rig onto a lower row
+- Move the API pill off the Reset column or the wallet pill off the Generate image column
+- Widen the lab column with the Run full row
+- Turn a connected pill red, or a disconnected pill green
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-studio-sync-invariants.sh
+```
+
+## Related
+
+- Claim id: `lock-studio-header-buttons-20261025`
+- `user-lock-do-not-touch.mdc`

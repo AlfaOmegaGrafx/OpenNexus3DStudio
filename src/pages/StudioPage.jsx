@@ -13,6 +13,7 @@ import {
   createStudioWorkspace,
   clearClothingGarmentResult,
   clearStudioStageCardsForNewRun,
+  setStudioFreshRunStart,
   DEFAULT_STUDIO_TEMPLATE_ID,
   getActiveWorkspace,
   getClothingText,
@@ -26,6 +27,7 @@ import {
   getStudioInFlightStatusMessage,
   getStudioStickyBannerMessage,
   studioBannerByWorkspace,
+  studioStatusProgressBoard,
   loadWorkspaceStore,
   reconcileStudioChainArtifacts,
   recoverInterruptedStudioNodes,
@@ -45,6 +47,8 @@ import {
   STUDIO_TEMPLATES,
   updateNode,
   updateWorkspaceProject,
+  studioAutoContinueMeshAfterImage,
+  studioClothedPreviewJobPending,
 } from '../library/studioGraph.js';
 import { previewTextToImagePrompt } from '../library/textToImagePromptOptions.js';
 import { resumeGarbedBodyPreview } from '../library/studioGraphExecutor.js';
@@ -67,6 +71,8 @@ import StudioAuthenticatedThumb from '../components/studio/StudioAuthenticatedTh
 import StudioStagePreviews from '../components/studio/StudioStagePreviews.jsx';
 import { getStudioRouteVisible } from '../library/studioRouteVisibility.js';
 import './StudioPage.css';
+import { buildMainAppLoadMeshHref } from '../library/studioCombinedOutfit.js';
+import { resolveStudioCombinedOutfit } from '../library/studioCardPreview.js';
 
 function StudioImagePreview({ imageUrl, views, apiEndpoint, label, emptyHint }) {
   const list =
@@ -117,6 +123,14 @@ function StudioPageInner() {
     cancelActiveTasks,
     taskManager,
   } = useTask();
+  // TaskContext hands out new function objects on every render. Effects that
+  // list them as deps restart on every render (setIsLoading inside a sync),
+  // which cancelled the restart heal before it could patch the cards and
+  // looped history syncs. Read them through refs instead.
+  const syncTasksRef = useRef(syncTasksFromApi);
+  syncTasksRef.current = syncTasksFromApi;
+  const getAllTasksRef = useRef(getAllTasks);
+  getAllTasksRef.current = getAllTasks;
   const [viewMode, setViewMode] = useState('graph');
   const [store, setStore] = useState(() => loadWorkspaceStore());
   const [faceSelfieFile, setFaceSelfieFile] = useState(null);
@@ -124,6 +138,7 @@ function StudioPageInner() {
   const [faceSkinSwatch, setFaceSkinSwatch] = useState(null);
   const [runningById, setRunningById] = useState({});
   const [statusById, setStatusById] = useState(() => studioBannerByWorkspace(loadWorkspaceStore()));
+  const [statusClock, setStatusClock] = useState(() => new Date());
   const [errorById, setErrorById] = useState({});
   const [stoppingById, setStoppingById] = useState({});
   const [searchParams, setSearchParams] = useSearchParams();
@@ -135,6 +150,8 @@ function StudioPageInner() {
   const userStoppedRef = useRef(false);
   /** mesh jobId/url already auto-continued into Body+Cloth wrap+clothing */
   const bodyClothAutoContinueRef = useRef(new Set());
+  /** Restart resume: one image→mesh check at a time. */
+  const meshAutoContinueBusyRef = useRef(false);
   const deepLinkTemplateAppliedRef = useRef(false);
   const { scrollRef: studioScrollRef, scrollHandlers: studioScrollHandlers } = useDragToScroll({
     axis: 'y',
@@ -150,7 +167,15 @@ function StudioPageInner() {
   const stopping = Boolean(stoppingById[activeId]);
   const statusLine =
     getStudioStickyBannerMessage(project, statusById[activeId]) || '';
+  const progressBoard = studioStatusProgressBoard(project, statusClock);
+  const progressItems = progressBoard ? progressBoard.split('\n').filter(Boolean) : [];
   const error = errorById[activeId] || null;
+
+  useEffect(() => {
+    if (!running && !statusLine && !error) return undefined;
+    const timer = setInterval(() => setStatusClock(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, [running, statusLine, error]);
 
   useEffect(() => {
     storeRef.current = store;
@@ -343,15 +368,16 @@ function StudioPageInner() {
     const healAll = async () => {
       attempt += 1;
       try {
-        if (isConnected && typeof syncTasksFromApi === 'function') {
-          await syncTasksFromApi();
+        if (isConnected && typeof syncTasksRef.current === 'function') {
+          await syncTasksRef.current();
         }
       } catch {
         /* optional */
       }
       if (cancelled) return;
 
-      const taskList = (typeof getAllTasks === 'function' ? getAllTasks() : null) || [];
+      const taskList =
+        (typeof getAllTasksRef.current === 'function' ? getAllTasksRef.current() : null) || [];
       const anyApiActive = taskList.some((t) =>
         ['running', 'pending', 'queued'].includes(String(t?.status || '')),
       );
@@ -438,14 +464,7 @@ function StudioPageInner() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [
-    isConnected,
-    activeId,
-    runningById,
-    syncTasksFromApi,
-    getAllTasks,
-    patchWorkspaceProject,
-  ]);
+  }, [isConnected, activeId, runningById, patchWorkspaceProject]);
 
   // Reconcile in-flight Studio nodes with Task Manager (incl. after hard refresh).
   useEffect(() => {
@@ -468,11 +487,12 @@ function StudioPageInner() {
         // Keep-alive: do not hammer the API while Clothing Studio is hidden.
         if (!getStudioRouteVisible()) return;
         try {
-          if (typeof syncTasksFromApi === 'function') await syncTasksFromApi();
+          if (typeof syncTasksRef.current === 'function') await syncTasksRef.current();
         } catch {
           /* optional */
         }
-        const taskList = (typeof getAllTasks === 'function' ? getAllTasks() : null) || [];
+        const taskList =
+          (typeof getAllTasksRef.current === 'function' ? getAllTasksRef.current() : null) || [];
         for (const wsId of collectWatchIds()) {
           const ws = storeRef.current.workspaces.find((w) => w.id === wsId);
           if (!ws?.project) continue;
@@ -524,7 +544,7 @@ function StudioPageInner() {
       })();
     }, 4000);
     return () => clearInterval(timer);
-  }, [runningById, getAllTasks, syncTasksFromApi, patchWorkspaceProject]);
+  }, [runningById, patchWorkspaceProject]);
 
   const clothingText = project ? getClothingText(project) : '';
   const clothingAccessories = useMemo(() => {
@@ -614,6 +634,9 @@ function StudioPageInner() {
   const headJobId = getHeadJobId(project);
   const imageNode = project.nodes.find((n) => n.kind === 'text_to_image');
   const meshNode = project.nodes.find((n) => n.kind === 'image_to_3d');
+  // Same current-rig check as the Combined outfit card: an outfit built on an
+  // older rig never shows as the toolbar button.
+  const currentRigOutfitUrl = resolveStudioCombinedOutfit(project).url;
   const rigNode = project.nodes.find((n) => n.kind === 'auto_rigging');
   const exportNode = project.nodes.find((n) => n.kind === 'export_asset');
   const imageUrl = imageNode?.data?.imageUrl || null;
@@ -797,7 +820,7 @@ function StudioPageInner() {
   }, [handleStopPipeline]);
 
   const runPipeline = useCallback(
-    async (mode) => {
+    async (mode, runOpts = {}) => {
       const wsId = activeIdRef.current;
       userStoppedRef.current = false;
       pipelineCancelRef.current.aborted = false;
@@ -855,6 +878,11 @@ function StudioPageInner() {
       let next = clearFromKind
         ? clearStudioStageCardsForNewRun(currentProject, { fromKind: clearFromKind })
         : currentProject;
+      // Run full pipeline marks a fresh run so the idle heal cannot adopt an
+      // older mesh/rig/clothing job. Continue and Re-run clear the mark; the
+      // Body+Cloth auto-continue inside a fresh run keeps it.
+      if (mode === 'full') next = setStudioFreshRunStart(next, new Date());
+      else if (!runOpts.autoContinue) next = setStudioFreshRunStart(next, null);
       patchWorkspaceProject(wsId, next);
 
       try {
@@ -1028,6 +1056,9 @@ function StudioPageInner() {
     if (userStoppedRef.current || pipelineCancelRef.current.aborted) return undefined;
     if (runningByIdRef.current[activeId]) return undefined;
     if (!studioClothedPreviewOwed(project)) return undefined;
+    // A restart while the clothed preview job is still queued / running must
+    // wait for that job (the heal fills its picture), not submit another.
+    if (studioClothedPreviewJobPending(project, getAllTasksRef.current?.() || [])) return undefined;
     const image = project.nodes.find((n) => n.kind === 'text_to_image');
     const key = `${activeId}:${image?.data?.jobId || image?.data?.imageUrl || ''}`;
     if (!key || clothedPreviewKickKeys.has(key)) return undefined;
@@ -1111,7 +1142,7 @@ function StudioPageInner() {
         ...prev,
         [activeId]: 'Mesh ready — continuing wrap + clothing…',
       }));
-      void runPipeline('rig');
+      void runPipeline('rig', { autoContinue: true });
     }, 600);
     return () => clearTimeout(t);
   }, [
@@ -1155,10 +1186,49 @@ function StudioPageInner() {
         ...prev,
         [activeId]: 'Auto-rig ready — continuing clothing…',
       }));
-      void runPipeline('clothing');
+      void runPipeline('clothing', { autoContinue: true });
     }, 800);
     return () => clearTimeout(t);
   }, [isComposableBody, isConnected, running, project, activeId, runPipeline]);
+
+  // Page restart mid fresh run: the body image finished but nothing submitted
+  // the mesh. Continue the chain from the mesh step, once per image job, only
+  // inside a Run full pipeline fresh run, and only after the API job list
+  // shows no mesh job queued or running.
+  useEffect(() => {
+    if (!isConnected || running || !activeId || !project) return undefined;
+    if (userStoppedRef.current || pipelineCancelRef.current.aborted) return undefined;
+    if (runningByIdRef.current[activeId] || meshAutoContinueBusyRef.current) return undefined;
+    const pre = studioAutoContinueMeshAfterImage(project, getAllTasksRef.current?.() || []);
+    if (!pre || bodyClothAutoContinueRef.current.has(`mesh:${pre.key}`)) return undefined;
+    meshAutoContinueBusyRef.current = true;
+    const wsId = activeId;
+    void (async () => {
+      try {
+        try {
+          await syncTasksRef.current?.();
+        } catch {
+          return; // API unreachable: do not guess, try again on the next change.
+        }
+        if (userStoppedRef.current || pipelineCancelRef.current.aborted) return;
+        if (runningByIdRef.current[wsId] || activeIdRef.current !== wsId) return;
+        const fresh = storeRef.current.workspaces.find((w) => w.id === wsId)?.project;
+        const again = studioAutoContinueMeshAfterImage(fresh, getAllTasksRef.current?.() || []);
+        if (!again || again.key !== pre.key) return;
+        const k = `mesh:${again.key}`;
+        if (bodyClothAutoContinueRef.current.has(k)) return;
+        bodyClothAutoContinueRef.current.add(k);
+        setStatusById((prev) => ({
+          ...prev,
+          [wsId]: 'Image ready — continuing the run from the mesh step…',
+        }));
+        void runPipeline('continue', { autoContinue: true });
+      } finally {
+        meshAutoContinueBusyRef.current = false;
+      }
+    })();
+    return undefined;
+  }, [isConnected, running, project, activeId, runPipeline]);
 
   const rerunClothingGarment = useCallback(
     async (accessoryIndex) => {
@@ -1235,18 +1305,8 @@ function StudioPageInner() {
             <span className="studio-page-sub">
               Prompt · Canvas · Asset — local DGX via 3DAIGC-API
             </span>
-            <span
-              className={`studio-api-pill ${isConnected ? 'ok' : 'down'}`}
-              title="3DAIGC-API connection"
-            >
-              {isConnected ? 'API connected' : 'API offline'}
-            </span>
           </div>
           <div className="studio-page-toolbar">
-            <nav className="studio-page-nav" aria-label="Labs">
-              <Link to="/xr">XR Lab</Link>
-              <Link to="/companion">AI Companion Studio</Link>
-            </nav>
             <div className="studio-page-actions">
               <div className="studio-view-toggle" role="group" aria-label="View mode">
                 <button
@@ -1264,10 +1324,10 @@ function StudioPageInner() {
                   Kanban
                 </button>
               </div>
-              <button type="button" className="studio-btn ghost" onClick={handleReset} disabled={running}>
+              <button type="button" className="studio-btn ghost studio-header-reset" onClick={handleReset} disabled={running}>
                 Reset template
               </button>
-              <span className="studio-btn-wrap" title={promptGatedTitle('Generate image')}>
+              <span className="studio-btn-wrap studio-header-image" title={promptGatedTitle('Generate image')}>
                 <button
                   type="button"
                   className="studio-btn"
@@ -1278,7 +1338,7 @@ function StudioPageInner() {
                 </button>
               </span>
               <span
-                className="studio-btn-wrap"
+                className="studio-btn-wrap studio-header-mesh"
                 title={
                   running
                     ? 'Pipeline already running in this workspace'
@@ -1303,7 +1363,7 @@ function StudioPageInner() {
                 </button>
               </span>
               <span
-                className="studio-btn-wrap"
+                className="studio-btn-wrap studio-header-rig"
                 title={
                   running
                     ? 'Pipeline already running in this workspace'
@@ -1325,6 +1385,19 @@ function StudioPageInner() {
                   Auto-rig mesh
                 </button>
               </span>
+              <nav className="studio-page-nav" aria-label="Labs">
+                <Link to="/xr">XR Lab</Link>
+                <Link to="/companion">AI Companion Studio</Link>
+              </nav>
+            </div>
+            <div className="studio-page-actions studio-page-actions-run">
+              <span
+                className={`studio-api-pill ${isConnected ? 'ok' : 'down'}`}
+                title="3DAIGC-API connection"
+              >
+                {isConnected ? 'API connected' : 'API offline'}
+              </span>
+              <span className="studio-header-wallet-slot" />
               <div className="studio-run-stack">
                 <span className="studio-btn-wrap" title={promptGatedTitle('Run full pipeline')}>
                   <button
@@ -1371,7 +1444,7 @@ function StudioPageInner() {
         title="Drag to scroll Studio"
         {...studioScrollHandlers}
       >
-      {(error || statusLine || running) && (
+      {(error || statusLine || running || progressBoard) && (
         <div
           className={`studio-status-banner ${error ? 'error' : ''} ${running ? 'is-running' : ''}`}
           role="status"
@@ -1414,6 +1487,13 @@ function StudioPageInner() {
           ) : (
             error || statusLine
           )}
+          {progressItems.length ? (
+            <div className="studio-status-progress-board">
+              {progressItems.map((line, index) => (
+                <span key={`${index}-${line}`}>{line}</span>
+              ))}
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -1712,8 +1792,16 @@ function StudioPageInner() {
       </main>
 
       <footer className="studio-page-footer">
-        {meshUrl ? (
-          <a className="studio-btn primary" href={`/?loadMesh=${encodeURIComponent(meshUrl)}`}>
+        {currentRigOutfitUrl ? (
+          <a
+            className="studio-btn primary"
+            href={buildMainAppLoadMeshHref(currentRigOutfitUrl)}
+            title="Combined VRM: body + head + every rigged piece"
+          >
+            Open outfit in viewport
+          </a>
+        ) : meshUrl ? (
+          <a className="studio-btn primary" href={buildMainAppLoadMeshHref(meshUrl)}>
             Open mesh in viewport
           </a>
         ) : imageReady ? (
