@@ -209,6 +209,22 @@ need "src/library/rigBoneUtils.js" "export function clothingSlotShowsBone" \
 need "src/components/TaskMeshPreview.jsx" "keepWheelOnMesh" \
   "Card zoom wheel handler stays"
 
+# --- Body+Cloth drag divider locked 2026-10-24 ---
+need "src/pages/StudioPage.jsx" "studio-split-handle" \
+  "Body+Cloth drag divider between prompt and clothing"
+need "src/pages/StudioPage.jsx" "studio-body-cloth-split" \
+  "Body+Cloth divider remembers the split"
+need "src/pages/StudioPage.jsx" "data-no-drag-scroll" \
+  "Body+Cloth divider opts out of page grab-scroll"
+need "src/pages/StudioPage.css" "studio-split-handle" \
+  "Body+Cloth divider handle column"
+need "src/pages/StudioPage.css" "studio-cloth-share" \
+  "Body+Cloth clothing column share"
+need "src/pages/StudioPage.css" "grid-column: 4" \
+  "Body+Cloth clothing list stays in column 4"
+need ".cursor/rules/studio-body-cloth-split-20261024-protected.mdc" "Unlock studio-body-cloth-split-20261024" \
+  "Body+Cloth divider lock phrase"
+
 # --- Grab-scroll + task/studio previews (regressions: HTML SPA for mesh, missing drag) ---
 need "src/components/TaskManager.jsx" 'useDragToScroll' "Task Manager imports useDragToScroll"
 need "src/components/TaskManager.jsx" 'completedScrollRef' "Completed list drag-scroll ref"

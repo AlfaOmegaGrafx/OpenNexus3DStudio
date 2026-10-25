@@ -538,6 +538,55 @@ function StudioPageInner() {
   const prompt = project ? getPromptText(project) : '';
   const editPrompt = project ? getEditPrompt(project) : '';
   const promptOptions = project ? getTextToImagePromptOptions(project) : {};
+  const controlsRef = useRef(null);
+  const [promptShare, setPromptShare] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('studio-body-cloth-split'));
+      if (Number.isFinite(saved)) return Math.min(0.78, Math.max(0.22, saved));
+    } catch {
+      /* private mode */
+    }
+    return 0.5;
+  });
+  const onSplitPointerDown = (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const section = controlsRef.current;
+    if (!section) return;
+    const rect = section.getBoundingClientRect();
+    const leftWidth = section.querySelector('.studio-controls-left')?.getBoundingClientRect().width || 0;
+    const flexWidth = Math.max(1, rect.width - leftWidth - 8);
+    const shareFrom = (clientX) => {
+      const x = clientX - rect.left - leftWidth;
+      return Math.min(0.78, Math.max(0.22, x / flexWidth));
+    };
+    const move = (ev) => setPromptShare(shareFrom(ev.clientX));
+    const up = (ev) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const share = shareFrom(ev.clientX);
+      setPromptShare(share);
+      try {
+        window.localStorage.setItem('studio-body-cloth-split', String(share));
+      } catch {
+        /* private mode */
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const nudgeSplit = (delta) => {
+    setPromptShare((prev) => {
+      const next = Math.min(0.78, Math.max(0.22, prev + delta));
+      try {
+        window.localStorage.setItem('studio-body-cloth-split', String(next));
+      } catch {
+        /* private mode */
+      }
+      return next;
+    });
+  };
   const composedPreview = useMemo(
     () => (project ? previewTextToImagePrompt(prompt, promptOptions) : ''),
     [project, prompt, promptOptions],
@@ -1411,7 +1460,14 @@ function StudioPageInner() {
         </button>
       </nav>
 
-      <section className={`studio-page-controls ${isComposableBody ? 'is-body-cloth' : ''}`}>
+      <section
+        ref={controlsRef}
+        className={`studio-page-controls ${isComposableBody ? 'is-body-cloth' : ''}`}
+        style={isComposableBody ? {
+          '--studio-prompt-share': `${promptShare}fr`,
+          '--studio-cloth-share': `${1 - promptShare}fr`,
+        } : undefined}
+      >
         {isComposableBody ? (
           <div className="studio-controls-left">
             <label className="studio-field studio-controls-project">
@@ -1526,6 +1582,30 @@ function StudioPageInner() {
               disabled={running}
             />
           </label>
+        ) : null}
+        {isComposableBody ? (
+          <button
+            type="button"
+            className="studio-split-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the prompt and the clothing list"
+            aria-valuemin={22}
+            aria-valuemax={78}
+            aria-valuenow={Math.round(promptShare * 100)}
+            data-no-drag-scroll
+            tabIndex={0}
+            onPointerDown={onSplitPointerDown}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') {
+                event.preventDefault();
+                nudgeSplit(-0.04);
+              } else if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                nudgeSplit(0.04);
+              }
+            }}
+          />
         ) : null}
         {isComposableBody ? (
           <>

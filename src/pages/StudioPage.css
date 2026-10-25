@@ -267,12 +267,48 @@
 
 /* Body+Cloth: Project+Face left; Subject | Clothing share remaining space 50/50 */
 .studio-page-controls.is-body-cloth {
-  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns:
+    minmax(160px, 220px)
+    minmax(180px, var(--studio-prompt-share, 1fr))
+    10px
+    minmax(180px, var(--studio-cloth-share, 1fr));
   grid-template-rows: auto auto;
   justify-content: stretch;
   column-gap: 0.85rem;
   row-gap: 0.55rem;
   align-items: start;
+}
+
+.studio-split-handle {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: stretch;
+  width: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+  position: relative;
+  touch-action: none;
+  justify-self: center;
+}
+
+.studio-split-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: linear-gradient(to bottom, transparent, #555, transparent);
+}
+
+.studio-split-handle:hover::before,
+.studio-split-handle:focus-visible::before {
+  left: 3px;
+  width: 3px;
+  background: linear-gradient(to bottom, transparent, #8aa4c8, transparent);
 }
 
 .studio-page-controls.is-body-cloth .studio-controls-left {
@@ -326,7 +362,7 @@
 }
 
 .studio-page-controls.is-body-cloth .studio-clothing-field {
-  grid-column: 3;
+  grid-column: 4;
   grid-row: 1 / span 2;
   align-self: start;
   justify-self: stretch;
@@ -334,7 +370,7 @@
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  /* Stay in column 3 — do not overlap Project/Face */
+  /* Stay in column 4 — do not overlap Project/Face */
   overflow: hidden;
 }
 
@@ -1493,6 +1529,10 @@
   .studio-page-controls.is-body-cloth .studio-controls-left {
     grid-column: auto;
     grid-row: auto;
+  }
+
+  .studio-split-handle {
+    display: none;
   }
 
   .studio-page-controls.is-body-cloth .studio-template-picker {
