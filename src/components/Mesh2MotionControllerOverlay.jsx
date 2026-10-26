@@ -1,11 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Vector3 } from 'three';
 import './Mesh2MotionControllerOverlay.css';
+import AdjusterMeshTools from './AdjusterMeshTools.jsx';
 import { applyViewportOverlayScale, getViewportUiScaleForWidth } from '../library/viewportLayoutSync.js';
+import { createSceneManagerSkinWeightBrush } from '../library/sceneManagerSkinWeightBrush.js';
 
 const toDeg = (radians) => (radians * 180) / Math.PI;
 const toRad = (degrees) => (degrees * Math.PI) / 180;
 
 const AXES = ['x', 'y', 'z'];
+const _worldReadScratch = new Vector3();
+const _worldWriteScratch = new Vector3();
 
 function clampScale(value) {
   return Math.max(0.001, Number(value) || 0.001);
@@ -106,16 +111,21 @@ function AxisNumberField({
   );
 }
 
-export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
+export default function Mesh2MotionControllerOverlay({ sceneManager, model, onRunMeshTool }) {
   const [collapsed, setCollapsed] = useState(false);
   const [targetMode, setTargetMode] = useState('object');
   const [channel, setChannel] = useState('translate');
+  const [brushRadius, setBrushRadius] = useState(0.04);
+  const [paintArmed, setPaintArmed] = useState(false);
   const [space, setSpace] = useState('local');
   const [activeAxis, setActiveAxis] = useState('x');
   const [revision, setRevision] = useState(0);
   const [historyFlags, setHistoryFlags] = useState({ canUndo: false, canRedo: false });
+  const [tipsOpen, setTipsOpen] = useState(false);
 
   const adjuster = sceneManager?.mesh2MotionAdjuster;
+  const boneVizOwnedRef = useRef(false);
+  const weightMode = channel === 'weight';
 
   // Galaxy XR: Adjuster mounts after layout sync — force inline scale on appear.
   useEffect(() => {
@@ -131,7 +141,7 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
     apply();
     const id = requestAnimationFrame(apply);
     return () => cancelAnimationFrame(id);
-  }, [model]);
+  }, [model, collapsed]);
 
   useEffect(() => {
     if (!sceneManager) return undefined;
@@ -162,6 +172,13 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
     sceneManager.on('adjusterSpaceChanged', (p) => {
       if (p?.space) setSpace(p.space);
     });
+    const onWeightHistory = (payload) => {
+      setHistoryFlags({
+        canUndo: Boolean(payload?.canUndo),
+        canRedo: Boolean(payload?.canRedo),
+      });
+    };
+    sceneManager.on('skinWeightHistoryChanged', onWeightHistory);
     return () => {
       sceneManager.off('boneSelected', bump);
       sceneManager.off('boneDeselected', bump);
@@ -169,12 +186,59 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
       sceneManager.off('adjusterTransformChanged', onTransform);
       sceneManager.off('adjusterTargetChanged', onTarget);
       sceneManager.off('adjusterSpaceChanged', bump);
+      sceneManager.off('skinWeightHistoryChanged', onWeightHistory);
     };
   }, [sceneManager]);
 
   useEffect(() => {
-    adjuster?.setMode(channel);
-  }, [adjuster, channel]);
+    if (!adjuster || weightMode) return;
+    adjuster.setMode(channel);
+  }, [adjuster, channel, weightMode]);
+
+  useEffect(() => {
+    if (!sceneManager) return undefined;
+    if (!sceneManager.skinWeightBrush) {
+      sceneManager.skinWeightBrush = createSceneManagerSkinWeightBrush(sceneManager);
+    }
+    const brush = sceneManager.skinWeightBrush;
+    if (!weightMode) {
+      brush.disable();
+      if (adjuster?.attachedTarget && adjuster.transformControls) {
+        adjuster.transformControls.attach(adjuster.attachedTarget);
+        adjuster.transformControls.enabled = true;
+        const helper = adjuster.transformControls.getHelper?.();
+        if (helper) helper.visible = true;
+      }
+      setHistoryFlags({
+        canUndo: Boolean(adjuster?.canUndo?.()),
+        canRedo: Boolean(adjuster?.canRedo?.()),
+      });
+      return undefined;
+    }
+    const owned = !sceneManager.boneHelpers?.length;
+    if (owned) sceneManager.createBoneVisualization?.();
+    boneVizOwnedRef.current = owned && sceneManager.renderMode !== 'skeleton';
+    brush.setRadius(brushRadius);
+    brush.enable();
+    adjuster?.transformControls?.detach?.();
+    setHistoryFlags({ canUndo: brush.canUndo(), canRedo: brush.canRedo() });
+    return () => {
+      brush.disable();
+      if (boneVizOwnedRef.current) {
+        sceneManager.clearBoneVisualization?.();
+        boneVizOwnedRef.current = false;
+      }
+    };
+  }, [weightMode, sceneManager, adjuster]);
+
+  useEffect(() => {
+    sceneManager?.skinWeightBrush?.setRadius(brushRadius);
+  }, [brushRadius, sceneManager]);
+
+  useEffect(() => {
+    if (!weightMode) return;
+    sceneManager?.skinWeightBrush?.setPaintArmed(paintArmed);
+  }, [paintArmed, sceneManager, weightMode]);
 
   const selectedBoneNode = useMemo(
     () => getSelectedBoneNode(sceneManager, model),
@@ -191,7 +255,16 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
 
   const readAxisValue = (axis) => {
     if (!activeTarget) return 0;
-    if (channel === 'translate') return activeTarget.position[axis];
+    // USER-GATE world translate: Space=World must show getWorldPosition, not local bone.position
+    // (local LeftHand.x is often ~0 even when world x ≈ -0.34).
+    if (channel === 'translate') {
+      if (space === 'world') {
+        activeTarget.updateWorldMatrix?.(true, false);
+        activeTarget.getWorldPosition(_worldReadScratch);
+        return _worldReadScratch[axis];
+      }
+      return activeTarget.position[axis];
+    }
     if (channel === 'rotate') return toDeg(activeTarget.rotation[axis]);
     return activeTarget.scale[axis];
   };
@@ -200,7 +273,20 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
     if (!activeTarget) return;
     if (recordHistory) adjuster?.pushHistoryBeforeEdit?.();
     if (channel === 'translate') {
-      activeTarget.position[axis] = Number(value) || 0;
+      const n = Number(value) || 0;
+      if (space === 'world') {
+        activeTarget.updateWorldMatrix?.(true, false);
+        activeTarget.getWorldPosition(_worldWriteScratch);
+        _worldWriteScratch[axis] = n;
+        const parent = activeTarget.parent;
+        if (parent) {
+          parent.updateWorldMatrix?.(true, false);
+          parent.worldToLocal(_worldWriteScratch);
+        }
+        activeTarget.position.copy(_worldWriteScratch);
+      } else {
+        activeTarget.position[axis] = n;
+      }
     } else if (channel === 'rotate') {
       activeTarget.rotation[axis] = toRad(Number(value) || 0);
     } else {
@@ -262,13 +348,30 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
   if (!model) return null;
 
   return (
-    <div className={`m2m-overlay ${collapsed ? 'collapsed' : ''}`}>
+    <div className={`m2m-overlay ${collapsed ? 'collapsed' : ''} ${weightMode ? 'is-weight' : ''}`}>
       <div className="m2m-header">
         <strong>Adjuster</strong>
+        <button
+          type="button"
+          className={tipsOpen ? 'is-on' : ''}
+          title="Tips"
+          onClick={() => setTipsOpen((open) => !open)}
+        >
+          Tips
+        </button>
+        <span className="m2m-header-spacer" />
         <button type="button" onClick={() => setCollapsed((v) => !v)}>
           {collapsed ? 'Expand' : 'Collapse'}
         </button>
       </div>
+      {tipsOpen && (
+        <div className="m2m-tips-pop">
+          <p>Double-click a mesh to toggle solid and the previous view. Click a bone to select it.</p>
+          <p>Click a bone in the viewport or in Bone Structure, then adjust it here.</p>
+          <p>Camera orbits the view. Paint drags weights onto the selected bone. Blue is none, yellow is partial, red is full.</p>
+          <p>Smooth iterations apply to Instant Meshes. Curvature cap and island size apply to AutoUV.</p>
+        </div>
+      )}
 
       {!collapsed && (
         <>
@@ -277,7 +380,10 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
               type="button"
               title="Undo"
               disabled={!historyFlags.canUndo}
-              onClick={() => adjuster?.undo()}
+              onClick={() => {
+                if (weightMode) sceneManager?.skinWeightBrush?.undo();
+                else adjuster?.undo();
+              }}
             >
               Undo
             </button>
@@ -285,7 +391,10 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
               type="button"
               title="Redo"
               disabled={!historyFlags.canRedo}
-              onClick={() => adjuster?.redo()}
+              onClick={() => {
+                if (weightMode) sceneManager?.skinWeightBrush?.redo();
+                else adjuster?.redo();
+              }}
             >
               Redo
             </button>
@@ -317,14 +426,56 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
               value={channel}
               onMouseDown={toggleNativeSelect}
               onTouchStart={toggleNativeSelect}
-              onChange={(e) => setChannel(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setChannel(next);
+                if (next === 'weight') setTargetMode('bone');
+              }}
             >
               <option value="translate">Translate</option>
               <option value="rotate">Rotate</option>
               <option value="scale">Scale</option>
+              <option value="weight">Skin weight</option>
             </select>
           </div>
 
+          {weightMode ? (
+            <>
+              <div className="m2m-target-name" title={activeLabel}>
+                {activeLabel}
+              </div>
+              <div className="m2m-toolbar">
+                <button
+                  type="button"
+                  className={!paintArmed ? 'is-on' : ''}
+                  onClick={() => setPaintArmed(false)}
+                >
+                  Camera
+                </button>
+                <button
+                  type="button"
+                  className={paintArmed ? 'is-on' : ''}
+                  onClick={() => setPaintArmed(true)}
+                >
+                  Paint
+                </button>
+              </div>
+              <div className="m2m-field">
+                <label htmlFor="m2m-weight-brush">Brush {(brushRadius * 100).toFixed(1)} cm</label>
+                <input
+                  id="m2m-weight-brush"
+                  className="m2m-brush-range"
+                  type="range"
+                  min="0.01"
+                  max="0.2"
+                  step="0.005"
+                  value={brushRadius}
+                  onChange={(e) => setBrushRadius(Number(e.target.value))}
+                />
+              </div>
+            </>
+          ) : (
+            <>
           <div className="m2m-field">
             <label>Space</label>
             <select
@@ -341,12 +492,6 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
           <div className="m2m-target-name" title={activeLabel}>
             {activeLabel}
           </div>
-
-          {targetMode === 'bone' && !selectedBoneNode && !attached?.isBone && (
-            <div className="m2m-hint">
-              Click a bone in the viewport (or Bone Structure), then adjust it here.
-            </div>
-          )}
 
           {AXES.map((axis) => (
             <div className="m2m-axis-row" key={axis}>
@@ -396,8 +541,10 @@ export default function Mesh2MotionControllerOverlay({ sceneManager, model }) {
             </button>
           </div>
 
-          <div className="m2m-hint">
-            Double-click mesh toggles solid ↔ prior mode · click bone to select
+            </>
+          )}
+          <div className="m2m-retopo-panel">
+            <AdjusterMeshTools disabled={!model} onRun={onRunMeshTool} />
           </div>
         </>
       )}

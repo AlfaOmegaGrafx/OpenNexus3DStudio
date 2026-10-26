@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adjusterLayoutHeightPx,
   applyViewportOverlayScale,
   getAdjusterOverlayScale,
   getViewportUiScaleForWidth,
@@ -30,6 +31,14 @@ describe('viewportLayoutSync overlay scale', () => {
     expect(getAdjusterOverlayScale(1)).toBe(1);
     expect(getAdjusterOverlayScale(1.8)).toBe(1.8);
     expect(getAdjusterOverlayScale(3)).toBe(2.5);
+  });
+
+  it('sizes the Adjuster so the bottom gap matches the top', () => {
+    expect(adjusterLayoutHeightPx(800, 1)).toBe(776);
+    expect(adjusterLayoutHeightPx(800, 0.5)).toBe(1552);
+    expect(adjusterLayoutHeightPx(800, 2)).toBe(388);
+    expect(adjusterLayoutHeightPx(20, 1)).toBe(0);
+    expect(adjusterLayoutHeightPx(800, 0)).toBe(0);
   });
 
   it('sets inline transform on viewport overlays', () => {

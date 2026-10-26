@@ -110,6 +110,53 @@ export function getAdjusterOverlayScale(baseScale) {
   return Math.min(OVERLAY_SCALE_MAX, Math.max(OVERLAY_SCALE_MIN, safe));
 }
 
+const ADJUSTER_VIEWPORT_GAP_PX = 12;
+
+/**
+ * Layout height that paints the Adjuster with the same gap at the bottom as the top.
+ * Scale origin is the top, so a short layout box leaves the extra viewport under the panel.
+ * @param {number} parentHeightPx
+ * @param {number} scale
+ * @returns {number}
+ */
+export function adjusterLayoutHeightPx(parentHeightPx, scale) {
+  if (!(parentHeightPx > ADJUSTER_VIEWPORT_GAP_PX * 2) || !(scale > 0)) return 0;
+  return (parentHeightPx - ADJUSTER_VIEWPORT_GAP_PX * 2) / scale;
+}
+
+/**
+ * @param {HTMLElement} adjuster
+ * @param {number} scale
+ */
+function placeAdjusterEvenGaps(adjuster, scale) {
+  if (adjuster.classList.contains('collapsed')) {
+    adjuster.style.height = '';
+    adjuster.style.minHeight = '';
+    adjuster.style.maxHeight = '';
+    return;
+  }
+  const viewport = document.querySelector('.main-viewport');
+  const parent = viewport instanceof HTMLElement
+    ? viewport
+    : (adjuster.offsetParent instanceof HTMLElement
+      ? adjuster.offsetParent
+      : adjuster.parentElement);
+  const parentH = parent?.clientHeight || parent?.getBoundingClientRect?.().height || 0;
+  const layoutH = adjusterLayoutHeightPx(parentH, scale);
+  if (!layoutH) {
+    adjuster.style.height = '';
+    adjuster.style.minHeight = '';
+    adjuster.style.maxHeight = '';
+    return;
+  }
+  adjuster.style.top = `${ADJUSTER_VIEWPORT_GAP_PX}px`;
+  adjuster.style.bottom = 'auto';
+  adjuster.style.height = `${layoutH}px`;
+  adjuster.style.minHeight = '0px';
+  adjuster.style.maxHeight = 'none';
+  adjuster.style.paddingBottom = `${ADJUSTER_VIEWPORT_GAP_PX}px`;
+}
+
 /** @returns {number} Exported for tests. */
 export function getViewportUiScaleForWidth(viewportWidthPx) {
   if (!viewportWidthPx || viewportWidthPx <= 0) return 1;
@@ -166,6 +213,7 @@ export function applyViewportOverlayScale(scale) {
     for (const child of adjuster.children) {
       if (child instanceof HTMLElement) child.style.pointerEvents = 'auto';
     }
+    placeAdjusterEvenGaps(adjuster, adjusterScale);
   }
 }
 

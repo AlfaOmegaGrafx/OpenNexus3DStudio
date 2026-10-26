@@ -45,21 +45,116 @@ html[data-headset-ui='1'] .m2m-overlay {
   width: 128px;
 }
 
+.m2m-overlay:not(.collapsed) {
+  bottom: auto;
+  padding-bottom: 12px;
+}
+
+.m2m-overlay:not(.collapsed) > :not(.m2m-retopo-panel) {
+  flex: 0 0 auto;
+}
+
+/* Retopo stays inside the Adjuster. Only this block scrolls. */
+.m2m-retopo-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.m2m-retopo-panel .m2m-field {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: scroll;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: #555 #2a2a2a;
+}
+
+.m2m-retopo-panel .m2m-field::-webkit-scrollbar {
+  width: 8px;
+}
+
+.m2m-retopo-panel .m2m-field::-webkit-scrollbar-track {
+  background: #2a2a2a;
+}
+
+.m2m-retopo-panel .m2m-field::-webkit-scrollbar-thumb {
+  background: #555;
+  border-radius: 4px;
+}
+
+.m2m-retopo-panel .m2m-field::-webkit-scrollbar-thumb:hover {
+  background: #777;
+}
+
+.m2m-overlay.is-weight {
+  width: 196px;
+}
+
+.m2m-tips-pop {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  width: 180px;
+  pointer-events: auto;
+  background: rgba(12, 14, 20, 0.92);
+  border: 1px solid rgba(160, 170, 190, 0.22);
+  border-radius: 8px;
+  padding: 6px;
+  box-sizing: border-box;
+}
+
+.m2m-tips-pop p {
+  margin: 0 0 6px;
+  font-size: 0.62rem;
+  color: #c8d4ea;
+  line-height: 1.25;
+}
+
+.m2m-tips-pop p:last-child {
+  margin-bottom: 0;
+}
+
+.m2m-brush-range {
+  width: 100%;
+  accent-color: #d2d8e4;
+  cursor: pointer;
+}
+
 .m2m-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
+  flex: 0 0 auto;
 }
 
 .m2m-header strong {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.78rem;
+}
+
+.m2m-header-spacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.m2m-header button.is-on {
+  background: rgba(232, 238, 248, 0.88);
+  color: #1a2230;
+  border-color: rgba(232, 238, 248, 0.95);
 }
 
 .m2m-header button,
@@ -91,6 +186,12 @@ html[data-headset-ui='1'] .m2m-overlay {
 .m2m-toolbar button {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.m2m-toolbar button.is-on {
+  background: rgba(232, 238, 248, 0.88);
+  color: #1a2230;
+  border-color: rgba(232, 238, 248, 0.95);
 }
 
 .m2m-field {

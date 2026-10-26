@@ -1,0 +1,35 @@
+---
+description: HARD — Adjuster panel stays inset and the retopo block stays inside it
+alwaysApply: true
+---
+
+# Adjuster panel — user-locked (2026-10-26)
+
+**User:** Lock the Adjuster panel.
+
+Unlock only if the user says **`Unlock adjuster-panel-20261026`** in this turn.
+
+| Slice | Paths | Invariant |
+|----|----|-----|
+| Title | `Mesh2MotionControllerOverlay.jsx` | The title stays **Adjuster**. **Tips** is the button beside it. Tips open to the left. |
+| Toolbar | `Mesh2MotionControllerOverlay.jsx` | **Undo**, **Redo**, and **Deselect** stay above the retopo block. They undo a transform or a weight stroke. They do not roll back a finished retopo job. |
+| Retopo | `Mesh2MotionControllerOverlay.jsx`, `Mesh2MotionControllerOverlay.css` | Retopo and UV controls stay inside `.m2m-retopo-panel`. Only `.m2m-retopo-panel .m2m-field` scrolls (`overflow-y: scroll`). The rest of the Adjuster does not scroll. |
+| Frame | `Mesh2MotionControllerOverlay.css`, `viewportLayoutSync.js` | The painted bottom gap matches the top gap, **12px**. `adjusterLayoutHeightPx` sizes the layout box for the top-origin scale. Padding under the retopo block stays **12px**. The border is the Adjuster's own border. |
+
+## Do not
+
+- Pull the retopo block out into its own panel
+- Scroll the whole Adjuster
+- Leave the panel sitting on the viewport edge, or leave a larger gap under it than above it
+- Hide the retopo block by giving it a zero height
+
+## Mechanical check
+
+```bash
+bash scripts/verify-adjuster-panel.sh
+```
+
+## Related
+
+- Claim id: `lock-adjuster-panel-20261026`
+- `user-lock-do-not-touch.mdc`
