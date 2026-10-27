@@ -126,17 +126,20 @@
   text-decoration: underline;
 }
 
-/* Header controls: keep overflow for narrow widths / drag-pan, but no visible
-   scrollbar — OpenNexus 3D desktop chrome should not show a horizontal bar. */
+/* Header controls: one flex row. When it is wider than the window, scroll it
+   on a visible horizontal bar instead of hanging off the left edge. */
 .header-controls-scroll {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   overscroll-behavior-y: none;
   touch-action: pan-x;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* legacy Edge */
+  scrollbar-width: thin;
+  scrollbar-color: #555 #2a2a2a;
   box-sizing: border-box;
   /* Grab-scroll chrome; text highlight only on titles/labels */
   cursor: grab;
@@ -159,8 +162,21 @@
 }
 
 .header-controls-scroll::-webkit-scrollbar {
-  display: none; /* Chrome / Safari / Electron */
-  height: 0;
+  display: block;
+  height: 8px;
+}
+
+.header-controls-scroll::-webkit-scrollbar-track {
+  background: #2a2a2a;
+}
+
+.header-controls-scroll::-webkit-scrollbar-thumb {
+  background: #555;
+  border-radius: 4px;
+}
+
+.header-controls-scroll::-webkit-scrollbar-thumb:hover {
+  background: #777;
 }
 
 .header-controls {
