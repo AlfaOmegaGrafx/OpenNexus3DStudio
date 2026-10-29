@@ -54,6 +54,30 @@ export function fabricZupScaleToYup(scale) {
   return [scale[0], scale[2], scale[1]];
 }
 
+/** @param {number[]} a @param {number[]} b */
+function quatMul(a, b) {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+  ];
+}
+
+/**
+ * Inverse of MSF_Map_Svc mapbase.#YupToZupQuat — fabric → Three.js Y-up.
+ * Without this, sneeze-zup identity/yaw tips the autorig (looks upside-down).
+ * @param {number[]} q [x,y,z,w]
+ */
+export function fabricZupQuatToYup(q) {
+  if (!q || q.length < 4) return [0, 0, 0, 1];
+  const s = Math.SQRT1_2;
+  const qC = [s, 0, 0, s];
+  const qCi = [-s, 0, 0, s];
+  // q_yup = qCi * q_zup * qC  (inverse of q_zup = qC * q_yup * qCi)
+  return quatMul(quatMul(qCi, q), qC);
+}
+
 /** @param {unknown} node */
 function readResourceRef(node) {
   const r = node?.Resource || node?.pResource;
@@ -302,15 +326,17 @@ export async function loadFabricSceneIntoThree(scene, rootGroup, fabricUrl) {
       const tr = node.transform;
       let pos = tr?.pos;
       let scl = tr?.scale;
+      let rot = tr?.rot;
       if (tr?.space === 'sneeze-zup') {
         if (pos?.length >= 3) pos = fabricZupPositionToYup(pos);
         if (scl?.length >= 3) scl = fabricZupScaleToYup(scl);
+        if (rot?.length >= 4) rot = fabricZupQuatToYup(rot);
       }
       if (pos?.length >= 3) {
         model.position.set(pos[0], pos[1], pos[2]);
       }
-      if (tr?.rot?.length >= 4) {
-        model.quaternion.set(tr.rot[0], tr.rot[1], tr.rot[2], tr.rot[3]);
+      if (rot?.length >= 4) {
+        model.quaternion.set(rot[0], rot[1], rot[2], rot[3]);
       }
       if (scl?.length >= 3) {
         model.scale.set(scl[0], scl[1], scl[2]);

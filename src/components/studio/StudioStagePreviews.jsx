@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTask } from '../../context/TaskContext';
 import TaskMeshPreview from '../TaskMeshPreview.jsx';
 import StudioAuthenticatedThumb from './StudioAuthenticatedThumb.jsx';
 import {
@@ -10,8 +11,46 @@ import {
   formatStudioGarbedTiming,
 } from '../../library/studioGraph.js';
 import { rigCardPreviewUrl } from '../../library/taskModelUrl.js';
+import {
+  listStudioClothingCardItems,
+  studioGarmentCardImageUrl,
+  resolveStudioCombinedOutfit,
+  resolveStudioPreviewImageUrl,
+  resolveStudioPreviewMeshUrl,
+  studioPreviewMeshIsRigged,
+  studioImageUrlThatLoads,
+} from '../../library/studioCardPreview.js';
 import { buildMainAppLoadMeshHref } from '../../library/studioCombinedOutfit.js';
+import StudioImageCardActions from './StudioImageCardActions.jsx';
+import { studioImageDropHandlers } from '../../library/studioUploadStore.js';
 import { formatTaskTimestamp, formatStudioPreviewLabel } from '../../library/taskPersistence.js';
+
+function StudioMeshFileButton({ running, accept, title, label, onFile }) {
+  if (typeof onFile !== 'function') return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+        disabled={running}
+        onClick={(e) => e.currentTarget.nextElementSibling?.click()}
+        title={title}
+      >
+        {label}
+      </button>
+      <input
+        type="file"
+        accept={accept}
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onFile(file);
+        }}
+      />
+    </>
+  );
+}
 
 /**
  * Stage result previews for Studio (mesh / auto-rig bones / clothing).
@@ -21,8 +60,20 @@ import { formatTaskTimestamp, formatStudioPreviewLabel } from '../../library/tas
  *   apiEndpoint: string,
  *   running?: boolean,
  *   onRerunStage?: (mode: 'image'|'mesh'|'rig') => void,
+ *   onImageLockChange?: (locked: boolean) => void,
+ *   onImageUpload?: (file: File) => void,
+ *   onRerunGarbed?: () => void,
+ *   onGarbedLockChange?: (locked: boolean) => void,
+ *   onGarbedUpload?: (file: File) => void,
  *   onRerunClothing?: (accessoryIndex: number) => void,
  *   onClothingEditPromptChange?: (accessoryIndex: number, text: string) => void,
+ *   onClothingLockChange?: (accessoryIndex: number, locked: boolean) => void,
+ *   onClothingImageUpload?: (accessoryIndex: number, file: File) => void,
+ *   onMeshLockChange?: (locked: boolean) => void,
+ *   onMeshUpload?: (file: File) => void,
+ *   onRigLockChange?: (locked: boolean) => void,
+ *   onRigUpload?: (file: File) => void,
+ *   onBuildCombinedOutfit?: () => void,
  * }} props
  */
 export default function StudioStagePreviews({
@@ -30,9 +81,23 @@ export default function StudioStagePreviews({
   apiEndpoint,
   running = false,
   onRerunStage,
+  onImageLockChange,
+  onImageUpload,
+  onRerunGarbed,
+  onGarbedLockChange,
+  onGarbedUpload,
   onRerunClothing,
   onClothingEditPromptChange,
+  onClothingLockChange,
+  onClothingImageUpload,
+  onBuildCombinedOutfit,
+  onMeshLockChange,
+  onMeshUpload,
+  onRigLockChange,
+  onRigUpload,
 }) {
+  const { getAllTasks } = useTask();
+  const tasks = typeof getAllTasks === 'function' ? getAllTasks() : [];
   if (!project?.nodes) return null;
 
   const imageNode = project.nodes.find((n) => n.kind === 'text_to_image');
@@ -53,16 +118,21 @@ export default function StudioStagePreviews({
       role,
     });
 
-  const imageUrl = imageNode?.data?.imageUrl || null;
-  const garbedImageUrl = imageNode?.data?.garbedImageUrl || null;
-  const editImageUrl = editNode?.data?.imageUrl || null;
-  const meshUrl = meshNode?.data?.meshUrl || null;
-  const rigUrl = rigNode?.data?.meshUrl || null;
+  const storedGarbedImageUrl = imageNode?.data?.garbedImageUrl || null;
+  const imageUrl = studioImageUrlThatLoads(resolveStudioPreviewImageUrl(imageNode?.data), { tasks });
+  const garbedImageUrl = studioImageUrlThatLoads(storedGarbedImageUrl, { tasks });
+  const editImageUrl = studioImageUrlThatLoads(resolveStudioPreviewImageUrl(editNode?.data), { tasks });
+  const meshUrl = resolveStudioPreviewMeshUrl(meshNode?.data);
+  const rigUrl = resolveStudioPreviewMeshUrl(rigNode?.data);
   const rigPreviewUrl = rigCardPreviewUrl(rigUrl) || rigUrl;
   const exportNode = project.nodes.find((n) => n.kind === 'export_asset');
-  const combinedOutfit = exportNode?.data?.combinedOutfit || clothingNode?.data?.combinedOutfit || null;
-  const combinedOutfitUrl = combinedOutfit?.url || exportNode?.data?.combinedOutfitUrl || null;
-  const combinedOutfitError = exportNode?.data?.combinedOutfitError || null;
+  // Shared rule: an older run's outfit is hidden (Run full pipeline clears the rig card).
+  const {
+    outfit: combinedOutfit,
+    url: combinedOutfitUrl,
+    error: combinedOutfitError,
+    stale: combinedOutfitStale,
+  } = resolveStudioCombinedOutfit(project);
   // Main app handoff: the combined VRM (body + head + every piece); body VRM until merged.
   const viewportHref = buildMainAppLoadMeshHref(combinedOutfitUrl || rigUrl);
   const clothingProgress = clothingNode ? getClothingProgress(clothingNode) : null;
@@ -76,6 +146,7 @@ export default function StudioStagePreviews({
     clothingResults.length > 0 || (isComposable && clothingAccessories.length > 0);
 
   if (
+    !isComposable &&
     !imageUrl &&
     !garbedImageUrl &&
     !editImageUrl &&
@@ -120,39 +191,60 @@ export default function StudioStagePreviews({
         </div>
       ) : null}
 
-      {imageUrl ? (
+      {(imageUrl || (isComposable && imageNode)) ? (
         <div className="studio-stage-preview-card">
           <header className="studio-stage-preview-header">
             <h2>Text to Image</h2>
-            <span>{isComposable ? 'Review image (nude body)' : 'Review image'}</span>
-            {onRerunStage ? (
-              <button
-                type="button"
-                className="studio-btn ghost studio-rerun-btn"
-                disabled={running}
-                onClick={() => onRerunStage('image')}
-                title="Re-run text-to-image for this stage"
-              >
-                Re-run
-              </button>
-            ) : null}
+            <span>
+              {isComposable ? 'Review image (nude body)' : 'Review image'}
+              {imageNode?.data?.locked ? ' · Locked' : ''}
+            </span>
+            <StudioImageCardActions
+              running={running}
+              locked={Boolean(imageNode?.data?.locked)}
+              onUpload={onImageUpload}
+              onLockChange={onImageLockChange}
+              onRerun={onRerunStage ? () => onRerunStage('image') : undefined}
+              rerunTitle="Re-run text-to-image for this stage"
+              uploadTitle="Upload a picture for this card. The next run uses this picture."
+            />
           </header>
           {formatStudioNodeTiming(imageNode) ? (
             <p className="studio-node-timing">{formatStudioNodeTiming(imageNode)}</p>
           ) : null}
-          <StudioAuthenticatedThumb
-            imageUrl={imageUrl}
-            apiEndpoint={apiEndpoint}
-            label={previewLabelFor(imageNode, 'image')}
-          />
+          {imageUrl ? (
+            <StudioAuthenticatedThumb
+              imageUrl={imageUrl}
+              apiEndpoint={apiEndpoint}
+              label={previewLabelFor(imageNode, 'image')}
+            />
+          ) : (
+            <p className="studio-clothing-preview-missing">No image yet</p>
+          )}
         </div>
       ) : null}
 
-      {isComposable && (garbedImageUrl || imageUrl) ? (
-        <div className="studio-stage-preview-card">
+      {isComposable && imageNode ? (
+        <div
+          className="studio-stage-preview-card"
+          data-no-drag-scroll
+          {...studioImageDropHandlers(onGarbedUpload)}
+        >
           <header className="studio-stage-preview-header">
             <h2>Generated Image Fully Clothed Preview</h2>
-            <span>Not used for mesh</span>
+            <span>
+              Source for each clothing piece
+              {imageNode?.data?.garbedLocked ? ' · Locked' : ''}
+            </span>
+            <StudioImageCardActions
+              running={running}
+              locked={Boolean(imageNode?.data?.garbedLocked)}
+              onUpload={onGarbedUpload}
+              onLockChange={onGarbedLockChange}
+              onRerun={onRerunGarbed}
+              rerunTitle="Re-run the fully clothed preview"
+              uploadTitle="Upload a picture for the fully clothed preview. Clothing uses this picture."
+            />
           </header>
           {formatStudioGarbedTiming(imageNode) ? (
             <p className="studio-node-timing">{formatStudioGarbedTiming(imageNode)}</p>
@@ -189,11 +281,37 @@ export default function StudioStagePreviews({
         </div>
       ) : null}
 
-      {meshUrl ? (
+      {(meshUrl || (isComposable && meshNode)) ? (
         <div className="studio-stage-preview-card">
           <header className="studio-stage-preview-header">
             <h2>Image to 3D Mesh</h2>
-            <span>Textured mesh preview</span>
+            <span>
+              Textured mesh preview
+              {meshNode?.data?.locked ? ' · Locked' : ''}
+            </span>
+            <StudioMeshFileButton
+              running={running}
+              accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+              title="Upload a 3D mesh that has no rig."
+              label="Upload 3D mesh"
+              onFile={onMeshUpload}
+            />
+            {typeof onMeshLockChange === 'function' ? (
+              <button
+                type="button"
+                className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+                disabled={running}
+                aria-pressed={Boolean(meshNode?.data?.locked)}
+                onClick={() => onMeshLockChange(!meshNode?.data?.locked)}
+                title={
+                  meshNode?.data?.locked
+                    ? 'Unlock this card so the next run generates it'
+                    : 'Lock this card. A full run, continue, or re-run skips it when a mesh is already here.'
+                }
+              >
+                {meshNode?.data?.locked ? 'Locked' : 'Lock'}
+              </button>
+            ) : null}
             {onRerunStage ? (
               <button
                 type="button"
@@ -209,20 +327,50 @@ export default function StudioStagePreviews({
           {formatStudioNodeTiming(meshNode) ? (
             <p className="studio-node-timing">{formatStudioNodeTiming(meshNode)}</p>
           ) : null}
-          <TaskMeshPreview
-            className="studio-stage-preview-viewer"
-            meshUrl={meshUrl}
-            apiEndpoint={apiEndpoint}
-            label={previewLabelFor(meshNode, 'mesh')}
-          />
+          {meshUrl ? (
+            <TaskMeshPreview
+              className="studio-stage-preview-viewer"
+              meshUrl={meshUrl}
+              apiEndpoint={apiEndpoint}
+              label={previewLabelFor(meshNode, 'mesh')}
+            />
+          ) : (
+            <p className="studio-clothing-preview-missing">No mesh yet</p>
+          )}
         </div>
       ) : null}
 
-      {rigUrl ? (
+      {(rigUrl || (isComposable && rigNode)) ? (
         <div className="studio-stage-preview-card">
           <header className="studio-stage-preview-header">
             <h2>Auto Rig</h2>
-            <span>Bone view of rigged mesh</span>
+            <span>
+              Bone view of rigged mesh
+              {rigNode?.data?.locked ? ' · Locked' : ''}
+            </span>
+            <StudioMeshFileButton
+              running={running}
+              accept=".vrm,.glb,.gltf,model/gltf-binary,model/gltf+json"
+              title="Upload a bone rig. A mesh without bones is refused."
+              label="Upload bone rig"
+              onFile={onRigUpload}
+            />
+            {typeof onRigLockChange === 'function' ? (
+              <button
+                type="button"
+                className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+                disabled={running}
+                aria-pressed={Boolean(rigNode?.data?.locked)}
+                onClick={() => onRigLockChange(!rigNode?.data?.locked)}
+                title={
+                  rigNode?.data?.locked
+                    ? 'Unlock this card so the next run generates it'
+                    : 'Lock this card. A full run, continue, or re-run skips it when a rig is already here.'
+                }
+              >
+                {rigNode?.data?.locked ? 'Locked' : 'Lock'}
+              </button>
+            ) : null}
             <button
               type="button"
               className="studio-btn ghost studio-rerun-btn"
@@ -253,14 +401,18 @@ export default function StudioStagePreviews({
           {formatStudioNodeTiming(rigNode) ? (
             <p className="studio-node-timing">{formatStudioNodeTiming(rigNode)}</p>
           ) : null}
-          <TaskMeshPreview
-            className="studio-stage-preview-viewer"
-            meshUrl={rigPreviewUrl}
-            apiEndpoint={apiEndpoint}
-            label={previewLabelFor(rigNode, 'rig')}
-            boneToggle
-            defaultShowBones
-          />
+          {rigPreviewUrl ? (
+            <TaskMeshPreview
+              className="studio-stage-preview-viewer"
+              meshUrl={rigPreviewUrl}
+              apiEndpoint={apiEndpoint}
+              label={previewLabelFor(rigNode, 'rig')}
+              boneToggle
+              defaultShowBones
+            />
+          ) : (
+            <p className="studio-clothing-preview-missing">Not rigged yet</p>
+          )}
         </div>
       ) : null}
 
@@ -271,30 +423,30 @@ export default function StudioStagePreviews({
             <span>
               {clothingProgress?.total
                 ? `${clothingProgress.done}/${clothingProgress.total} rigged garments`
-                : 'Rigged garment per slot — Mage Edit then Re-run'}
+                : garbedImageUrl
+                  ? 'Each piece is split from the fully clothed preview'
+                  : 'Rigged garment per slot — Mage Edit then Re-run'}
             </span>
           </header>
           {formatStudioNodeTiming(clothingNode) ? (
             <p className="studio-node-timing">{formatStudioNodeTiming(clothingNode)}</p>
           ) : null}
           <div className="studio-clothing-preview-grid">
-            {(clothingResults.length
-              ? clothingResults
-              : clothingAccessories.map((acc) => ({
-                  label: acc.label,
-                  appearance_slot: acc.appearance_slot,
-                  objectName: acc.object_name,
-                }))
-            ).map((item, index) => {
+            {listStudioClothingCardItems(clothingResults, clothingAccessories).map((item, index) => {
               const accessoryIndex = findClothingAccessoryIndex(project, item);
               const resolvedIndex = accessoryIndex >= 0 ? accessoryIndex : index;
               const acc = clothingAccessories[resolvedIndex] || null;
               const editPrompt = typeof acc?.editPrompt === 'string' ? acc.editPrompt : '';
+              const cardLocked = Boolean(acc?.locked);
               const canRerun =
                 typeof onRerunClothing === 'function' &&
                 resolvedIndex >= 0 &&
-                Boolean(item.traitUrl || item.meshUrl || item.imageUrl);
-              const previewUrl = item.traitUrl || null;
+                Boolean(acc);
+              const previewUrl = resolveStudioPreviewMeshUrl(item);
+              const itemImageUrl = studioImageUrlThatLoads(
+                studioGarmentCardImageUrl(item, storedGarbedImageUrl),
+                { label: item.label, tasks },
+              );
               const cardName =
                 clothingCardPromptName(acc, item) || item.appearance_slot || 'Clothing';
               const viewportHrefForPiece = buildMainAppLoadMeshHref(previewUrl);
@@ -307,6 +459,7 @@ export default function StudioStagePreviews({
                     <span className="studio-clothing-preview-label">{cardName}</span>
                     <span className="studio-clothing-preview-slot">
                       {item.appearance_slot || 'Chest'}
+                      {cardLocked ? ' · Locked' : ''}
                     </span>
                     {item.completedAt ? (
                       <span className="studio-node-timing">
@@ -328,6 +481,45 @@ export default function StudioStagePreviews({
                       />
                     </label>
                   ) : null}
+                  {typeof onClothingImageUpload === 'function' && resolvedIndex >= 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+                        disabled={running}
+                        onClick={(e) => e.currentTarget.nextElementSibling?.click()}
+                        title="Upload a picture for this card. The next run rigs this picture."
+                      >
+                        Upload image
+                      </button>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) onClothingImageUpload(resolvedIndex, file);
+                        }}
+                      />
+                    </>
+                  ) : null}
+                  {typeof onClothingLockChange === 'function' && resolvedIndex >= 0 ? (
+                    <button
+                      type="button"
+                      className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+                      disabled={running}
+                      aria-pressed={cardLocked}
+                      onClick={() => onClothingLockChange(resolvedIndex, !cardLocked)}
+                      title={
+                        cardLocked
+                          ? 'Unlock this card so the next run generates it'
+                          : 'Lock this card. A full run, continue, or re-run skips it.'
+                      }
+                    >
+                      {cardLocked ? 'Locked' : 'Lock'}
+                    </button>
+                  ) : null}
                   {viewportHrefForPiece ? (
                     <button
                       type="button"
@@ -342,20 +534,22 @@ export default function StudioStagePreviews({
                     <button
                       type="button"
                       className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
-                      disabled={running}
+                      disabled={running || cardLocked}
                       onClick={() => onRerunClothing(resolvedIndex)}
                       title={
-                        editPrompt.trim()
-                          ? 'Edit this garment image, then remesh + clothing fit'
-                          : 'Re-generate this garment (image → mesh → clothing fit)'
+                        garbedImageUrl
+                          ? 'Split this piece from the fully clothed preview, then mesh and rig'
+                          : editPrompt.trim()
+                            ? 'Edit this garment image, then remesh + clothing fit'
+                            : 'Re-generate this garment (image → mesh → clothing fit)'
                       }
                     >
                       Re-run
                     </button>
                   ) : null}
-                  {item.imageUrl ? (
+                  {itemImageUrl ? (
                     <StudioAuthenticatedThumb
-                      imageUrl={item.imageUrl}
+                      imageUrl={itemImageUrl}
                       apiEndpoint={apiEndpoint}
                       label="Image"
                     />
@@ -371,8 +565,15 @@ export default function StudioStagePreviews({
                       boneSlot={item.appearance_slot || acc?.appearance_slot || ''}
                     />
                   ) : (
-                    <p className="studio-clothing-preview-missing">No mesh URL yet</p>
+                    <p className="studio-clothing-preview-missing">
+                      {item.error || 'No mesh URL yet'}
+                    </p>
                   )}
+                  {previewUrl && !studioPreviewMeshIsRigged(item) ? (
+                    <p className="studio-clothing-preview-missing">
+                      Not rigged yet: this is the plain mesh, so it has no bones.
+                    </p>
+                  ) : null}
                 </article>
               );
             })}
@@ -380,15 +581,28 @@ export default function StudioStagePreviews({
         </div>
       ) : null}
 
-      {combinedOutfitUrl || combinedOutfitError ? (
+      {combinedOutfitUrl || combinedOutfitError || clothingNode ? (
         <div className="studio-stage-preview-card studio-combined-outfit-card">
           <header className="studio-stage-preview-header">
             <h2>Combined outfit</h2>
             <span>
               {combinedOutfitError
                 ? 'Merge failed'
-                : `Body + head + ${(combinedOutfit?.slots || []).length} piece(s) · one VRM 1.0`}
+                : combinedOutfitUrl
+                  ? `Body + head + ${(combinedOutfit?.slots || []).length} piece(s) · one VRM 1.0`
+                  : 'Not built yet'}
             </span>
+            {typeof onBuildCombinedOutfit === 'function' ? (
+              <button
+                type="button"
+                className="studio-btn ghost studio-rerun-btn"
+                disabled={running || !(rigNode?.data?.jobId || rigNode?.data?.meshUrl)}
+                onClick={() => onBuildCombinedOutfit()}
+                title="Build a combined outfit from the rigged pieces already on the cards. The body auto-rig is required. The image-to-3D mesh is not used."
+              >
+                Build outfit
+              </button>
+            ) : null}
             {combinedOutfitUrl ? (
               <a className="studio-btn primary studio-rerun-btn" href={buildMainAppLoadMeshHref(combinedOutfitUrl)}>
                 Open outfit in viewport
@@ -397,6 +611,12 @@ export default function StudioStagePreviews({
           </header>
           {combinedOutfitError ? (
             <p className="studio-clothing-preview-missing">{combinedOutfitError}</p>
+          ) : !combinedOutfitUrl ? (
+            <p className="studio-clothing-preview-missing">
+              {combinedOutfitStale
+                ? 'The last combined outfit was built on an older body rig, so it is hidden. A new one is built at the end of a run, after the body rig and the clothing rig finish on the current body.'
+                : 'No combined outfit yet. It is built at the end of a run, after the body rig and the clothing rig finish.'}
+            </p>
           ) : (
             <TaskMeshPreview
               className="studio-stage-preview-viewer"

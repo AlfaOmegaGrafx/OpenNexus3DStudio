@@ -90,6 +90,17 @@ export const TaskProvider = ({ children }) => {
         setIsConnected(false);
       });
 
+      const onLabContinuitySync = () => {
+        syncFromApi().catch((error) => {
+          console.warn(
+            'TaskContext: lab-continuity syncTasks failed:',
+            error?.message || error,
+          );
+        });
+      };
+      window.addEventListener('opennexus.labContinuity.syncTasks', onLabContinuitySync);
+      manager._labContinuitySyncHandler = onLabContinuitySync;
+
       manager.on('taskCreated', (data) => {
         setTasks((prev) => sortTasksForDisplay([...prev, data.task]));
       });
@@ -438,6 +449,12 @@ export const TaskProvider = ({ children }) => {
   useEffect(() => {
     return () => {
       if (taskManagerRef.current) {
+        if (taskManagerRef.current._labContinuitySyncHandler) {
+          window.removeEventListener(
+            'opennexus.labContinuity.syncTasks',
+            taskManagerRef.current._labContinuitySyncHandler,
+          );
+        }
         // Remove all event listeners
         taskManagerRef.current.off('connectionStatusChanged');
         taskManagerRef.current.off('tasksRestored');

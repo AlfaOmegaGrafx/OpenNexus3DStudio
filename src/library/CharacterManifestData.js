@@ -477,8 +477,8 @@ export class CharacterManifestData{
      * @param {string} url - The custom URL
      * @returns {Object|null} Custom trait option or null if not found
      */
-    getCustomTraitOption(groupTraitID, url){
-      const trait = this.getCustomModelTrait(groupTraitID, url);
+    getCustomTraitOption(groupTraitID, url, options){
+      const trait = this.getCustomModelTrait(groupTraitID, url, options);
       if (trait){
         return new SelectedOption(trait,null,null);
       }
@@ -491,8 +491,8 @@ export class CharacterManifestData{
      * @param {string} url - The custom URL
      * @returns {Object|null} Custom model trait or null if not found
      */
-    getCustomModelTrait(groupTraitID, url){
-      return this.getModelGroup(groupTraitID)?.getCustomTrait(url);
+    getCustomModelTrait(groupTraitID, url, options){
+      return this.getModelGroup(groupTraitID)?.getCustomTrait(url, options);
     }
 
     // model traits
@@ -850,8 +850,9 @@ export class TraitModelsGroup{
       this.collectionMap = new Map(this.collection.map(item => [item.id, item]));
     }
 
-    getCustomTrait(url){
-      return new ModelTrait(this, {directory:url, fullDirectory:url, collectionID:this.collectionID, id:"_custom", name:"Custom"})
+    getCustomTrait(url, { cullingLayer } = {}){
+      return new ModelTrait(this, {directory:url, fullDirectory:url, collectionID:this.collectionID, id:"_custom", name:"Custom",
+        ...(typeof cullingLayer === "number" ? { cullingLayer } : {})})
     }
 
     getTrait(traitID){

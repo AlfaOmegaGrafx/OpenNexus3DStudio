@@ -87,3 +87,40 @@
 .spacetime-xr-avatar-input {
   display: none;
 }
+
+.spacetime-avatar-chooser {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  z-index: 4;
+  width: min(320px, calc(100vw - 32px));
+  padding: 12px;
+  background: #141414;
+  color: #e8e9ed;
+  border: 1px solid #333;
+  border-radius: 8px;
+}
+
+.spacetime-avatar-chooser ul {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spacetime-avatar-chooser button {
+  background: #2a2a2a;
+  color: #fff;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.spacetime-avatar-chooser-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}

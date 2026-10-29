@@ -8,9 +8,69 @@ import {
   setEditPrompt,
   setClothingText,
   setClothingEditPrompt,
+  setClothingLocked,
+  setClothingUploadedImage,
   updateNode,
 } from '../library/studioGraph.js';
 import { runStudioPipeline, fetchImageAsFile, resumeGarbedBodyPreview } from '../library/studioGraphExecutor.js';
+
+function withCompletedBodyRig(project, jobId = 'body-rig-1') {
+  return {
+    ...project,
+    nodes: project.nodes.map((n) =>
+      n.kind === 'auto_rigging'
+        ? {
+            ...n,
+            status: 'completed',
+            data: { ...n.data, jobId, meshUrl: `/api/v1/system/jobs/${jobId}/download` },
+          }
+        : n,
+    ),
+  };
+}
+
+function riggedClothingProject() {
+  let project = createKreaComposableAvatarBodyTemplate({
+    prompt: 'runner',
+    projectName: 'Outfit',
+    clothingText: 'Chest: navy hoodie\nLegs: charcoal joggers',
+  });
+  project = setPromptText(project, 'runner');
+  project = setClothingText(project, 'Chest: navy hoodie\nLegs: charcoal joggers');
+  return project;
+}
+
+function outfitFetchMock(calls) {
+  return vi.fn(async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method || 'GET', body: init.body || null });
+    if (String(url).includes('/auto-rigging/combine-outfit')) {
+      return { ok: true, status: 200, json: async () => ({ job_id: 'combo-1', status: 'processing' }) };
+    }
+    if (String(url).includes('/system/jobs/combo-1')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'completed', result: { file_size_bytes: 123 } }),
+      };
+    }
+    return { ok: true, status: 200, blob: async () => new Blob(['glb'], { type: 'model/gltf-binary' }) };
+  });
+}
+
+function rigTaskMock() {
+  let seq = 0;
+  return vi.fn(async (taskData) => {
+    seq += 1;
+    const id = `${taskData.type}-${seq}`;
+    if (taskData.type === 'text-to-image') {
+      return { job_id: id, status: 'completed', image_url: `/api/v1/system/jobs/${id}/download` };
+    }
+    if (taskData.type === 'image-to-3d') {
+      return { job_id: id, status: 'completed', mesh_url: `/api/v1/system/jobs/${id}/download` };
+    }
+    return { job_id: id, feature: 'auto_rig', status: 'completed', mesh_url: `/api/v1/system/jobs/${id}/download` };
+  });
+}
 
 describe('studioGraphExecutor', () => {
   it('fetchImageAsFile builds a File from a successful fetch', async () => {
@@ -681,6 +741,10 @@ describe('studioGraphExecutor', () => {
     expect(imageNode.data.garbedImageUrl).toContain('garbed-1');
     expect(createAndStartTask).toHaveBeenCalledTimes(1);
     expect(createAndStartTask.mock.calls[0][0].options.studio_preview_role).toBe('garbed');
+    const garbedPrompt = createAndStartTask.mock.calls[0][0].prompt;
+    expect(garbedPrompt).toContain('ICT humanoid template head');
+    expect(garbedPrompt).toContain('each finger separately visible');
+    expect(garbedPrompt).toContain('fingernail on the thumb and on every finger');
   });
 
   it('clothing force-rerun with editPrompt runs Mage Edit then remesh', async () => {
@@ -694,6 +758,7 @@ describe('studioGraphExecutor', () => {
     project = setClothingEditPrompt(project, 0, 'cleaner silhouette, white background');
 
     const clothingNode = project.nodes.find((n) => n.kind === 'appearance_clothing');
+    project = withCompletedBodyRig(project);
     project = {
       ...project,
       nodes: project.nodes.map((n) =>
@@ -770,6 +835,7 @@ describe('studioGraphExecutor', () => {
         clothingIndexes: [0],
         forceClothingIndexes: [0],
         skipArc2AvatarHead: true,
+        skipCombinedOutfit: true,
       },
     );
 
@@ -783,5 +849,385 @@ describe('studioGraphExecutor', () => {
     expect(results[0]?.imageUrl).toBeTruthy();
     expect(results[0]?.traitUrl).toBeTruthy();
     vi.unstubAllGlobals();
+  });
+
+  it('a locked uploaded image with no rig still meshes and rigs, then later runs skip it', async () => {
+    let project = createKreaComposableAvatarBodyTemplate({
+      prompt: 'runner',
+      projectName: 'LockedUpload',
+      clothingText: 'Chest: navy hoodie',
+    });
+    project = setPromptText(project, 'runner');
+    project = setClothingText(project, 'Chest: navy hoodie');
+    project = setClothingLocked(project, 0, true);
+    project = setClothingUploadedImage(project, 0, {
+      imageUrl: '/api/v1/system/jobs/uploaded-hoodie/download',
+    });
+    project = withCompletedBodyRig(project);
+
+    const createAndStartTask = vi.fn(async (taskData) => {
+      const id = taskData.type === 'image-to-3d' ? 'hoodie-mesh' : 'hoodie-rig';
+      if (taskData.type === 'image-to-3d') {
+        return {
+          job_id: id,
+          feature: 'image_to_textured_mesh',
+          mesh_url: `/api/v1/system/jobs/${id}/download`,
+          status: 'completed',
+        };
+      }
+      return {
+        job_id: id,
+        feature: 'auto_rig',
+        mesh_url: `/api/v1/system/jobs/${id}/download`,
+        status: 'completed',
+      };
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        blob: async () => new Blob(['png'], { type: 'image/png' }),
+      })),
+    );
+    const deps = {
+      createAndStartTask,
+      listTasks: () => [],
+      apiEndpoint: 'http://127.0.0.1:7842',
+    };
+    const opts = {
+      skipKinds: ['text_to_image', 'image_to_3d', 'auto_rigging'],
+      clothingIndexes: [0],
+      forceClothingIndexes: [0],
+      skipArc2AvatarHead: true,
+      skipCombinedOutfit: true,
+    };
+    const generated = await runStudioPipeline(project, deps, opts);
+    const types = createAndStartTask.mock.calls.map((c) => c[0].type);
+    expect(types).toEqual(['image-to-3d', 'auto-rigging']);
+    const generatedRow = generated.nodes.find((n) => n.kind === 'appearance_clothing')?.data?.results?.[0];
+    expect(generatedRow?.imageUrl).toBe('/api/v1/system/jobs/uploaded-hoodie/download');
+    expect(generatedRow?.imageSource).toBe('upload');
+    expect(generatedRow?.traitUrl).toBeTruthy();
+
+    createAndStartTask.mockClear();
+    const skipped = await runStudioPipeline(generated, deps, opts);
+    expect(createAndStartTask).not.toHaveBeenCalled();
+    const skippedRow = skipped.nodes.find((n) => n.kind === 'appearance_clothing')?.data?.results?.[0];
+    expect(skippedRow?.traitUrl).toBe(generatedRow?.traitUrl);
+    vi.unstubAllGlobals();
+  });
+
+  it('splits an unrigged piece from the fully clothed preview instead of Krea', async () => {
+    let project = createKreaComposableAvatarBodyTemplate({
+      prompt: 'runner',
+      projectName: 'PreviewSplit',
+      clothingText: 'Chest: navy hoodie',
+    });
+    project = setPromptText(project, 'runner');
+    project = setClothingText(project, 'Chest: navy hoodie');
+    project = withCompletedBodyRig(project);
+    project = {
+      ...project,
+      nodes: project.nodes.map((n) =>
+        n.kind === 'text_to_image'
+          ? {
+              ...n,
+              data: {
+                ...n.data,
+                garbedImageUrl: '/api/v1/system/jobs/preview/download',
+                garbedJobId: 'preview',
+              },
+            }
+          : n.kind === 'appearance_clothing'
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  results: [
+                    {
+                      label: 'navy hoodie',
+                      appearance_slot: 'Chest',
+                      imageUrl: '/api/v1/system/jobs/krea-old/download',
+                      imageJobId: 'krea-old',
+                    },
+                  ],
+                },
+              }
+            : n,
+      ),
+    };
+
+    let seq = 0;
+    const createAndStartTask = vi.fn(async (taskData) => {
+      seq += 1;
+      const id = `${taskData.type}-${seq}`;
+      if (taskData.type === 'image-edit') {
+        return {
+          job_id: id,
+          feature: 'image_edit',
+          status: 'completed',
+          image_url: `/api/v1/system/jobs/${id}/download`,
+        };
+      }
+      if (taskData.type === 'image-to-3d') {
+        return {
+          job_id: id,
+          feature: 'image_to_textured_mesh',
+          mesh_url: `/api/v1/system/jobs/${id}/download`,
+          status: 'completed',
+        };
+      }
+      return {
+        job_id: id,
+        feature: 'auto_rig',
+        mesh_url: `/api/v1/system/jobs/${id}/download`,
+        status: 'completed',
+      };
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => ({
+        ok: true,
+        blob: async () => new Blob([String(url)], { type: 'image/png' }),
+      })),
+    );
+
+    const next = await runStudioPipeline(
+      project,
+      {
+        createAndStartTask,
+        listTasks: () => [],
+        apiEndpoint: 'http://127.0.0.1:7842',
+      },
+      {
+        skipKinds: ['text_to_image', 'image_to_3d', 'auto_rigging'],
+        clothingIndexes: [0],
+        skipArc2AvatarHead: true,
+        skipCombinedOutfit: true,
+      },
+    );
+
+    const types = createAndStartTask.mock.calls.map((c) => c[0].type);
+    expect(types[0]).toBe('image-edit');
+    expect(createAndStartTask.mock.calls[0][0].prompt).toMatch(/navy hoodie/i);
+    expect(createAndStartTask.mock.calls[0][0].prompt).toMatch(/isolate only this one garment/i);
+    expect(createAndStartTask.mock.calls[0][0].prompt).toMatch(/must stay visible/i);
+    expect(createAndStartTask.mock.calls[0][0].prompt).not.toMatch(/NO visible body|NO person/);
+    expect(types.filter((t) => t === 'text-to-image')).toHaveLength(0);
+    const fetched = globalThis.fetch.mock.calls.map((c) => String(c[0]));
+    expect(fetched.some((url) => url.includes('preview'))).toBe(true);
+    expect(fetched.some((url) => url.includes('krea-old'))).toBe(false);
+    const results = next.nodes.find((n) => n.kind === 'appearance_clothing')?.data?.results || [];
+    expect(results[0]?.imageSource).toBe('clothed-preview');
+    expect(results[0]?.traitUrl).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
+  it('re-mages and re-rigs a piece that already has a rig when the clothed preview exists', async () => {
+    let project = createKreaComposableAvatarBodyTemplate({
+      prompt: 'runner',
+      projectName: 'PreviewRerig',
+      clothingText: 'Chest: navy hoodie',
+    });
+    project = setPromptText(project, 'runner');
+    project = setClothingText(project, 'Chest: navy hoodie');
+    project = withCompletedBodyRig(project);
+    project = {
+      ...project,
+      nodes: project.nodes.map((n) =>
+        n.kind === 'text_to_image'
+          ? {
+              ...n,
+              data: {
+                ...n.data,
+                garbedImageUrl: '/api/v1/system/jobs/preview/download',
+                garbedJobId: 'preview',
+              },
+            }
+          : n.kind === 'appearance_clothing'
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  results: [
+                    {
+                      label: 'navy hoodie',
+                      appearance_slot: 'Chest',
+                      imageUrl: '/api/v1/system/jobs/krea-old/download',
+                      imageJobId: 'krea-old',
+                      meshUrl: '/api/v1/system/jobs/old-mesh/download',
+                      meshJobId: 'old-mesh',
+                      traitUrl: '/api/v1/system/jobs/old-rig/download',
+                      jobId: 'old-rig',
+                    },
+                  ],
+                },
+              }
+            : n,
+      ),
+    };
+
+    let seq = 0;
+    const createAndStartTask = vi.fn(async (taskData) => {
+      seq += 1;
+      const id = `${taskData.type}-${seq}`;
+      if (taskData.type === 'image-edit') {
+        return {
+          job_id: id,
+          feature: 'image_edit',
+          status: 'completed',
+          image_url: `/api/v1/system/jobs/${id}/download`,
+        };
+      }
+      if (taskData.type === 'image-to-3d') {
+        return {
+          job_id: id,
+          feature: 'image_to_textured_mesh',
+          mesh_url: `/api/v1/system/jobs/${id}/download`,
+          status: 'completed',
+        };
+      }
+      return {
+        job_id: id,
+        feature: 'auto_rig',
+        mesh_url: `/api/v1/system/jobs/${id}/download`,
+        status: 'completed',
+      };
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        blob: async () => new Blob(['png'], { type: 'image/png' }),
+      })),
+    );
+
+    const next = await runStudioPipeline(
+      project,
+      {
+        createAndStartTask,
+        listTasks: () => [],
+        apiEndpoint: 'http://127.0.0.1:7842',
+      },
+      {
+        skipKinds: ['text_to_image', 'image_to_3d', 'auto_rigging'],
+        skipArc2AvatarHead: true,
+        skipCombinedOutfit: true,
+      },
+    );
+
+    const types = createAndStartTask.mock.calls.map((c) => c[0].type);
+    expect(types[0]).toBe('image-edit');
+    expect(types).toContain('image-to-3d');
+    expect(types).toContain('auto-rigging');
+    expect(types.filter((t) => t === 'text-to-image')).toHaveLength(0);
+    const results = next.nodes.find((n) => n.kind === 'appearance_clothing')?.data?.results || [];
+    expect(results[0]?.imageSource).toBe('clothed-preview');
+    expect(results[0]?.traitUrl).toBeTruthy();
+    expect(results[0]?.traitUrl).not.toContain('old-rig');
+    expect(results[0]?.meshUrl).not.toContain('old-mesh');
+    vi.unstubAllGlobals();
+  });
+
+  it('garment without a body auto-rig job errors (no appearance_base fallback)', async () => {
+    const project = riggedClothingProject();
+    const calls = [];
+    vi.stubGlobal('fetch', outfitFetchMock(calls));
+    const createAndStartTask = rigTaskMock();
+    const next = await runStudioPipeline(
+      project,
+      { createAndStartTask, listTasks: () => [], apiEndpoint: 'http://127.0.0.1:7842' },
+      { skipKinds: ['text_to_image', 'image_to_3d', 'auto_rigging'], skipArc2AvatarHead: true },
+    );
+    const types = createAndStartTask.mock.calls.map((c) => c[0].type);
+    expect(types).not.toContain('auto-rigging');
+    const results = next.nodes.find((n) => n.kind === 'appearance_clothing')?.data?.results || [];
+    expect(results.length).toBe(2);
+    for (const r of results) {
+      expect(r.error).toMatch(/No fitted body/);
+      expect(r.traitUrl).toBeFalsy();
+    }
+    expect(calls.some((c) => c.url.includes('combine-outfit'))).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('end of run combines body + every rigged piece and Rerun reuses an unchanged merge', async () => {
+    const project = withCompletedBodyRig(riggedClothingProject(), 'body-rig-1');
+    const calls = [];
+    vi.stubGlobal('fetch', outfitFetchMock(calls));
+    const createAndStartTask = rigTaskMock();
+    const deps = { createAndStartTask, listTasks: () => [], apiEndpoint: 'http://127.0.0.1:7842' };
+    const opts = {
+      skipKinds: ['text_to_image', 'image_to_3d', 'auto_rigging'],
+      skipArc2AvatarHead: true,
+      combinePollMs: 0,
+    };
+    const next = await runStudioPipeline(project, deps, opts);
+    const rigCalls = createAndStartTask.mock.calls.filter((c) => c[0].type === 'auto-rigging');
+    expect(rigCalls.length).toBe(2);
+    for (const c of rigCalls) expect(c[0].options.fit_body_job_id).toBe('body-rig-1');
+    const post = calls.filter((c) => c.url.includes('combine-outfit'));
+    expect(post.length).toBe(1);
+    const body = JSON.parse(post[0].body);
+    expect(body.body_job_id).toBe('body-rig-1');
+    expect(body.pieces.map((p) => p.slot).sort()).toEqual(['Chest', 'Waist']);
+    const exportNode = next.nodes.find((n) => n.kind === 'export_asset');
+    expect(exportNode.status).toBe('completed');
+    expect(exportNode.data.combinedOutfitUrl).toBe('/api/v1/system/jobs/combo-1/download?asset=vrm');
+    expect(exportNode.data.combinedOutfit.slots.sort()).toEqual(['Chest', 'Waist']);
+
+    // Card Rerun / Continue: rigged pieces are skipped and the merge is reused.
+    const before = createAndStartTask.mock.calls.length;
+    const again = await runStudioPipeline(next, deps, opts);
+    expect(createAndStartTask.mock.calls.length).toBe(before);
+    expect(calls.filter((c) => c.url.includes('combine-outfit')).length).toBe(1);
+    expect(again.nodes.find((n) => n.kind === 'export_asset').data.combinedOutfitUrl).toBe(
+      '/api/v1/system/jobs/combo-1/download?asset=vrm',
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('a locked text-to-image card and a locked clothed preview do not start image jobs', async () => {
+    let project = createKreaComposableAvatarBodyTemplate({
+      prompt: 'runner',
+      projectName: 'Lock',
+      clothingText: 'Chest: hoodie',
+    });
+    project = setPromptText(project, 'runner');
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    project = updateNode(project, image.id, {
+      status: 'completed',
+      data: {
+        imageUrl: '/api/v1/system/jobs/body/download',
+        jobId: 'body',
+        locked: true,
+        garbedLocked: true,
+      },
+    });
+    const createAndStartTask = vi.fn(async () => ({
+      job_id: 'should-not-run',
+      feature: 'text_to_image',
+      status: 'completed',
+      image_url: '/api/v1/system/jobs/should-not-run/download',
+    }));
+    const next = await runStudioPipeline(
+      project,
+      { createAndStartTask, listTasks: () => [], apiEndpoint: 'http://127.0.0.1:7842' },
+      { until: 'text_to_image', forceKinds: ['text_to_image'], skipArc2AvatarHead: true },
+    );
+    expect(createAndStartTask).not.toHaveBeenCalled();
+    const kept = next.nodes.find((n) => n.kind === 'text_to_image');
+    expect(kept.data.imageUrl).toContain('body');
+    expect(kept.data.garbedImageUrl || null).toBeFalsy();
+
+    const uploaded = updateNode(project, image.id, {
+      data: { locked: false, imageSource: 'upload', imageUrl: '/api/v1/system/jobs/up/download' },
+    });
+    await resumeGarbedBodyPreview(uploaded, {
+      createAndStartTask,
+      listTasks: () => [],
+      apiEndpoint: 'http://127.0.0.1:7842',
+    });
+    expect(createAndStartTask).not.toHaveBeenCalled();
   });
 });

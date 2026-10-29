@@ -52,6 +52,28 @@ export function readControllerTrigger(pointer) {
   return trigger.pressed ? 1 : 0;
 }
 
+/**
+ * SpaceTime Host walk sprint — sneeze_engine_bridge.cpp:
+ * rightTrigger > 0.45 → 4×; else leftTrigger > 0.45 → 2×; else 1×.
+ * OpenNexus immersive + Space-Time XR match Host.
+ */
+export const XR_WALK_SPRINT_TRIGGER_MIN = 0.45;
+export const XR_WALK_SPRINT_LEFT_MULT = 2.0;
+export const XR_WALK_SPRINT_RIGHT_MULT = 4.0;
+
+/**
+ * @param {number} leftTrigger 0–1
+ * @param {number} rightTrigger 0–1
+ * @returns {number} speed multiplier
+ */
+export function resolveXrWalkSprintMultiplier(leftTrigger, rightTrigger) {
+  const right = Number(rightTrigger) || 0;
+  const left = Number(leftTrigger) || 0;
+  if (right > XR_WALK_SPRINT_TRIGGER_MIN) return XR_WALK_SPRINT_RIGHT_MULT;
+  if (left > XR_WALK_SPRINT_TRIGGER_MIN) return XR_WALK_SPRINT_LEFT_MULT;
+  return 1;
+}
+
 /** Stick tilted back (teleport aim) — negative Y on Galaxy XR after user-facing invert. */
 export function isThumbstickTeleportAim(stickY, stickX = 0) {
   const y = applyDeadzone(-stickY);

@@ -2,108 +2,102 @@
 
 Sources: [thirdweb.com](https://thirdweb.com/), [API reference](https://portal.thirdweb.com/reference), [x402](https://portal.thirdweb.com/x402), [Sign in with Ethereum](https://portal.thirdweb.com/wallets/auth), [Connect Button playground](https://playground.thirdweb.com/wallets/sign-in/button?tab=code), [v5 migration](https://portal.thirdweb.com/react/v5/migrate).
 
+**Updated:** 2026-10-21 — verified against live `src/` + DGX API (do not trust older “not wired” notes).
+
 ## Environment
 
 | Variable | Purpose |
 |----------|---------|
-| `VITE_THIRDWEB_CLIENT_ID` | Frontend (ConnectButton, in-app wallets). Set in `.env`. |
-| `THIRDWEB_SECRET_KEY` | **Server/MCP only** — x402 facilitator, MCP. Never `VITE_` prefix (would ship to the browser). |
+| `VITE_THIRDWEB_CLIENT_ID` | Frontend (ConnectButton, in-app wallets). Client `.env` / `.env.local`. |
+| `VITE_X402_TESTNET` / `VITE_X402_NETWORK` | Client chain hint (Base Sepolia when testnet). |
+| `VITE_X402_MAX_VALUE_ATOMIC` | Cap for `wrapFetchWithPayment` (atomic USDC units). |
+| `THIRDWEB_SECRET_KEY` | **Server/MCP only** — x402 facilitator + MCP. In `3DAIGC-API/.env`. Never `VITE_` (would ship to the browser). |
+| `X402_*` on API | `X402_ENABLED`, `X402_NETWORK`, `X402_PAY_TO`, `X402_ASSET`, `X402_MAX_AMOUNT_REQUIRED`, `X402_RESOURCE` — see `3DAIGC-API/api/x402_gate.py`. |
 
-## Current state in OpenNexus3DStudio
+## Current state in OpenNexus3DStudio (verified 2026-10-21)
 
 | Layer | Status | Notes |
 |-------|--------|-------|
 | SDK v5 (`thirdweb` package) | Installed | `thirdweb@5.x`, `ethers@6` |
-| Library managers | Code exists, **not wired to UI** | `thirdwebSmartWallet.js`, `thirdwebInAppWallet.js`, `thirdwebX402Manager.js`, `x402PaymentHandler.js` |
-| `mint-utils.connectWallet()` | Partial | Thirdweb paths only run if caller passes `walletType` `'thirdweb-smart'` / `'thirdweb-inapp'` |
-| Landing / Wallet UI | **No Thirdweb UI** | Wallet button on Landing is commented out; `Wallet.jsx` does not call `connectWallet()` |
-| `ThirdwebProvider` / `ConnectButton` | **Not used** | Official modal UX lives here |
-| `AccountContext` | Exists | Ready to store `walletAddress`, `walletType`, `chain`, x402 flags — nothing sets them from Thirdweb yet |
+| `ThirdwebProvider` | **Live** | `src/Main.jsx` wraps the app |
+| Header **`ConnectButton`** | **Live** | `src/components/ConnectWalletButton.jsx` → `App.jsx` title bar (`.title-wallet-connect`) |
+| Landing **`ConnectButton`** | **Live** | `src/pages/Landing.jsx` imports same component |
+| AccountContext sync | **Live** | ConnectWalletButton sets `walletAddress` / `connected` / `chain` / `walletType` |
+| Payment wallet ref | **Live** | `setPaymentWallet` in `paidApiClient.js` from active wallet |
+| Load panel connect | **Live** | `LoadSimple.jsx` — MetaMask + `useConnectModal` for Smart / In-app |
+| `paidApiClient` | **Live** | `wrapFetchWithPayment` when wallet + client ID present |
+| `taskManager` paid path | **Live (mesh)** | `executeImageTo3D` always `paidPostJson`. Wallet required when `VITE_X402_TESTNET=1` or pay / avatar-from-image flags |
+| Legacy managers | Present | `thirdwebSmartWallet.js`, `thirdwebInAppWallet.js`, `thirdwebX402Manager.js`, `x402PaymentHandler.js` — prefer `ConnectButton` + `paidApiClient` for P0 |
+| API x402 gate | **Live (1 route)** | `POST …/image-to-textured-mesh` returns **402** unpaid when `X402_ENABLED=1` (proven on DGX 2026-10-21). Other SKU routes not gated yet |
 
-**Bottom line:** dependencies + backend-style helpers are in the repo; **users cannot connect via Thirdweb in the app today** until we add UI (recommended: `ConnectButton`).
+**Bottom line:** Users **can** connect via Thirdweb in OpenNexus 3D today (header Connect). Server gate is on for textured mesh. Remaining P0 work is: always pay on that mesh client path, gate the other two SKUs, then a testnet paid smoke.
+
+### Allowed domains (Wallet Connect)
+
+Add the **browser origin** that serves OpenNexus (not Tailscale MSF). Example DGX Studio: `192.168.1.158:3000`. Surface origins are configured separately by the operator.
 
 ---
 
 ## Thirdweb platform benefits (beyond what we use today)
 
-From [thirdweb.com](https://thirdweb.com/) and docs — mapped to OpenNexus3DStudio use cases:
-
 | Product | Benefit for this app | We have it? |
 |---------|----------------------|------------|
-| **Connect Button + in-app wallet** | Email / Google / passkey / phone + MetaMask etc. in one modal; no custom auth UI | Library only — **add `ConnectButton`** |
-| **Account abstraction (gas sponsorship)** | Users mint / pay for AI without holding ETH for gas | Partial in `thirdwebSmartWallet.js` — not exposed in UI |
-| **x402 payments** | Micropay for 3DAIGC API calls (`402 Payment Required`) on 170+ EVM chains | `thirdwebX402Manager.js` + `x402PaymentHandler.js` — needs secret key + UI hook |
-| **`useFetchWithPayment`** | Auto wallet modal + pay when API returns 402 | Not integrated — replaces hand-rolled x402 client flow |
-| **Sign in with Ethereum (SIWE)** | Passwordless login tied to wallet; backend session | Not integrated — needs server endpoints + `ConnectButton` `auth` prop |
-| **Bridge / swap** | Fund wallets in-app before mint or x402 | Not used |
-| **Insight / RPC** | Managed infra instead of public RPCs | Not used (we use public Base RPC in smart wallet helper) |
-| **Token / contract deploy** | Launch ERC721 for avatar collections | Mint flows exist elsewhere; not via Thirdweb deploy APIs |
-| **Nexus / AI agent wallets** | Future: agents that pay for API autonomously | Roadmap only |
+| **Connect Button + in-app wallet** | Email / Google / passkey / phone + MetaMask etc. | **Yes** — header + Landing `ConnectWalletButton` |
+| **Account abstraction (gas sponsorship)** | Users mint / pay without holding ETH for gas | Partial in `thirdwebSmartWallet.js` / Load Smart path |
+| **x402 payments** | Micropay for 3DAIGC API (`402 Payment Required`) | **API gate live** on image-to-textured-mesh; client `paidApiClient` + avatar-from-image paid path |
+| **`wrapFetchWithPayment`** | Auto pay when API returns 402 | **Yes** in `paidApiClient.js` (not the older hand-rolled managers) |
+| **Sign in with Ethereum (SIWE)** | Server sessions tied to wallet | Not integrated |
+| **Bridge / swap** | Fund wallets in-app before pay | Not used |
+| **Insight / RPC** | Managed infra | Not used (public Base RPC in helpers) |
+| **Token / contract deploy** | Avatar collections | Mint flows elsewhere; not via Thirdweb deploy APIs |
+| **Nexus / AI agent wallets** | Agents that pay for API | Roadmap only |
 
 ---
 
-## Recommended integration (minimal, don’t break existing flows)
+## Integration map (what already exists — don’t re-add)
 
-### 1. Connect modal (highest value, lowest risk)
+### 1. Connect (done)
 
-Use official **`ConnectButton`** from `thirdweb/react` ([playground](https://playground.thirdweb.com/wallets/sign-in/button?tab=code)):
+- `thirdwebClient.js` — client, wallets list, P0 chain (Base / Sepolia from env)
+- `Main.jsx` — `ThirdwebProvider`
+- `ConnectWalletButton.jsx` — official `ConnectButton` + AccountContext + `setPaymentWallet`
+- Mounted in `App.jsx` header and `Landing.jsx`
 
-```jsx
-import { ThirdwebProvider, ConnectButton } from "thirdweb/react";
-import { createThirdwebClient } from "thirdweb";
-import { inAppWallet, createWallet } from "thirdweb/wallets";
-import { base } from "thirdweb/chains";
+Do **not** rebuild Connect from scratch. Prefer fixing allowlist / client ID / chain env if connect fails.
 
-const client = createThirdwebClient({
-  clientId: import.meta.env.VITE_THIRDWEB_CLIENT_ID,
-});
+### 2. x402 (in progress)
 
-const wallets = [
-  inAppWallet({
-    auth: { options: ["google", "email", "passkey", "phone"] },
-  }),
-  createWallet("io.metamask"),
-  createWallet("com.coinbase.wallet"),
-];
-
-// Wrap app (e.g. Main.jsx or App.jsx):
-// <ThirdwebProvider><ConnectButton client={client} wallets={wallets} chain={base} /></ThirdwebProvider>
-```
-
-On connect, sync `AccountContext` (`walletAddress`, `walletType`, `chain`) via `useActiveAccount()` / `useActiveWallet()`.
-
-**Note:** `thirdwebInAppWallet.showConnectionModal()` is **not** the same as the playground modal — it calls `wallet.connect()` programmatically. For the polished Thirdweb UI, use **`ConnectButton`** (or `ConnectEmbed`).
-
-### 2. x402 for paid 3DAIGC API (when backend supports 402)
-
-- Client: [`useFetchWithPayment`](https://portal.thirdweb.com/x402) — handles connect + pay modals automatically.
-- Server: `settlePayment` + `facilitator` with `THIRDWEB_SECRET_KEY` on your API or a small proxy.
-- Today: custom `thirdwebX402Manager` can stay until backend is x402-ready.
+- **Server:** `3DAIGC-API/api/x402_gate.py` — verify → settle via Thirdweb facilitator (`x-secret-key`). Headers: `PAYMENT-SIGNATURE` (v2) first, `X-PAYMENT` fallback.
+- **Client:** `paidApiClient.js` → `wrapFetchWithPayment`; `taskManager.executeImageTo3D` paid when avatar-from-image / pay flags set.
+- **Done (2026-10-21):** `executeImageTo3D` always uses `paidPostJson`.
+- **Gap:** Gate remaining P0 API SKU routes; testnet paid settle smoke.
 
 ### 3. SIWE (optional, later)
 
-[`ConnectButton` + `auth` callbacks](https://portal.thirdweb.com/wallets/auth) — `getLoginPayload`, `doLogin`, `isLoggedIn`, `doLogout` — only if you need server-side sessions (profiles, saved avatars per user).
+[`ConnectButton` + `auth` callbacks](https://portal.thirdweb.com/wallets/auth) — only if server sessions are required.
 
 ### 4. Gas sponsorship (optional)
 
-Enable **sponsor gas** on `ConnectButton` / smart wallet config when minting on Base — aligns with `thirdwebSmartWallet` account abstraction.
+Enable sponsor gas on smart wallet / Connect when minting on Base.
 
 ---
 
-## What not to do yet
+## What not to do
 
 - Do **not** re-add `@thirdweb-dev/react` v4 — project is on unified `thirdweb` v5 only.
-- Do **not** use `VITE_THIRDWEB_SECRET_KEY` — Vite exposes `VITE_*` to the browser bundle.
-- Do **not** run `npm audit fix --force` on wallet deps without testing connect + mint.
+- Do **not** use `VITE_THIRDWEB_SECRET_KEY` — Vite exposes `VITE_*` to the browser.
+- Do **not** paste project secret / vault keys into chat or tracked docs.
+- Do **not** dump `.env` files into agent transcripts — masked SET/length checks only.
+- Do **not** run `npm audit fix --force` on wallet deps without testing connect + pay.
+- Do **not** point Wallet Connect allowlist at Tailscale MSF (`:8443` Serve) — Connect lives on OpenNexus `:3000` only.
 
 ---
 
-## Next implementation task (when you want it)
+## Next implementation tasks (ordered)
 
-1. Add `src/library/thirdwebClient.js` — single `createThirdwebClient` export.
-2. Wrap router in `ThirdwebProvider` (`Main.jsx`).
-3. Add `ConnectWalletButton.jsx` — `ConnectButton` + sync to `AccountContext`.
-4. Place button on Landing (uncomment wallet flow) or header in `App.jsx`.
-5. Test: in-app email login, MetaMask, Base chain, then Wallet / mint pages.
+1. ~~Client: always `paidPostJson` for image-to-textured-mesh~~ **done 2026-10-21**.
+2. API: gate the other two P0 SKU routes the same way.
+3. Testnet smoke: connect header wallet (Base Sepolia + USDC) → one paid mesh / avatar-from-image job.
+4. Mainnet + hide API Status (WBS 1.5–1.6) after testnet settle works.
 
-Estimated scope: small UI PR, no change to IWSDK/XR paths.
+Day-to-day track: gitignored `MVP_REVENUE_EVM.md`.

@@ -23,6 +23,8 @@ Mage Edit, the status bar, and saved settings also stay on `Unlock mage-edit-clo
 | Saved settings | `labContinuity.js`, `StudioPage.jsx` | A refresh keeps `promptOptions`, `clothingText`, `modelPreference`, and `headJobId`. `?template=` with no `head_track` does not reset saved prompt options. |
 | Clothing card rig | `StudioStagePreviews.jsx`, `StudioFlowNode.jsx`, `TaskMeshPreview.jsx`, `rigBoneUtils.js` | Each garment card title is the clothing-prompt name (`clothingCardPromptName`). The 3D view is the rigged garment (`traitUrl`), with the auto-rig **Bones** toggle on and **Open in viewport**. The overlay draws that slot's bones (`boneSlot` / `clothingSlotShowsBone`): shoes on the feet, gloves on the hands, pants on the legs, shirts on the chest and arms, headwear on the head. |
 
+> **Note (user unlock, Sat 2026-10-24 5:17 PM EDT, lock kept):** "Unlock studio-run-controls-20261024 and restore the plain-mesh fallback on the cards", and at 5:18 PM EDT "all of the cards". Every card preview URL now comes from the shared resolver `src/library/studioCardPreview.js`, which both `StudioStagePreviews.jsx` and `StudioFlowNode.jsx` use. The order is rigged `traitUrl` first, then the rig/export URL, then that piece's own `meshUrl` (glb/model). Images use `imageUrl` and its equivalents. "No mesh URL yet" appears only when no URL exists. On reload, `restoreStudioCardUrlsFromTasks` (studioGraph.js) refills a lost URL from the card's own job id. The clothing `meshUrl` is that piece's own mesh, never the source mannequin, so the rule below still holds. Everything else in this lock is unchanged.
+
 ## Do not
 
 - Remove Mage Edit or Re-run while fixing a card fetch

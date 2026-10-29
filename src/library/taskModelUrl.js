@@ -386,6 +386,25 @@ export function getTaskResultThumbnailUrl(result, jobId) {
  * @param {object|null|undefined} result
  * @returns {string|null}
  */
+/**
+ * Auto Rig card URL. The full wrap file is a VRM with ICT shape keys (hundreds of MB).
+ * The card loads the skinned GLB without those keys so the bones and the attached head appear.
+ * @param {string|null|undefined} meshUrl
+ * @returns {string|null|undefined}
+ */
+export function rigCardPreviewUrl(meshUrl) {
+  if (!meshUrl || typeof meshUrl !== 'string') return meshUrl;
+  if (!/\/jobs\/[^/?#]+\/download/i.test(meshUrl)) return meshUrl;
+  const split = meshUrl.indexOf('?');
+  const path = split >= 0 ? meshUrl.slice(0, split) : meshUrl;
+  const params = new URLSearchParams(split >= 0 ? meshUrl.slice(split + 1) : '');
+  const asset = (params.get('asset') || '').toLowerCase();
+  if (asset !== '' && asset !== 'vrm' && asset !== 'glb') return meshUrl;
+  params.set('asset', 'glb');
+  params.set('preview', '1');
+  return `${path}?${params.toString()}`;
+}
+
 export function getTaskResultMeshUrl(result) {
   if (!result || typeof result !== 'object') return null;
   if (isTextToMotionTaskResult(result)) return null;
@@ -397,6 +416,20 @@ export function getTaskResultMeshUrl(result) {
 
   if (splatOnly) {
     return getTaskResultModelUrl(result);
+  }
+
+  // Body+Cloth / template_wrap: prefer real VRM (VRMC humanoid + animations).
+  // Sibling GLB remains via getTaskResultGlbUrl for bone-debug when needed.
+  if (isTemplateWrapTaskResult(result)) {
+    const id =
+      result.job_id ||
+      result.jobId ||
+      result.result?.job_id ||
+      result.result?.jobId ||
+      null;
+    if (typeof id === 'string' && id.length > 0) {
+      return `/api/v1/system/jobs/${id}/download?asset=vrm`;
+    }
   }
 
   const top = pickUrlFromObject(result, MESH_URL_KEYS);
@@ -444,6 +477,92 @@ export function getTaskResultMotionUrl(result) {
   }
 
   return null;
+}
+
+/**
+ * True when the job is UniRig template / template_wrap (Body+Cloth humanoid wrap).
+ * Those jobs keep a Blender-correct sibling .glb; the primary .vrm can be patent-style
+ * rest (collapsed / T-pose overlay) — prefer the GLB for viewport + bone overlay.
+ * @param {object|null|undefined} result
+ * @returns {boolean}
+ */
+export function isTemplateWrapTaskResult(result) {
+  if (!result || typeof result !== 'object') return false;
+  const nested = result.result && typeof result.result === 'object' ? result.result : null;
+  const rigMode =
+    result.rig_info?.rig_mode ||
+    nested?.rig_info?.rig_mode ||
+    result.generation_info?.rig_mode ||
+    nested?.generation_info?.rig_mode ||
+    result.inputs?.rig_mode ||
+    nested?.inputs?.rig_mode ||
+    null;
+  if (rigMode === 'template_wrap' || rigMode === 'template') return true;
+  const feature = result.feature || nested?.feature || null;
+  if (feature === 'template_wrap') return true;
+  const fmt = String(
+    result.format || nested?.format || result.generation_info?.output_format || '',
+  ).toLowerCase();
+  if (fmt === 'vrm' && (result.output_mesh_path_glb || nested?.output_mesh_path_glb)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Sibling wrap .glb download URL (bot / Blender seating — not patent VRM rest).
+ * @param {object|null|undefined} result
+ * @param {string} [jobId]
+ * @returns {string|null}
+ */
+export function getTaskResultGlbUrl(result, jobId = null) {
+  const id =
+    jobId ||
+    result?.job_id ||
+    result?.jobId ||
+    result?.result?.job_id ||
+    null;
+
+  const hasSiblingGlb = (obj) => {
+    if (!obj || typeof obj !== 'object') return false;
+    if (typeof obj.output_mesh_path_glb === 'string' && obj.output_mesh_path_glb.trim()) {
+      return true;
+    }
+    if (typeof obj.download_urls?.glb === 'string' && obj.download_urls.glb.trim()) {
+      return true;
+    }
+    const mesh = obj.output_mesh_path || obj.output_vrm_path;
+    if (typeof mesh === 'string' && /\.vrm$/i.test(mesh)) return true;
+    if (typeof mesh === 'string' && /\.glb$/i.test(mesh)) return true;
+    return false;
+  };
+
+  const sibling =
+    hasSiblingGlb(result) ||
+    hasSiblingGlb(result?.result) ||
+    isTemplateWrapTaskResult(result);
+
+  if (typeof id === 'string' && id.length > 0 && sibling) {
+    return `/api/v1/system/jobs/${id}/download?asset=glb`;
+  }
+
+  const pickPath = (obj) => {
+    if (!obj || typeof obj !== 'object') return null;
+    const glb = obj.output_mesh_path_glb || obj.download_urls?.glb;
+    if (typeof glb === 'string' && glb.trim().length > 0) return glb.trim();
+    const mesh = obj.output_mesh_path;
+    if (typeof mesh === 'string' && mesh.toLowerCase().endsWith('.glb')) return mesh.trim();
+    if (typeof mesh === 'string' && mesh.toLowerCase().endsWith('.vrm')) {
+      return mesh.replace(/\.vrm$/i, '.glb');
+    }
+    const vrm = obj.output_vrm_path;
+    if (typeof vrm === 'string' && vrm.toLowerCase().endsWith('.vrm')) {
+      return vrm.replace(/\.vrm$/i, '.glb');
+    }
+    return null;
+  };
+
+  return pickPath(result) || pickPath(result?.result);
 }
 
 /**
@@ -531,6 +650,10 @@ export function getTaskResultFileExtension(result, options = {}) {
 
   const pickFromObject = (obj) => {
     if (!obj || typeof obj !== 'object') return '';
+    // Body+Cloth wrap primary is VRM (humanoid + anim). Do not force GLB here.
+    if (isTemplateWrapTaskResult(result) || isTemplateWrapTaskResult(obj)) {
+      return 'vrm';
+    }
     const fromInfo = obj.mesh_file_info?.file_extension;
     if (typeof fromInfo === 'string' && fromInfo.length > 1) {
       const ext = fromInfo.replace(/^\./, '').toLowerCase();
@@ -638,6 +761,7 @@ export function inferModelFileExtensionFromSource(source) {
     if (pathname.endsWith('/download') || /\/jobs\/[^/]+\/download$/.test(pathname)) {
       const params = new URL(source, base).searchParams;
       if (params.get('asset') === 'fbx') return 'fbx';
+      if (params.get('asset') === 'glb') return 'glb';
       if (params.get('asset') === 'manifest') return 'json';
       if (params.get('asset') === 'vrm') return 'vrm';
       // Bare /download has no suffix — callers must pass format via
@@ -726,6 +850,10 @@ export function resolveTaskModelUrl(rawUrl, apiEndpoint = '') {
   if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
 
   let trimmed = collapseDevDgxProxyPrefix(rawUrl.trim());
+  // Clothing Studio uploads live on the page server, not the API.
+  // Prefixing /__dev_dgx_proxy makes the preview fetch 404.
+  const studioUpload = trimmed.match(/\/studio-uploads\/[\w.-]+/);
+  if (studioUpload) return studioUpload[0];
   const asRelativeApi = toApiRelativeAssetPath(trimmed);
   if (asRelativeApi) trimmed = asRelativeApi;
 
@@ -803,7 +931,15 @@ export function enrichCompletedJobPayload(jobStatus, jobId = null, taskType = nu
   const nested =
     jobStatus.result && typeof jobStatus.result === 'object' ? jobStatus.result : null;
   const downloadPath = id ? `/api/v1/system/jobs/${id}/download` : null;
-  const meshUrl = jobStatus.mesh_url || nested?.mesh_url || downloadPath;
+  const wrapGlbPath =
+    id && isTemplateWrapTaskResult(jobStatus)
+      ? getTaskResultGlbUrl(jobStatus, id)
+      : null;
+  const meshUrl =
+    wrapGlbPath ||
+    jobStatus.mesh_url ||
+    nested?.mesh_url ||
+    downloadPath;
   const normalizedTaskType =
     typeof taskType === 'string' ? taskType.replace(/-/g, '_') : null;
   const isWorldJob =

@@ -204,6 +204,71 @@ function ensurePicoGroundDiscGlb(cacheDir) {
   return dest
 }
 
+/** Clothing Studio uploads. Same files for the in-app browser and Chrome. */
+function studioCardUploadPlugin() {
+  const dir = path.join(__dirname, '.studio-uploads')
+  const types = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.glb': 'model/gltf-binary',
+    '.gltf': 'model/gltf+json',
+    '.vrm': 'model/gltf-binary',
+  }
+  return {
+    name: 'studio-card-uploads',
+    configureServer(server) {
+      fs.mkdirSync(dir, { recursive: true })
+      server.middlewares.use('/studio-uploads', (req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+        const name = path.basename(decodeURIComponent(String(req.url || '').split('?')[0]))
+        if (!/^[\w.-]+$/.test(name)) {
+          res.statusCode = 400
+          res.end('bad name')
+          return
+        }
+        const file = path.join(dir, name)
+        if (!fs.existsSync(file)) return next()
+        const ext = path.extname(name).toLowerCase()
+        res.setHeader('Content-Type', types[ext] || 'application/octet-stream')
+        if (req.method === 'HEAD') {
+          res.end()
+          return
+        }
+        fs.createReadStream(file).pipe(res)
+      })
+      server.middlewares.use('/__studio_upload', (req, res, next) => {
+        if (req.method !== 'POST') return next()
+        const rawName = String(req.headers['x-filename'] || 'upload.bin')
+        const ext = path.extname(rawName).toLowerCase()
+        if (!types[ext]) {
+          res.statusCode = 400
+          res.end('unsupported')
+          return
+        }
+        fs.mkdirSync(dir, { recursive: true })
+        const id = `${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 10)}${ext}`
+        const dest = path.join(dir, id)
+        const out = fs.createWriteStream(dest)
+        const fail = (err) => {
+          out.destroy()
+          fs.rmSync(dest, { force: true })
+          if (!res.headersSent) res.statusCode = 500
+          res.end(err?.message || 'write failed')
+        }
+        req.on('error', fail)
+        out.on('error', fail)
+        out.on('finish', () => {
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({ url: `/studio-uploads/${id}` }))
+        })
+        req.pipe(out)
+      })
+    },
+  }
+}
+
 /** Headset native 3D loader can only fetch plain http. Cache local VRM/GLB here. */
 function picoSpatialModelCachePlugin() {
   return {
@@ -1316,10 +1381,22 @@ export default defineConfig(async ({ command, mode }) => {
           },
         }
       : {}
+  const vlmProxy =
+    command === 'serve'
+      ? {
+          '/__vlm': {
+            target: 'http://127.0.0.1:8100',
+            changeOrigin: true,
+            secure: false,
+            rewrite: (p) => (p.startsWith('/__vlm') ? p.slice('/__vlm'.length) || '/' : p),
+          },
+        }
+      : {}
   const devApiProxy =
     command === 'serve' && proxyTarget && /^https?:\/\//i.test(proxyTarget)
       ? {
           ...personaplexVoiceProxy,
+          ...vlmProxy,
           [DEV_DGX_PROXY_PREFIX]: {
             target: proxyTarget,
             changeOrigin: true,
@@ -1349,7 +1426,7 @@ export default defineConfig(async ({ command, mode }) => {
             },
           },
         }
-      : { ...personaplexVoiceProxy }
+      : { ...personaplexVoiceProxy, ...vlmProxy }
 
   if (command === 'serve' && Object.keys(devApiProxy).length) {
     if (proxyTarget) {
@@ -1381,6 +1458,7 @@ export default defineConfig(async ({ command, mode }) => {
           }),
           remoteLogPlugin(),
           picoSpatialModelCachePlugin(),
+          studioCardUploadPlugin(),
           nativeFaceRelayPlugin(),
         ]
       : []),
@@ -1411,6 +1489,9 @@ export default defineConfig(async ({ command, mode }) => {
   },
   server: {
     port: process.env.PORT ? parseInt(process.env.PORT, 10) : 3000,
+    // IWSDK 1.0 sets strictPort when a port is configured. Keep the old
+    // behavior so a busy :3000 can still move instead of failing startup.
+    strictPort: false,
     host: '0.0.0.0', // Explicit IPv4 — Galaxy XR Chrome fails on some Windows IPv6-only ::: binds
     // Do not auto-open localhost — preferLanDevUrlPlugin opens the LAN URL instead.
     open: false,

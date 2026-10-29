@@ -4,6 +4,8 @@
  */
 import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 import * as THREE from './three.js';
+import { watchSplatSkin } from './splatSkinDriver.js';
+import { findMorphHead, watchSplatBlend } from './splatBlendDriver.js';
 
 const TRIPOSPLAT_PREVIEW_X_FLIP = new THREE.Quaternion().setFromAxisAngle(
   new THREE.Vector3(1, 0, 0),
@@ -81,6 +83,9 @@ export async function loadSplatMesh(sceneManager, source, options = {}) {
   splat.userData.isGaussianSplat = true;
   if (objectUrl) {
     splat.userData.objectUrl = objectUrl;
+  }
+  if (options.skinRoot && !splat.userData.isWorldEnvironment) {
+    watchSplatSkin(splat, options.skinRoot);
   }
 
   return splat;
@@ -196,6 +201,8 @@ export async function attachHeadSplatToBody(sceneManager, source, options = {}) 
 
   headBone.add(splat);
   sceneManager.headSplatOverlay = splat;
+  const morphHead = findMorphHead(sceneManager.currentModel);
+  if (morphHead) watchSplatBlend(splat, morphHead);
 
   if (options.hideMeshHead !== false) {
     // Soft-hide dense head meshes so the splat reads as the face (template morph head remains for XR).

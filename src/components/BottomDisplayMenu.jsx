@@ -17,6 +17,7 @@ import fastForwardIcon from '../images/fast-forward.png';
 import fastBackwardIcon from '../images/fast-backward.png';
 import KimodoMotionPromptBar from './KimodoMotionPromptBar';
 import { ensureStudioAnimationEntries, loadStudioAnimationAtIndex } from '../library/studioAnimations';
+import { detectPicoWebRuntime, isPicoWebAppRuntime } from '../library/picoWebAppRuntime.js';
 
 export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
   const {
@@ -25,6 +26,7 @@ export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
     lookAtManager,
     animationManager,
     webcamAvatarActive,
+    webcamError,
     startWebcamControl,
     stopWebcamControl,
     isInitialized,
@@ -379,6 +381,9 @@ export default function BottomDisplayMenu({ loadedAnimationName, randomize }) {
                     </span>
                   </div>
                 )}
+                {isPicoWebAppRuntime(detectPicoWebRuntime()) && webcamError ? (
+                  <span className={styles.webcamLabel}>{webcamError}</span>
+                ) : null}
                 {toggleDebugMode && (
                   <div className={styles.optionButtons} onClick={clickDebugMode} role="presentation">
                     <img src={debugMode ? solidIcon : wireframeIcon} alt="" />

@@ -7,6 +7,7 @@ import {
   formatStudioNodeTiming,
 } from '../../library/studioGraph.js';
 import TaskMeshPreview from '../TaskMeshPreview.jsx';
+import { rigCardPreviewUrl } from '../../library/taskModelUrl.js';
 import StudioAuthenticatedThumb from './StudioAuthenticatedThumb.jsx';
 
 function KanbanNodePreview({ node, apiEndpoint }) {
@@ -26,7 +27,7 @@ function KanbanNodePreview({ node, apiEndpoint }) {
       <div className="studio-kanban-card-thumb">
         <TaskMeshPreview
           className="studio-kanban-mesh-preview"
-          meshUrl={data.meshUrl}
+          meshUrl={kind === 'auto_rigging' ? (rigCardPreviewUrl(data.meshUrl) || data.meshUrl) : data.meshUrl}
           apiEndpoint={apiEndpoint}
           boneToggle={kind === 'auto_rigging'}
           defaultShowBones={kind === 'auto_rigging'}

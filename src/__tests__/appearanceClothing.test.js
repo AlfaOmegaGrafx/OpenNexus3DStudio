@@ -16,6 +16,7 @@ import {
   DEFAULT_STUDIO_CLOTHING_TEXT,
   STUDIO_CLOTHING_ITEM_POOL,
   randomizeStudioClothingText,
+  studioHairStyleNames,
   inferClothingStyleKey,
   resolveGarmentCut,
   garmentCutNeedsUserChoice,
@@ -100,9 +101,10 @@ describe('appearanceClothing', () => {
     expect(longPrompt).toContain('full-length long legs only');
     expect(longPrompt).toContain('NOT shorts');
     expect(longPrompt).not.toContain('shorts only');
-    expect(longPrompt).toContain('wider than shoulder-width');
-    expect(longPrompt).toContain('must not touch');
-    expect(longPrompt).toContain('air gap');
+    // clothing-only: legs of the clothing only slightly apart, no wide stance
+    expect(longPrompt).not.toMatch(/wider than shoulder-width|straddle|wide open stance/);
+    expect(longPrompt).not.toMatch(/legs must not touch|air gap|feet planted/);
+    expect(longPrompt).toContain('only slightly apart');
 
     const shortPrompt = buildAppearanceGarmentSubjectPrompt({
       slot: 'Legs',
@@ -140,6 +142,20 @@ describe('appearanceClothing', () => {
     expect(clothingEditorRowsToText(rows)).toMatch(/Head: baseball cap/);
     expect(clothingEditorRowsToText(rows)).toMatch(/Head: aviator sunglasses/);
     expect(clothingEditorRowsToText(rows)).toMatch(/Chest: hoodie/);
+  });
+
+  it('keeps a single Hair row when another hair line is present', () => {
+    const rows = mergeAccessoriesIntoClothingEditorRows(
+      parseClothingAccessoryLines('Hair: caesar cut\nHair: ponytail\nChest: hoodie'),
+    );
+    const hairRows = rows.filter((r) => r.slot === 'Hair');
+    expect(hairRows).toHaveLength(1);
+    expect(hairRows[0].label).toBe('caesar cut');
+    expect(clothingEditorRowsToText([
+      { slot: 'Hair', label: 'caesar cut' },
+      { slot: 'Hair', label: 'ponytail' },
+      { slot: 'Chest', label: 'hoodie' },
+    ])).toBe('Hair: caesar cut\nChest: hoodie');
   });
 
   it('clothing editor slot choices use parenthetical subcategory labels', () => {
@@ -192,8 +208,8 @@ describe('appearanceClothing', () => {
     });
     expect(hands).toContain('fingers clearly separated');
     expect(hands).toContain('thumb index and middle');
-    expect(hands).toMatch(/palms facing (straight )?down|palms down/i);
-    expect(hands).toMatch(/thumbs pointing forward/i);
+    expect(hands).toMatch(/relaxed open hands/i);
+    expect(hands).toMatch(/each finger separately visible/i);
     expect(hands).not.toMatch(/open palm/i);
 
     const neck = buildAppearanceGarmentSubjectPrompt({
@@ -214,17 +230,19 @@ describe('appearanceClothing', () => {
       slot: 'Shoes',
       label: 'armored boots',
     });
-    expect(shoes).toContain('wider than shoulder-width');
+    expect(shoes).toContain('hip-width apart');
+    expect(shoes).not.toContain('wider than shoulder-width');
     expect(shoes).toContain('must not touch');
     expect(shoes).toContain('skin-weight');
+    expect(shoes).toMatch(/NO legs, NO feet/);
 
     const fatShoes = buildAppearanceGarmentSubjectPrompt({
       slot: 'Shoes',
       label: 'armored boots',
       body_composition: 'chubby',
     });
-    expect(fatShoes).toContain('1.5 to 2');
-    expect(fatShoes).toContain('heavyset');
+    expect(fatShoes).not.toContain('1.5 to 2');
+    expect(fatShoes).not.toContain('straddle');
   });
 
   it('vest and t-shirt lock cut without user choice; shirt needs sleeve choice', () => {
@@ -264,6 +282,7 @@ describe('appearanceClothing', () => {
   it('DEFAULT_STUDIO_CLOTHING_TEXT parses to expected slots', () => {
     const rows = parseClothingAccessoryLines(DEFAULT_STUDIO_CLOTHING_TEXT);
     expect(rows.map((r) => r.appearance_slot)).toEqual([
+      'Hair',
       'Head',
       'Head',
       'Head',
@@ -274,6 +293,7 @@ describe('appearanceClothing', () => {
       'Shoes',
     ]);
     expect(rows.map((r) => r.accessory_segment)).toEqual([
+      null,
       'hat',
       'eyewear',
       'earrings',
@@ -283,6 +303,52 @@ describe('appearanceClothing', () => {
       null,
       null,
     ]);
+  });
+
+  it('hair range covers men and women, including the named cuts', () => {
+    const all = studioHairStyleNames('');
+    const men = studioHairStyleNames('male');
+    const women = studioHairStyleNames('female');
+    for (const name of [
+      'Caesar cut',
+      'dreadlocks',
+      'ponytail',
+      'dreadlock ponytail',
+      'bob cut',
+      'side bob',
+      'pigtails',
+    ]) {
+      expect(all).toContain(name);
+    }
+    expect(men).toContain('Caesar cut');
+    expect(men).toContain('dreadlocks');
+    expect(men).toContain('ponytail');
+    expect(men).toContain('dreadlock ponytail');
+    expect(men).not.toContain('bob cut');
+    expect(men).not.toContain('pigtails');
+    expect(women).toContain('bob cut');
+    expect(women).toContain('side bob');
+    expect(women).toContain('pigtails');
+    expect(women).toContain('dreadlocks');
+    expect(women).not.toContain('Caesar cut');
+    expect(STUDIO_CLOTHING_ITEM_POOL.Hair).toEqual(all);
+
+    const maleText = randomizeStudioClothingText({
+      stylePrompt: 'African male cyberpunk',
+      slots: ['Hair'],
+      rng: () => 0,
+    });
+    expect(maleText).toMatch(/Hair: /);
+    expect(men.some((name) => maleText.includes(name))).toBe(true);
+    expect(maleText).not.toContain('bob cut');
+    expect(maleText).not.toContain('pigtails');
+
+    const openText = randomizeStudioClothingText({
+      stylePrompt: 'cyberpunk runner',
+      slots: ['Head'],
+      rng: () => 0,
+    });
+    expect(openText).toMatch(/Hair: /);
   });
 
   it('default clothing pool covers casual staples users ask for', () => {
@@ -442,13 +508,13 @@ describe('appearanceClothing', () => {
     expect(head).toMatch(/glasses|earrings/i);
   });
 
-  it('Hands mitten prompts keep T-pose palm-down bind and allow mitten topology', () => {
+  it('Hands mitten prompts keep a relaxed open hand and allow mitten topology', () => {
     const mittens = buildAppearanceGarmentSubjectPrompt({
       slot: 'Hands',
       label: 'burgundy knit mittens',
     });
-    expect(mittens).toMatch(/palms facing (straight )?down|palms down/i);
-    expect(mittens).toMatch(/thumbs pointing forward/i);
+    expect(mittens).toMatch(/relaxed open hands/i);
+    expect(mittens).toMatch(/each finger separately visible/i);
     expect(mittens).toMatch(/thumb pouch/i);
     expect(mittens).not.toMatch(/open palm/i);
     expect(mittens).not.toMatch(/not fused into a mitt/i);

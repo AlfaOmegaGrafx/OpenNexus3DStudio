@@ -259,11 +259,30 @@ export default function TaskMeshPreview({
       setInView(Boolean(visible));
     };
 
-    // Stay connected: leaving the scrollport must drop inView so WebGL disposes.
+    // A new clothing card reflows the grid for a frame. Dropping the canvas
+    // on that flicker reloads the finished meshes and they come back flipped
+    // and see-through (2026-10-25). Wait before treating a card as off-screen.
+    let hideTimer = 0;
+    const markVisibleSettled = (visible) => {
+      if (visible) {
+        window.clearTimeout(hideTimer);
+        markVisible(true);
+        return;
+      }
+      // Scrolling the card list was disposing the canvas. The mesh came back
+      // flipped, see-through, or stuck on "Waiting for preview…". Keep a
+      // Clothing Studio canvas mounted until the studio route itself hides.
+      if (inStudioKeepAlive && getStudioRouteVisible()) {
+        window.clearTimeout(hideTimer);
+        return;
+      }
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => markVisible(false), 500);
+    };
     const io = new IntersectionObserver(
       (entries) => {
         const hit = entries.some((e) => e.isIntersecting || e.intersectionRatio > 0);
-        markVisible(hit);
+        markVisibleSettled(hit);
       },
       { root, rootMargin: '80px', threshold: [0, 0.01, 0.05] },
     );
@@ -287,6 +306,7 @@ export default function TaskMeshPreview({
       : () => {};
 
     return () => {
+      window.clearTimeout(hideTimer);
       el.removeEventListener('wheel', keepWheelOnMesh);
       io.disconnect();
       unsubStudio();
@@ -442,6 +462,8 @@ function brightenMaterials(root) {
       if ('roughness' in mat && typeof mat.roughness === 'number') {
         mat.roughness = Math.max(mat.roughness, 0.45);
       }
+      // A reloaded card was coming back inside-out, so the shell read as holes.
+      if ('side' in mat) mat.side = THREE.DoubleSide;
       mat.needsUpdate = true;
     }
   });
@@ -550,6 +572,7 @@ function TaskMeshOrbitCanvas({
   sharedSpaceOrbitKey = null,
 }) {
   const mountRef = useRef(null);
+  const [contextEpoch, setContextEpoch] = useState(0);
   const onStatusRef = useRef(onStatus);
   const onErrorRef = useRef(onError);
   const showBonesRef = useRef(showBones);
@@ -564,8 +587,9 @@ function TaskMeshOrbitCanvas({
   sharedOrbitKeyRef.current = sharedSpaceOrbitKey;
 
   const applyBonesVisibility = (root, overlay, visible) => {
-    if (overlay) overlay.visible = Boolean(visible);
-    setMeshOpacity(root, visible ? 0.35 : 1);
+    const show = Boolean(visible && overlay);
+    if (overlay) overlay.visible = show;
+    setMeshOpacity(root, show ? 0.35 : 1);
   };
 
   useEffect(() => {
@@ -603,6 +627,14 @@ function TaskMeshOrbitCanvas({
       renderer.toneMappingExposure = 1.15;
     }
     mount.appendChild(renderer.domElement);
+    const onContextLost = (event) => {
+      event.preventDefault();
+      if (cancelled) return;
+      // The next card's canvas was taking this one's context. Redraw instead of
+      // leaving the frozen, flipped frame.
+      setContextEpoch((n) => (n < 2 ? n + 1 : n));
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
     scene.add(new THREE.AmbientLight(0xffffff, 1.15));
     scene.add(new THREE.HemisphereLight(0xffffff, 0x444466, 0.85));
@@ -796,16 +828,16 @@ function TaskMeshOrbitCanvas({
         });
       }
       try {
-        renderer?.forceContextLoss?.();
+        renderer?.domElement?.removeEventListener('webglcontextlost', onContextLost);
       } catch {
-        /* ignore */
+        /* already gone */
       }
       renderer?.dispose();
       if (renderer?.domElement?.parentNode === mount) {
         mount.removeChild(renderer.domElement);
       }
     };
-  }, [meshUrl, apiEndpoint, preferPreview, boneSlot]);
+  }, [meshUrl, apiEndpoint, preferPreview, boneSlot, contextEpoch]);
 
   useEffect(() => {
     if (!sharedSpaceOrbitKey) return;

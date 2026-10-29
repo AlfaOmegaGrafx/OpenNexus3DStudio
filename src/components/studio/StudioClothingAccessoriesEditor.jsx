@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   APPEARANCE_SLOTS,
   ACCESSORY_SEGMENT_LABELS,
@@ -9,7 +9,10 @@ import {
   mergeAccessoriesIntoClothingEditorRows,
   resolveGarmentCut,
 } from '../../library/appearanceClothing.js';
-
+import {
+  isClothingAccessoryChargeSelected,
+  setClothingAccessoryChargeSelected,
+} from '../../library/studioClothingChargeSelection.js';
 /**
  * Body+Cloth clothing list: slot + subcategory chips, prompt hugged to content width.
  *
@@ -26,6 +29,7 @@ export default function StudioClothingAccessoriesEditor({
   onChangeText,
   onRandomize,
 }) {
+  const [chargeSelectionVersion, setChargeSelectionVersion] = useState(0);
   const rows = useMemo(
     () => mergeAccessoriesIntoClothingEditorRows(accessories),
     [accessories],
@@ -68,7 +72,7 @@ export default function StudioClothingAccessoriesEditor({
             className="studio-btn ghost studio-clothing-randomize"
             onClick={onRandomize}
             disabled={disabled}
-            title="AI customize: randomize outfit from style pools (includes Head hat / eyewear / earrings)"
+            title="AI customize: randomize outfit from style pools (includes Hair and Head hat / eyewear / earrings)"
           >
             AI customize · randomize
           </button>
@@ -95,17 +99,49 @@ export default function StudioClothingAccessoriesEditor({
             row.segment && segmentOpts.some((o) => o.value === row.segment)
               ? row.segment
               : segmentOpts[0]?.value || '';
+          const hairRow = row.key === 'hair' || row.slot === 'Hair';
+          const slotOptions = hairRow
+            ? ['Hair']
+            : APPEARANCE_SLOTS.filter((slot) => slot !== 'Hair');
 
           return (
             <li key={row.key || `${row.slot}_${index}`} className="studio-clothing-editor-row">
+              <label className="studio-clothing-editor-check">
+                <input
+                  type="checkbox"
+                  checked={
+                    Boolean(row.label) &&
+                    chargeSelectionVersion >= 0 &&
+                    isClothingAccessoryChargeSelected({
+                      appearance_slot: row.slot,
+                      label: row.label,
+                    })
+                  }
+                  disabled={disabled || !row.label}
+                  aria-label={
+                    row.label
+                      ? `Include ${row.label} in the clothing charge batch`
+                      : `Clothing charge batch for ${row.slot}`
+                  }
+                  onChange={(e) => {
+                    if (!row.label) return;
+                    setClothingAccessoryChargeSelected(
+                      { appearance_slot: row.slot, label: row.label },
+                      e.target.checked,
+                    )
+                    setChargeSelectionVersion((version) => version + 1)
+                  }}
+                />
+              </label>
               <label className="studio-clothing-editor-slotchip">
                 <select
                   className="studio-clothing-editor-slot"
-                  value={row.slot}
-                  disabled={disabled}
+                  value={hairRow ? 'Hair' : row.slot}
+                  disabled={disabled || hairRow}
                   aria-label={`Slot for row ${index + 1}`}
                   onChange={(e) => {
                     const slot = e.target.value;
+                    if (slot === 'Hair') return;
                     const nextSegOpts = clothingEditorSegmentOptions(slot);
                     updateRow(index, {
                       slot,
@@ -114,7 +150,7 @@ export default function StudioClothingAccessoriesEditor({
                     });
                   }}
                 >
-                  {APPEARANCE_SLOTS.map((slot) => (
+                  {slotOptions.map((slot) => (
                     <option key={slot} value={slot}>
                       {slot}
                     </option>
@@ -203,7 +239,7 @@ export default function StudioClothingAccessoriesEditor({
           + Add accessory
         </button>
         <span className="studio-field-hint">
-          Head uses three rows (hat, sunglasses, earrings) so they layer on the same Appearance slot.
+          Hair is one row. Head uses three rows (hat, sunglasses, earrings) so they layer on the same Appearance slot.
         </span>
       </div>
     </div>

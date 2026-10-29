@@ -17,6 +17,7 @@ import { SceneManagerXrMouseEmulation } from './sceneManagerXrMouseEmulation.js'
 import {
   SceneManagerXrAvatarView,
   XR_AVATAR_VIEW_FIRST_PERSON,
+  XR_AVATAR_VIEW_THIRD_PERSON,
 } from './sceneManagerXrAvatarView.js';
 import { SceneManagerXrMenu } from './sceneManagerXrMenu.js';
 import { SceneManagerXrMeasure } from './sceneManagerXrMeasure.js';
@@ -33,6 +34,8 @@ import {
   hasWorldLocomotionCollider,
   WORLD_LAYER_EVENTS,
 } from './worldLayerArchitecture.js';
+import { XR_LOCOMOTION_MODE_AVATAR } from './sceneManagerXrConstants.js';
+import { XrAvatarLocomotionAnims } from './xrAvatarLocomotionAnims.js';
 
 /**
  * @param {import('./sceneManager.js').SceneManager} sceneManager
@@ -63,11 +66,69 @@ export class SceneManagerXrInteraction {
     );
     this.mouseEmulation = new SceneManagerXrMouseEmulation(sceneManager);
     this.controllerVisuals = createSceneManagerXrControllerVisuals(sceneManager);
+    this.locoAnims = new XrAvatarLocomotionAnims();
     this._demoCube = null;
     this._lastFrameTime = 0;
     this._capabilityLogged = false;
     /** Align viewer to desktop viewport on the first XR frame with a real headset pose. */
     this._viewportAlignPending = false;
+  }
+
+  _bindLocoAnimsFromCharacter() {
+    const cm =
+      typeof this.sceneManager?.getCharacterManager === 'function'
+        ? this.sceneManager.getCharacterManager()
+        : null;
+    const am = cm?.animationManager;
+    if (am) this.locoAnims.attach(am);
+  }
+
+  /** OpenNexus only — resume mic lip-sync after XR enter (AudioContext often suspends). */
+  _resumeOpenNexusLipSync() {
+    const sm = this.sceneManager;
+    const cm =
+      typeof sm?.getCharacterManager === 'function' ? sm.getCharacterManager() : null;
+    for (const ls of [sm?.sceneLipSync, cm?.lipSync]) {
+      if (!ls) continue;
+      try {
+        ls.setSuspended?.(false);
+      } catch {
+        /* ignore */
+      }
+      try {
+        if (ls.audioContext?.state === 'suspended') {
+          void ls.audioContext.resume?.();
+        }
+      } catch {
+        /* ignore */
+      }
+      const stream = ls._micStream || sm?._sceneLipSyncStream;
+      if (stream && typeof ls.start === 'function' && !ls.meter) {
+        try {
+          ls.start(stream);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  /** Apply mic visemes after loco Idle/Walk mixer so jaw tracks cannot win the frame. */
+  _tickOpenNexusLipSyncAfterAnims(deltaSeconds) {
+    const sm = this.sceneManager;
+    const cm =
+      typeof sm?.getCharacterManager === 'function' ? sm.getCharacterManager() : null;
+    const dt = typeof deltaSeconds === 'number' && deltaSeconds > 0 ? deltaSeconds : 0.016;
+    try {
+      sm?.sceneLipSync?.update?.(dt);
+    } catch {
+      /* ignore */
+    }
+    try {
+      cm?.lipSync?.update?.(dt);
+    } catch {
+      /* ignore */
+    }
   }
 
   /**
@@ -80,6 +141,8 @@ export class SceneManagerXrInteraction {
     this._viewportAlignPending = true;
     this.controllerVisuals.onSessionStart(session);
     this.avatarView.onSessionStart(options);
+    this._bindLocoAnimsFromCharacter();
+    this._resumeOpenNexusLipSync();
     this.syncGrabbablesFromScene();
     if (this.grab._grabbableRoots.length === 0 && options.isVR !== false) {
       this._ensureDemoGrabbable();
@@ -105,6 +168,7 @@ export class SceneManagerXrInteraction {
     this.measure.reset();
     this.avatarView.onSessionEnd();
     this.controllerVisuals.onSessionEnd();
+    this.locoAnims.reset();
     this._removeDemoGrabbable();
     this.grab.reset();
     this.input.reset();
@@ -226,6 +290,19 @@ export class SceneManagerXrInteraction {
         firstPersonEmbody: this.avatarView.mode === XR_AVATAR_VIEW_FIRST_PERSON,
       });
     }
+
+    // Avatar-move + third-person: Idle / Walk / Run (trigger) / Wave (right B).
+    if (!this.locoAnims.animationManager) {
+      this._bindLocoAnimsFromCharacter();
+    }
+    this.locoAnims.updateFromPointers(pointers, {
+      enabled:
+        this.avatarView.hasAvatar() &&
+        this.avatarView.mode === XR_AVATAR_VIEW_THIRD_PERSON &&
+        this.locomotion.mode === XR_LOCOMOTION_MODE_AVATAR,
+    });
+    // Mic lip-sync after loco mixer so Idle jaw tracks cannot seal the mouth.
+    this._tickOpenNexusLipSyncAfterAnims(deltaSeconds);
   }
 
   _ensureDemoGrabbable() {

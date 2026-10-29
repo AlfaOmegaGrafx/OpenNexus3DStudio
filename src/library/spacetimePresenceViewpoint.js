@@ -9,7 +9,7 @@ import * as THREE from 'three';
  * see the scared-ghost capsule. Below this, body+ghost stack and look like
  * “VRM is a capsule” / flicker on mode switches.
  */
-export const VIEWPOINT_SEPARATION_M = 0.85;
+export const VIEWPOINT_SEPARATION_M = 0.35;
 
 /**
  * @param {number[]} bodyP [x,y,z]
@@ -40,6 +40,11 @@ export function getScaredGhostFaceTexture() {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    _ghostFaceTex = new THREE.CanvasTexture(canvas);
+    _ghostFaceTex.needsUpdate = true;
+    return _ghostFaceTex;
+  }
   ctx.clearRect(0, 0, size, size);
 
   ctx.fillStyle = '#000000';
@@ -87,13 +92,12 @@ function colorForId(id) {
 }
 
 /**
- * Viewpoint presence capsule (peers see this at XR viewpoint walker).
- * @param {THREE.Object3D} parent
+ * Scared-ghost capsule: colored body plus the shared face plane.
+ * Body walkers and the separated viewpoint walker both use this mesh.
+ * @param {THREE.Object3D} root
  * @param {string} id
  */
-export function createViewpointGhostCapsule(parent, id) {
-  const root = new THREE.Group();
-  root.name = `PresenceViewpoint:${id}`;
+export function attachScaredGhostCapsule(root, id) {
   const col = colorForId(id);
 
   const body = new THREE.Mesh(
@@ -111,18 +115,32 @@ export function createViewpointGhostCapsule(parent, id) {
   root.add(body);
 
   const face = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.42, 0.42),
+    new THREE.PlaneGeometry(0.55, 0.55),
     new THREE.MeshBasicMaterial({
       map: getScaredGhostFaceTexture(),
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
+      // Unlit + slight lift so the face reads against emissive capsule body.
+      toneMapped: false,
     }),
   );
-  // Front of capsule (local +Z toward peers when yaw’d).
-  face.position.set(0, 1.15, 0.3);
+  // Front of capsule (local +Z toward peers when yaw’d); sit proud of the surface.
+  face.position.set(0, 1.2, 0.36);
+  face.renderOrder = 2;
+  face.name = 'ScaredGhostFace';
   root.add(face);
+}
 
+/**
+ * Viewpoint presence capsule (peers see this at XR viewpoint walker).
+ * @param {THREE.Object3D} parent
+ * @param {string} id
+ */
+export function createViewpointGhostCapsule(parent, id) {
+  const root = new THREE.Group();
+  root.name = `PresenceViewpoint:${id}`;
+  attachScaredGhostCapsule(root, id);
   parent.add(root);
   return root;
 }

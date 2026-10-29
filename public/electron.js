@@ -121,7 +121,7 @@ ipcMain.handle('open-file-dialog', async () => {
     properties: ['openFile'],
     defaultPath: lastImportDirectory || undefined,
     filters: [
-      { name: '3D Models', extensions: ['glb', 'gltf', 'obj', 'fbx', 'dae', 'stl', 'vrm'] },
+      { name: '3D Models', extensions: ['glb', 'gltf', 'obj', 'fbx', 'dae', 'stl', 'vrm', 'ply', 'splat', 'spz', 'ksplat', 'sog'] },
       { name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'bmp', 'tga'] },
       { name: 'All Files', extensions: ['*'] }
     ]

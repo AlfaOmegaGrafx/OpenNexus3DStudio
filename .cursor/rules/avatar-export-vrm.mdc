@@ -1,0 +1,13 @@
+---
+description: Avatars export as VRM. GLB and GLTF are for non-humanoid objects.
+alwaysApply: true
+---
+
+# Avatar files are VRM
+
+**User, 2026-10-26:** Files that are avatar-oriented are exported as **VRM**. **GLB** and **GLTF** are for objects that are not humanoid.
+
+- Hand the user a `.vrm` for a humanoid avatar.
+- Hand the user a `.glb` or `.gltf` for a prop, garment mesh, or other non-humanoid object.
+- A gaussian splat stays in its splat format. It is not a substitute for the avatar VRM.
+- When that splat uses the VRM as its bone rig, the VRM teeth, tongue, and eyeballs stay visible. The splat's eyes bind to the VRM eyeballs.

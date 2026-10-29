@@ -27,6 +27,7 @@ import {
   getStudioInFlightStatusMessage,
   getStudioStickyBannerMessage,
   studioBannerByWorkspace,
+  studioStatusClock,
   studioStatusProgressBoard,
   loadWorkspaceStore,
   reconcileStudioChainArtifacts,
@@ -43,6 +44,18 @@ import {
   setPromptText,
   setEditPrompt,
   setClothingEditPrompt,
+  setClothingLocked,
+  setClothingUploadedImage,
+  setStudioImageLocked,
+  setStudioImageUploaded,
+  setStudioGarbedLocked,
+  setStudioGarbedUploaded,
+  setStudioStageLocked,
+  setStudioMeshUploaded,
+  setStudioRigUploaded,
+  clothingAccessoryIsLocked,
+  clothingLockedCardSkipsRun,
+  jobIdFromArtifactUrl,
   setTextToImagePromptOptions,
   STUDIO_TEMPLATES,
   updateNode,
@@ -50,6 +63,7 @@ import {
   studioAutoContinueMeshAfterImage,
   studioClothedPreviewJobPending,
 } from '../library/studioGraph.js';
+import { inspectMeshFile, saveStudioUpload } from '../library/studioUploadStore.js';
 import { previewTextToImagePrompt } from '../library/textToImagePromptOptions.js';
 import { resumeGarbedBodyPreview } from '../library/studioGraphExecutor.js';
 
@@ -71,7 +85,11 @@ import StudioAuthenticatedThumb from '../components/studio/StudioAuthenticatedTh
 import StudioStagePreviews from '../components/studio/StudioStagePreviews.jsx';
 import { getStudioRouteVisible } from '../library/studioRouteVisibility.js';
 import './StudioPage.css';
-import { buildMainAppLoadMeshHref } from '../library/studioCombinedOutfit.js';
+import {
+  buildMainAppLoadMeshHref,
+  collectCombinedOutfitPieces,
+  requestCombinedOutfit,
+} from '../library/studioCombinedOutfit.js';
 import { resolveStudioCombinedOutfit } from '../library/studioCardPreview.js';
 
 function StudioImagePreview({ imageUrl, views, apiEndpoint, label, emptyHint }) {
@@ -829,6 +847,23 @@ function StudioPageInner() {
       const tpl = getStudioTemplate(currentProject.templateId);
       const multi = currentProject.templateId === 'krea_trellis_multiview';
       const composable = currentProject.templateId === 'krea_composable_avatar_body';
+      if (mode === 'image') {
+        const imageNode = currentProject.nodes.find((n) => n.kind === 'text_to_image');
+        if (imageNode?.data?.locked) {
+          setStatusById((prev) => ({
+            ...prev,
+            [wsId]: 'Text to image is locked, skipping',
+          }));
+          return;
+        }
+        if (imageNode?.data?.imageSource === 'upload' && imageNode.data?.imageUrl) {
+          setStatusById((prev) => ({
+            ...prev,
+            [wsId]: 'Using the uploaded image',
+          }));
+          return;
+        }
+      }
 
       setErrorById((prev) => ({ ...prev, [wsId]: null }));
       setRunningById((prev) => ({ ...prev, [wsId]: true }));
@@ -953,6 +988,7 @@ function StudioPageInner() {
         } else if (mode === 'image') {
           next = await runStudioPipeline(next, deps, {
             until: 'text_to_image',
+            forceKinds: ['text_to_image'],
             skipArc2AvatarHead: true,
             ...pipelineOpts,
           });
@@ -1240,18 +1276,42 @@ function StudioPageInner() {
       const clothingNode = currentProject.nodes.find((n) => n.kind === 'appearance_clothing');
       const acc = clothingNode?.data?.accessories?.[index];
       if (!acc) return;
+      const clothingResult = (clothingNode?.data?.results || []).find(
+        (r) =>
+          (r?.label === acc.label && r?.appearance_slot === acc.appearance_slot) ||
+          (acc.object_name && r?.objectName && String(r.objectName).includes(acc.object_name)),
+      );
+      if (clothingLockedCardSkipsRun(acc, clothingResult)) {
+        setStatusById((prev) => ({
+          ...prev,
+          [wsId]: `${acc.label} is locked, skipping`,
+        }));
+        return;
+      }
+      const lockedNeedsRig = clothingAccessoryIsLocked(acc);
+      const uploaded = (clothingNode?.data?.results || []).some(
+        (r) =>
+          r?.imageSource === 'upload' &&
+          r?.imageUrl &&
+          r?.label === acc.label &&
+          r?.appearance_slot === acc.appearance_slot,
+      );
 
       setErrorById((prev) => ({ ...prev, [wsId]: null }));
       setRunningById((prev) => ({ ...prev, [wsId]: true }));
       setStatusById((prev) => ({
         ...prev,
-        [wsId]: `Re-running clothing: ${acc.label}…`,
+        [wsId]: lockedNeedsRig
+          ? `Generating the rig for ${acc.label}…`
+          : `Re-running clothing: ${acc.label}…`,
       }));
 
       try {
         const endpoint =
           getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
-        let next = clearClothingGarmentResult(currentProject, index);
+        let next = clearClothingGarmentResult(currentProject, index, {
+          keepImage: uploaded || lockedNeedsRig,
+        });
         patchWorkspaceProject(wsId, next);
         next = await runStudioPipeline(
           next,
@@ -1292,6 +1352,211 @@ function StudioPageInner() {
       patchWorkspaceProject,
     ],
   );
+
+  const uploadStudioCardImage = useCallback((which, file) => {
+    if (!file) return;
+    void saveStudioUpload(file).then((imageUrl) => {
+    setProject((prev) =>
+      which === 'garbed'
+        ? setStudioGarbedUploaded(prev, { imageUrl })
+        : setStudioImageUploaded(prev, { imageUrl }),
+    );
+    const wsId = activeIdRef.current;
+    setStatusById((prev) => ({
+      ...prev,
+      [wsId]:
+        which === 'garbed'
+          ? 'Clothed preview uploaded. Clothing uses this picture.'
+          : 'Image uploaded. The next run uses this picture.',
+    }));
+    });
+  }, [setProject]);
+
+  const rerunGarbedPreview = useCallback(async () => {
+    const wsId = activeIdRef.current;
+    const currentProject =
+      storeRef.current.workspaces.find((w) => w.id === wsId)?.project || project;
+    const image = currentProject.nodes.find((n) => n.kind === 'text_to_image');
+    if (!image?.data?.imageUrl) {
+      setStatusById((prev) => ({
+        ...prev,
+        [wsId]: 'The body image has to finish before the clothed preview can run.',
+      }));
+      return;
+    }
+    if (image.data?.garbedLocked) {
+      setStatusById((prev) => ({
+        ...prev,
+        [wsId]: 'Fully clothed preview is locked, skipping',
+      }));
+      return;
+    }
+    if (image.data?.garbedImageSource === 'upload' && image.data?.garbedImageUrl) {
+      setStatusById((prev) => ({
+        ...prev,
+        [wsId]: 'Using the uploaded clothed preview',
+      }));
+      return;
+    }
+    setErrorById((prev) => ({ ...prev, [wsId]: null }));
+    setRunningById((prev) => ({ ...prev, [wsId]: true }));
+    setStatusById((prev) => ({
+      ...prev,
+      [wsId]: 'Re-running fully clothed preview…',
+    }));
+    try {
+      let next = updateNode(currentProject, image.id, {
+        data: {
+          garbedImageUrl: null,
+          garbedImageSource: null,
+          garbedJobId: null,
+          garbedTaskId: null,
+          garbedStatusMessage: null,
+        },
+      });
+      patchWorkspaceProject(wsId, next);
+      const endpoint =
+        getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
+      next = await resumeGarbedBodyPreview(next, {
+        createAndStartTask,
+        getTask,
+        listTasks: getAllTasks,
+        apiEndpoint: endpoint,
+        onProjectChange: (proj) => patchWorkspaceProject(wsId, proj),
+        onStatus: (msg) => setStatusById((prev) => ({ ...prev, [wsId]: msg })),
+      });
+      patchWorkspaceProject(wsId, next);
+      setStatusById((prev) => ({
+        ...prev,
+        [wsId]: 'Fully clothed preview ready',
+      }));
+    } catch (err) {
+      console.error('Clothed preview re-run failed', err);
+      setErrorById((prev) => ({ ...prev, [wsId]: err?.message || String(err) }));
+      setStatusById((prev) => ({ ...prev, [wsId]: 'Clothed preview re-run failed' }));
+    } finally {
+      setRunningById((prev) => ({ ...prev, [wsId]: false }));
+    }
+  }, [createAndStartTask, getTask, getAllTasks, getApiEndpoint, project, patchWorkspaceProject]);
+
+  const uploadClothingCardImage = useCallback((accessoryIndex, file) => {
+    if (!file) return;
+    void saveStudioUpload(file).then((imageUrl) => {
+      setProject((prev) => setClothingUploadedImage(prev, accessoryIndex, { imageUrl }));
+      const wsId = activeIdRef.current;
+      setStatusById((prev) => ({
+        ...prev,
+        [wsId]: 'Image uploaded. Run this card to rig it.',
+      }));
+    });
+  }, [setProject]);
+
+  const uploadStudioMeshFile = useCallback((file) => {
+    if (!file) return;
+    void inspectMeshFile(file).then(async (inspected) => {
+      const wsId = activeIdRef.current;
+      if (!inspected.ok) {
+        setStatusById((prev) => ({ ...prev, [wsId]: inspected.reason }));
+        return;
+      }
+      if (inspected.hasRig) {
+        setStatusById((prev) => ({
+          ...prev,
+          [wsId]: 'The mesh card only accepts a 3D mesh that has no rig.',
+        }));
+        return;
+      }
+      const meshUrl = await saveStudioUpload(file);
+      setProject((prev) => setStudioMeshUploaded(prev, { meshUrl }));
+      setStatusById((prev) => ({ ...prev, [wsId]: '3D mesh uploaded.' }));
+    });
+  }, [setProject]);
+
+  const uploadStudioRigFile = useCallback((file) => {
+    if (!file) return;
+    void inspectMeshFile(file).then(async (inspected) => {
+      const wsId = activeIdRef.current;
+      if (!inspected.ok) {
+        setStatusById((prev) => ({ ...prev, [wsId]: inspected.reason }));
+        return;
+      }
+      if (!inspected.hasRig) {
+        setStatusById((prev) => ({
+          ...prev,
+          [wsId]: 'The auto-rig card only accepts a mesh that already has a rig.',
+        }));
+        return;
+      }
+      const meshUrl = await saveStudioUpload(file);
+      setProject((prev) => setStudioRigUploaded(prev, { meshUrl }));
+      setStatusById((prev) => ({ ...prev, [wsId]: 'Bone rig uploaded.' }));
+    });
+  }, [setProject]);
+
+  const buildCombinedOutfitFromCards = useCallback(async () => {
+    const wsId = activeIdRef.current;
+    const currentProject =
+      storeRef.current.workspaces.find((w) => w.id === wsId)?.project || project;
+    const rigNode = currentProject?.nodes?.find((n) => n.kind === 'auto_rigging');
+    const bodyJobId =
+      rigNode?.data?.jobId || jobIdFromArtifactUrl(rigNode?.data?.meshUrl || '') || null;
+    if (!bodyJobId) {
+      setStatusById((prev) => ({
+        ...prev,
+        [wsId]: 'Auto-rig has to finish before the outfit can be built. The image-to-3D mesh is not used.',
+      }));
+      return;
+    }
+    const clothingNode = currentProject.nodes.find((n) => n.kind === 'appearance_clothing');
+    const pieces = collectCombinedOutfitPieces(clothingNode?.data?.results || []);
+    if (!pieces.length) {
+      setStatusById((prev) => ({
+        ...prev,
+        [wsId]: 'No rigged clothing pieces on the cards yet.',
+      }));
+      return;
+    }
+    setErrorById((prev) => ({ ...prev, [wsId]: null }));
+    setRunningById((prev) => ({ ...prev, [wsId]: true }));
+    try {
+      const endpoint =
+        getApiEndpoint?.() || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
+      const outfit = await requestCombinedOutfit({
+        apiEndpoint: endpoint,
+        bodyJobId,
+        pieces,
+        objectName: currentProject.name || 'combined-outfit',
+        onStatus: (msg) => setStatusById((prev) => ({ ...prev, [wsId]: msg })),
+      });
+      patchWorkspaceProject(wsId, (proj) => {
+        let next = proj;
+        const clothing = next.nodes.find((n) => n.kind === 'appearance_clothing');
+        const exportNode = next.nodes.find((n) => n.kind === 'export_asset');
+        if (clothing) next = updateNode(next, clothing.id, { data: { combinedOutfit: outfit } });
+        if (exportNode) {
+          next = updateNode(next, exportNode.id, {
+            status: 'completed',
+            data: {
+              combinedOutfit: outfit,
+              combinedOutfitUrl: outfit.url,
+              combinedOutfitError: null,
+            },
+          });
+        }
+        return next;
+      });
+      setStatusById((prev) => ({
+        ...prev,
+        [wsId]: `Combined outfit ready (${outfit.jobId})`,
+      }));
+    } catch (err) {
+      console.error('Combined outfit build failed', err);
+      setErrorById((prev) => ({ ...prev, [wsId]: err?.message || String(err) }));
+      setStatusById((prev) => ({ ...prev, [wsId]: 'Combined outfit failed' }));
+    } finally {
+      setRunningById((prev) => ({ ...prev, [wsId]: false }));
+    }
+  }, [getApiEndpoint, project, patchWorkspaceProject]);
 
   return (
     <div className="studio-page">
@@ -1454,13 +1719,8 @@ function StudioPageInner() {
             <div className="studio-status-running-row">
               <span className="studio-running-dot" aria-hidden />
               <div className="studio-status-running-copy">
+                <span className="studio-status-clock">{studioStatusClock(statusClock)}</span>
                 <strong>Job running</strong>
-                <span>
-                  {statusLine ||
-                    (runningNode
-                      ? `${runningNode.label} in progress…`
-                      : 'Pipeline in progress…')}
-                </span>
               </div>
               <div className="studio-status-progress" aria-hidden>
                 <div className="studio-status-progress-bar" />
@@ -1487,8 +1747,16 @@ function StudioPageInner() {
           ) : (
             error || statusLine
           )}
-          {progressItems.length ? (
+          {running || progressItems.length ? (
             <div className="studio-status-progress-board">
+              {running ? (
+                <span>
+                  {statusLine ||
+                    (runningNode
+                      ? `${runningNode.label} in progress…`
+                      : 'Pipeline in progress…')}
+                </span>
+              ) : null}
               {progressItems.map((line, index) => (
                 <span key={`${index}-${line}`}>{line}</span>
               ))}
@@ -1769,10 +2037,32 @@ function StudioPageInner() {
         apiEndpoint={apiEndpoint}
         running={running}
         onRerunStage={(mode) => void runPipeline(mode)}
+        onImageLockChange={(locked) =>
+          setProject((prev) => setStudioImageLocked(prev, locked))
+        }
+        onImageUpload={(file) => uploadStudioCardImage('image', file)}
+        onRerunGarbed={() => void rerunGarbedPreview()}
+        onGarbedLockChange={(locked) =>
+          setProject((prev) => setStudioGarbedLocked(prev, locked))
+        }
+        onGarbedUpload={(file) => uploadStudioCardImage('garbed', file)}
         onRerunClothing={(index) => void rerunClothingGarment(index)}
         onClothingEditPromptChange={(index, text) =>
           setProject((prev) => setClothingEditPrompt(prev, index, text))
         }
+        onClothingLockChange={(index, locked) =>
+          setProject((prev) => setClothingLocked(prev, index, locked))
+        }
+        onClothingImageUpload={(index, file) => uploadClothingCardImage(index, file)}
+        onMeshLockChange={(locked) =>
+          setProject((prev) => setStudioStageLocked(prev, 'image_to_3d', locked))
+        }
+        onMeshUpload={uploadStudioMeshFile}
+        onRigLockChange={(locked) =>
+          setProject((prev) => setStudioStageLocked(prev, 'auto_rigging', locked))
+        }
+        onRigUpload={uploadStudioRigFile}
+        onBuildCombinedOutfit={() => void buildCombinedOutfitFromCards()}
       />
 
       <main className="studio-page-main">
@@ -1785,6 +2075,21 @@ function StudioPageInner() {
             onClothingEditPromptChange={(index, text) =>
               setProject((prev) => setClothingEditPrompt(prev, index, text))
             }
+            onClothingLockChange={(index, locked) =>
+              setProject((prev) => setClothingLocked(prev, index, locked))
+            }
+            onClothingImageUpload={(index, file) => uploadClothingCardImage(index, file)}
+            onImageLockChange={(locked) =>
+              setProject((prev) => setStudioImageLocked(prev, locked))
+            }
+            onImageUpload={(file) => uploadStudioCardImage('image', file)}
+            onRerunImage={() => void runPipeline('image')}
+            onGarbedLockChange={(locked) =>
+              setProject((prev) => setStudioGarbedLocked(prev, locked))
+            }
+            onGarbedUpload={(file) => uploadStudioCardImage('garbed', file)}
+            onRerunGarbed={() => void rerunGarbedPreview()}
+            onBuildCombinedOutfit={() => void buildCombinedOutfitFromCards()}
           />
         ) : (
           <StudioKanbanView project={project} apiEndpoint={apiEndpoint} />

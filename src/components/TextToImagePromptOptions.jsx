@@ -10,6 +10,7 @@ import {
   normalizeTextToImagePromptOptions,
   previewTextToImagePrompt,
   cmToFeetInches,
+  heightInchesFieldText,
   kgToLb,
   commitBodyWeightInput,
   commitBodyHeightInput,
@@ -66,7 +67,7 @@ export default function TextToImagePromptOptions({ value, onChange, basePrompt =
     return {
       cm: String(Math.round(opts.body_height_cm)),
       feet: String(feet),
-      inches: String(inches),
+      inches: heightInchesFieldText(inches),
     };
   }, [opts.body_height_cm]);
 
@@ -271,8 +272,8 @@ export default function TextToImagePromptOptions({ value, onChange, basePrompt =
                   value={heightFeetValue}
                   onFocus={() =>
                     setHeightDraft({
-                      feet: heightDisplay.feet,
-                      inches: heightDisplay.inches,
+                      feet: heightFeetValue,
+                      inches: heightInchesValue,
                     })
                   }
                   onBlur={clearHeightDraft}
@@ -288,8 +289,8 @@ export default function TextToImagePromptOptions({ value, onChange, basePrompt =
                   value={heightInchesValue}
                   onFocus={() =>
                     setHeightDraft({
-                      feet: heightDisplay.feet,
-                      inches: heightDisplay.inches,
+                      feet: heightFeetValue,
+                      inches: heightInchesValue,
                     })
                   }
                   onBlur={clearHeightDraft}

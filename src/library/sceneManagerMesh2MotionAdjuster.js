@@ -136,9 +136,13 @@ export class SceneManagerMesh2MotionAdjuster {
     this.attachedTarget = target;
     this.selectionKind = kind;
     this.transformControls.attach(target);
-    this.transformControls.enabled = true;
-    const helper = this.transformControls.getHelper();
-    if (helper) helper.visible = true;
+    if (sm.skinWeightBrush?.enabled) {
+      this.transformControls.detach();
+    } else {
+      this.transformControls.enabled = true;
+      const helper = this.transformControls.getHelper();
+      if (helper) helper.visible = true;
+    }
     this.applySpacePreference(opts.space ?? 'auto');
 
     // Camera moves only when explicitly requested (e.g. bone pick zoom).
@@ -416,6 +420,7 @@ export class SceneManagerMesh2MotionAdjuster {
    */
   handleViewportDoubleClick(event) {
     if (!this._pickingEnabled) return;
+    if (this.sceneManager.skinWeightBrush?.enabled) return;
     if (performance.now() < this._suppressClickUntil) return;
     if (this.transformControls?.dragging) return;
     if (!this._rayFromEvent(event)) return;
@@ -490,6 +495,7 @@ export class SceneManagerMesh2MotionAdjuster {
     }
 
     // Empty space → deselect only (do not move camera); restore prior render mode.
+    if (this.sceneManager.skinWeightBrush?.enabled) return;
     this.detach({ restoreWorld: true, focus: false });
   }
 
@@ -509,6 +515,7 @@ export class SceneManagerMesh2MotionAdjuster {
    * Keep gizmo in sync after external numeric edits.
    */
   refresh() {
+    if (this.sceneManager.skinWeightBrush?.enabled) return;
     if (this.attachedTarget && this.transformControls) {
       this.transformControls.attach(this.attachedTarget);
     }

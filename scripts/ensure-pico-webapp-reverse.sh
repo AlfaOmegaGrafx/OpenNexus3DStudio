@@ -11,7 +11,10 @@
 #   bash scripts/ensure-pico-webapp-reverse.sh
 #   bash scripts/ensure-pico-webapp-reverse.sh --check
 #
-# DGX has no USB adb; prefer ${HOME}/bin/adb (ssh → Surface-PC-Tailscale).
+# DGX has no USB adb; prefer ${HOME}/bin/adb (ssh → Surface).
+# Durable (stops recurring ERR_CONNECTION_REFUSED after USB/adb flaps):
+#   bash scripts/install-pico-webapp-reverse-keepalive.sh
+#   → Surface Scheduled Task polls reverse every 20s + minute pulse
 set -euo pipefail
 
 CHECK_ONLY=0

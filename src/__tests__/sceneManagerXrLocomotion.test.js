@@ -7,6 +7,7 @@ import {
   alignXrLocomotionRigToViewport,
   applyDesktopViewFromXr,
   captureXrViewAsDesktop,
+  resolveOpenNexusAvatarTurnYawDelta,
   snapTurnLocomotionRigAroundViewer,
 } from '../library/sceneManagerXrLocomotion.js';
 
@@ -75,6 +76,48 @@ describe('SceneManagerXrLocomotion', () => {
     expect(sceneManager.playerRoot.position.z).toBeLessThan(startZ);
   });
 
+  it('applies Host sprint multipliers on triggers (L=2× / R=4×)', () => {
+    const sceneManager = makeScene({ withPlayer: true });
+    const locomotion = new SceneManagerXrLocomotion(sceneManager);
+    locomotion.setMode(XR_LOCOMOTION_MODE_AVATAR);
+
+    const base = makeScene({ withPlayer: true });
+    const baseLoco = new SceneManagerXrLocomotion(base);
+    baseLoco.setMode(XR_LOCOMOTION_MODE_AVATAR);
+    baseLoco.update(1, leftStickAvatarForward);
+    const baseDelta = Math.abs(base.playerRoot.position.z);
+
+    const withLeft = makeScene({ withPlayer: true });
+    const leftLoco = new SceneManagerXrLocomotion(withLeft);
+    leftLoco.setMode(XR_LOCOMOTION_MODE_AVATAR);
+    leftLoco.update(1, [
+      {
+        handedness: 'left',
+        axes: [0, 0, 0, -1],
+        inputSource: { gamepad: { buttons: [{ value: 1, pressed: true }] } },
+      },
+      { handedness: 'right', axes: [0, 0, 0, 0] },
+    ]);
+    expect(Math.abs(withLeft.playerRoot.position.z)).toBeCloseTo(baseDelta * 2, 4);
+
+    const withRight = makeScene({ withPlayer: true });
+    const rightLoco = new SceneManagerXrLocomotion(withRight);
+    rightLoco.setMode(XR_LOCOMOTION_MODE_AVATAR);
+    rightLoco.update(1, [
+      {
+        handedness: 'left',
+        axes: [0, 0, 0, -1],
+        inputSource: { gamepad: { buttons: [{ value: 0, pressed: false }] } },
+      },
+      {
+        handedness: 'right',
+        axes: [0, 0, 0, 0],
+        inputSource: { gamepad: { buttons: [{ value: 1, pressed: true }] } },
+      },
+    ]);
+    expect(Math.abs(withRight.playerRoot.position.z)).toBeCloseTo(baseDelta * 4, 4);
+  });
+
   it('does not use viewpoint stick sign for avatar (avatar +Y goes opposite)', () => {
     const sceneManager = makeScene({ withPlayer: true });
     const locomotion = new SceneManagerXrLocomotion(sceneManager);
@@ -97,7 +140,7 @@ describe('SceneManagerXrLocomotion', () => {
     expect(snapTurnLocomotionRigAroundViewer).toBeTypeOf('function');
   });
 
-  it('yaw-turns avatar (not viewpoint) on right stick in avatar mode', () => {
+  it('snap-turns viewpoint (not avatar yaw) on right stick in avatar mode — STXR parity', () => {
     const sceneManager = makeScene({ withPlayer: true });
     const locomotion = new SceneManagerXrLocomotion(sceneManager);
     locomotion.setMode(XR_LOCOMOTION_MODE_AVATAR);
@@ -106,8 +149,52 @@ describe('SceneManagerXrLocomotion', () => {
 
     locomotion.update(1, rightStickTurn);
 
-    expect(sceneManager.xrLocomotionRig.rotation.y).toBeCloseTo(startRigRot);
-    expect(sceneManager.playerRoot.rotation.y).not.toBeCloseTo(startAvatarRot);
+    expect(sceneManager.xrLocomotionRig.rotation.y).not.toBeCloseTo(startRigRot);
+    expect(sceneManager.playerRoot.rotation.y).toBeCloseTo(startAvatarRot);
+  });
+
+  it('faces avatar along left-stick move in avatar mode — STXR parity', () => {
+    const sceneManager = makeScene({ withPlayer: true });
+    const locomotion = new SceneManagerXrLocomotion(sceneManager);
+    locomotion.setMode(XR_LOCOMOTION_MODE_AVATAR);
+    sceneManager.playerRoot.rotation.y = 1.2;
+
+    locomotion.update(1, leftStickAvatarForward);
+
+    // Avatar-forward stick (−Y) moves along camera −Z; walker −Z faces that way.
+    const fwd = new THREE.Vector3();
+    sceneManager.playerRoot.getWorldDirection(fwd);
+    expect(fwd.z).toBeLessThan(-0.5);
+  });
+
+  it('screen-stable turn: stick right is viewer-right with back toward camera', () => {
+    const camera = new THREE.PerspectiveCamera();
+    // Camera behind avatar looking at its back (avatar faces −Z).
+    camera.position.set(0, 1.6, 2);
+    camera.lookAt(0, 1.6, 0);
+    const playerRoot = new THREE.Group();
+    playerRoot.position.set(0, 0, 0);
+    playerRoot.rotation.y = 0;
+    const stickRight = THREE.MathUtils.degToRad(30);
+    // Value is subtracted from rotation.y — same sign as stick when viewing the back.
+    expect(resolveOpenNexusAvatarTurnYawDelta(camera, playerRoot, stickRight)).toBeCloseTo(
+      stickRight,
+    );
+  });
+
+  it('screen-stable turn: stick right is viewer-right when facing the camera', () => {
+    const camera = new THREE.PerspectiveCamera();
+    // Camera in front of avatar — avatar faces the viewer.
+    camera.position.set(0, 1.6, -2);
+    camera.lookAt(0, 1.6, 0);
+    const playerRoot = new THREE.Group();
+    playerRoot.position.set(0, 0, 0);
+    playerRoot.rotation.y = 0; // faces −Z toward camera
+    const stickRight = THREE.MathUtils.degToRad(30);
+    // Invert subtract amount so screen left/right stay correct.
+    expect(resolveOpenNexusAvatarTurnYawDelta(camera, playerRoot, stickRight)).toBeCloseTo(
+      -stickRight,
+    );
   });
 
   it('preferAvatarMove (first-person) moves avatar only even in viewpoint mode', () => {

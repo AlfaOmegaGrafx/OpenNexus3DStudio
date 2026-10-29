@@ -11,6 +11,11 @@ import {
 } from '../library/iwsdkWorldPackage.js';
 import { ensureAbsoluteUrl } from '../library/taskManager.js';
 import { initRemoteLogClient } from '../library/remoteLogClient.js';
+import {
+  publishLabContinuity,
+  setLabContinuityAdapters,
+  isApplyingLabContinuity,
+} from '../library/labContinuity.js';
 import './IwsdkImmersive.css';
 
 /**
@@ -72,6 +77,12 @@ export default function IwsdkImmersive() {
             apiEndpoint,
           });
           setWorldLabel(loaded.name || loaded.id);
+          if (!isApplyingLabContinuity()) {
+            publishLabContinuity({
+              xrLab: { worldManifest, worldJob: null },
+              route: '/xr',
+            });
+          }
         } else if (worldJob) {
           const loaded = await loadIwsdkWorldFromTaskResult(
             world,
@@ -79,6 +90,12 @@ export default function IwsdkImmersive() {
             apiEndpoint,
           );
           setWorldLabel(loaded.name || loaded.id);
+          if (!isApplyingLabContinuity()) {
+            publishLabContinuity({
+              xrLab: { worldJob, worldManifest: null },
+              route: '/xr',
+            });
+          }
         }
 
         if (!cancelled) {
@@ -108,6 +125,37 @@ export default function IwsdkImmersive() {
     }
     return undefined;
   }, [phase]);
+
+  // Lab continuity: open the same XR Lab world the other device had loaded.
+  useEffect(() => {
+    setLabContinuityAdapters({
+      applyXrLab: async (xrLab) => {
+        if (!xrLab || typeof window === 'undefined') return;
+        if (!window.location.pathname.startsWith('/xr')) return;
+        const nextJob = (xrLab.worldJob || '').trim();
+        const nextManifest = (xrLab.worldManifest || '').trim();
+        const curJob = (worldJob || '').trim();
+        const curManifest = (worldManifest || '').trim();
+        if (nextJob && nextJob === curJob) return;
+        if (nextManifest && nextManifest === curManifest) return;
+        if (!nextJob && !nextManifest) return;
+        const params = new URLSearchParams(window.location.search);
+        if (nextJob) {
+          params.set('worldJob', nextJob);
+          params.delete('worldManifest');
+          params.delete('manifest');
+          params.delete('jobId');
+        } else if (nextManifest) {
+          params.set('worldManifest', nextManifest);
+          params.delete('worldJob');
+          params.delete('jobId');
+        }
+        const qs = params.toString();
+        window.history.replaceState({}, '', qs ? `/xr?${qs}` : '/xr');
+        window.location.reload();
+      },
+    });
+  }, [worldJob, worldManifest]);
 
   const launchVR = useCallback(() => {
     worldRef.current?.launchXR({ sessionMode: SessionMode.ImmersiveVR });

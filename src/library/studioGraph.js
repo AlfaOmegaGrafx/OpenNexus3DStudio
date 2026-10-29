@@ -22,6 +22,7 @@ import {
 } from './appearanceClothing.js';
 import { slugifyObjectName } from './objectNameUtils.js';
 import { buildStudioObjectName } from './studioOutputId.js';
+import { resolveStudioCombinedOutfit } from './studioCardPreview.js';
 import {
   formatTaskDurationMs,
   formatTaskTimestamp,
@@ -981,7 +982,7 @@ export function setClothingText(project, clothingText) {
         prevAcc.find((p) => p?.object_name && p.object_name === acc.object_name);
       const editPrompt =
         typeof prior?.editPrompt === 'string' ? prior.editPrompt : '';
-      return editPrompt ? { ...acc, editPrompt } : { ...acc, editPrompt: '' };
+      return { ...acc, editPrompt, locked: Boolean(prior?.locked) };
     });
     next = updateNode(next, clothingNode.id, {
       status: merged.length ? 'ready' : 'idle',
@@ -1019,6 +1020,202 @@ export function getClothingEditPrompt(project, index) {
   const clothingNode = project?.nodes?.find((n) => n.kind === 'appearance_clothing');
   const acc = clothingNode?.data?.accessories?.[index];
   return typeof acc?.editPrompt === 'string' ? acc.editPrompt : '';
+}
+
+/** A locked clothing card is left as it is on full run, continue, and re-run. */
+export function clothingAccessoryIsLocked(acc) {
+  return Boolean(acc?.locked);
+}
+
+/**
+ * A locked clothing card is skipped on every run once its image has a rig.
+ * The one exception is an image that does not yet have a rig generated from it.
+ * @param {object} acc
+ * @param {object|null|undefined} result
+ */
+export function clothingLockedCardSkipsRun(acc, result) {
+  if (!clothingAccessoryIsLocked(acc)) return false;
+  const imageUrl = typeof result?.imageUrl === 'string' ? result.imageUrl.trim() : '';
+  const traitUrl = typeof result?.traitUrl === 'string' ? result.traitUrl.trim() : '';
+  return !(imageUrl && !traitUrl);
+}
+
+/**
+ * @param {object} project
+ * @param {number} index
+ * @param {boolean} locked
+ */
+export function setClothingLocked(project, index, locked) {
+  const clothingNode = project.nodes.find((n) => n.kind === 'appearance_clothing');
+  if (!clothingNode) return project;
+  const accessories = [...(clothingNode.data?.accessories || [])];
+  if (!accessories[index]) return project;
+  accessories[index] = { ...accessories[index], locked: Boolean(locked) };
+  return updateNode(project, clothingNode.id, { data: { accessories } });
+}
+
+/**
+ * Put an uploaded picture on a clothing card so the next run rigs that picture.
+ * @param {object} project
+ * @param {number} index
+ * @param {{ imageUrl: string, imageFileId?: string|null }} image
+ */
+export function setClothingUploadedImage(project, index, image) {
+  const clothingNode = project.nodes.find((n) => n.kind === 'appearance_clothing');
+  if (!clothingNode) return project;
+  const accessories = clothingNode.data?.accessories || [];
+  const acc = accessories[index];
+  const imageUrl = typeof image?.imageUrl === 'string' ? image.imageUrl.trim() : '';
+  if (!acc || !imageUrl) return project;
+  const results = Array.isArray(clothingNode.data?.results)
+    ? clothingNode.data.results.filter((r) => {
+        const match =
+          (r?.label === acc.label && r?.appearance_slot === acc.appearance_slot) ||
+          (acc.object_name && r?.objectName && String(r.objectName).includes(acc.object_name));
+        return !match;
+      })
+    : [];
+  results.push({
+    label: acc.label,
+    appearance_slot: acc.appearance_slot,
+    objectName: acc.object_name || null,
+    imageUrl,
+    imageFileId: image.imageFileId || null,
+    imageSource: 'upload',
+    meshUrl: null,
+    meshJobId: null,
+    traitUrl: null,
+    jobId: null,
+    equipped: false,
+    error: null,
+  });
+  return updateNode(project, clothingNode.id, {
+    status: 'ready',
+    data: { accessories, results },
+  });
+}
+
+function textToImageNode(project) {
+  return project?.nodes?.find((n) => n.kind === 'text_to_image') || null;
+}
+
+/** A locked text-to-image card is left as it is on full run, continue, and re-run. */
+export function studioImageCardIsLocked(project) {
+  return Boolean(textToImageNode(project)?.data?.locked);
+}
+
+/** A locked clothed-preview card is left as it is on full run, continue, and re-run. */
+export function studioGarbedCardIsLocked(project) {
+  return Boolean(textToImageNode(project)?.data?.garbedLocked);
+}
+
+/**
+ * @param {object} project
+ * @param {boolean} locked
+ */
+export function setStudioImageLocked(project, locked) {
+  const node = textToImageNode(project);
+  if (!node) return project;
+  return updateNode(project, node.id, { data: { locked: Boolean(locked) } });
+}
+
+/**
+ * @param {object} project
+ * @param {boolean} locked
+ */
+export function setStudioGarbedLocked(project, locked) {
+  const node = textToImageNode(project);
+  if (!node) return project;
+  return updateNode(project, node.id, { data: { garbedLocked: Boolean(locked) } });
+}
+
+/**
+ * Put an uploaded picture on the text-to-image card. The next run keeps it.
+ * @param {object} project
+ * @param {{ imageUrl: string }} image
+ */
+export function setStudioStageLocked(project, kind, locked) {
+  const node = project?.nodes?.find((n) => n.kind === kind);
+  if (!node) return project;
+  return updateNode(project, node.id, { data: { locked: Boolean(locked) } });
+}
+
+/**
+ * Put an uploaded unrigged mesh on the Image to 3D card.
+ * @param {object} project
+ * @param {{ meshUrl: string }} mesh
+ */
+export function setStudioMeshUploaded(project, mesh) {
+  const node = project?.nodes?.find((n) => n.kind === 'image_to_3d');
+  const meshUrl = typeof mesh?.meshUrl === 'string' ? mesh.meshUrl.trim() : '';
+  if (!node || !meshUrl) return project;
+  return updateNode(project, node.id, {
+    status: 'completed',
+    data: {
+      meshUrl,
+      meshSource: 'upload',
+      jobId: null,
+      taskId: null,
+      statusMessage: null,
+    },
+  });
+}
+
+/**
+ * Put an uploaded rigged mesh on the Auto Rig card.
+ * @param {object} project
+ * @param {{ meshUrl: string }} mesh
+ */
+export function setStudioRigUploaded(project, mesh) {
+  const node = project?.nodes?.find((n) => n.kind === 'auto_rigging');
+  const meshUrl = typeof mesh?.meshUrl === 'string' ? mesh.meshUrl.trim() : '';
+  if (!node || !meshUrl) return project;
+  return updateNode(project, node.id, {
+    status: 'completed',
+    data: {
+      meshUrl,
+      meshSource: 'upload',
+      jobId: null,
+      taskId: null,
+      statusMessage: null,
+    },
+  });
+}
+
+export function setStudioImageUploaded(project, image) {
+  const node = textToImageNode(project);
+  const imageUrl = typeof image?.imageUrl === 'string' ? image.imageUrl.trim() : '';
+  if (!node || !imageUrl) return project;
+  return updateNode(project, node.id, {
+    status: 'completed',
+    data: {
+      imageUrl,
+      imageSource: 'upload',
+      jobId: null,
+      taskId: null,
+      views: null,
+    },
+  });
+}
+
+/**
+ * Put an uploaded picture on the fully clothed preview card.
+ * @param {object} project
+ * @param {{ imageUrl: string }} image
+ */
+export function setStudioGarbedUploaded(project, image) {
+  const node = textToImageNode(project);
+  const imageUrl = typeof image?.imageUrl === 'string' ? image.imageUrl.trim() : '';
+  if (!node || !imageUrl) return project;
+  return updateNode(project, node.id, {
+    data: {
+      garbedImageUrl: imageUrl,
+      garbedImageSource: 'upload',
+      garbedJobId: null,
+      garbedTaskId: null,
+      garbedStatusMessage: 'Uploaded clothed preview',
+    },
+  });
 }
 
 export function getHeadJobId(project) {
@@ -1175,11 +1372,34 @@ export function clearStudioStageCardsForNewRun(project, opts = {}) {
       const accessories = Array.isArray(node.data?.accessories)
         ? node.data.accessories
         : [];
+      const priorResults = Array.isArray(node.data?.results) ? node.data.results : [];
+      const keptResults = priorResults.flatMap((r) => {
+        const acc = accessories.find(
+          (a) =>
+            (r?.label === a?.label && r?.appearance_slot === a?.appearance_slot) ||
+            (a?.object_name && r?.objectName && String(r.objectName).includes(a.object_name)),
+        );
+        if (!acc) return [];
+        if (clothingAccessoryIsLocked(acc)) return [r];
+        if (r?.imageSource === 'upload' && r?.imageUrl) {
+          return [{
+            ...r,
+            meshUrl: null,
+            meshJobId: null,
+            traitUrl: null,
+            jobId: null,
+            equipped: false,
+            error: null,
+          }];
+        }
+        return [];
+      });
       next = updateNode(next, node.id, {
         status: accessories.length ? 'ready' : 'idle',
         data: {
           accessories,
-          results: [],
+          results: keptResults,
+          combinedOutfit: null,
           jobId: null,
           taskId: null,
           startedAt: null,
@@ -1191,19 +1411,31 @@ export function clearStudioStageCardsForNewRun(project, opts = {}) {
       continue;
     }
     if (node.kind === 'text_to_image' || node.kind === 'image_edit') {
+      const keepImage =
+        node.kind === 'text_to_image' &&
+        Boolean(node.data?.imageUrl) &&
+        (node.data?.locked || node.data?.imageSource === 'upload');
+      const keepGarbed =
+        node.kind === 'text_to_image' &&
+        Boolean(node.data?.garbedImageUrl) &&
+        (node.data?.garbedLocked || node.data?.garbedImageSource === 'upload');
       next = updateNode(next, node.id, {
-        status: 'idle',
+        status: keepImage ? 'completed' : 'idle',
         data: {
-          imageUrl: null,
-          views: null,
-          garbedImageUrl: null,
-          garbedJobId: null,
-          garbedTaskId: null,
-          garbedStatusMessage: null,
+          imageUrl: keepImage ? node.data.imageUrl : null,
+          imageSource: keepImage ? node.data.imageSource || null : null,
+          locked: Boolean(node.data?.locked),
+          views: keepImage ? node.data.views || null : null,
+          jobId: keepImage ? node.data.jobId || null : null,
+          taskId: keepImage ? node.data.taskId || null : null,
+          garbedImageUrl: keepGarbed ? node.data.garbedImageUrl : null,
+          garbedImageSource: keepGarbed ? node.data.garbedImageSource || null : null,
+          garbedLocked: Boolean(node.data?.garbedLocked),
+          garbedJobId: keepGarbed ? node.data.garbedJobId || null : null,
+          garbedTaskId: keepGarbed ? node.data.garbedTaskId || null : null,
+          garbedStatusMessage: keepGarbed ? node.data.garbedStatusMessage || null : null,
           garbedStartedAt: null,
-          garbedCompletedAt: null,
-          jobId: null,
-          taskId: null,
+          garbedCompletedAt: keepGarbed ? node.data.garbedCompletedAt || null : null,
           startedAt: null,
           completedAt: null,
           statusMessage: null,
@@ -1222,6 +1454,9 @@ export function clearStudioStageCardsForNewRun(project, opts = {}) {
         data: {
           meshUrl: null,
           clothingResults: null,
+          combinedOutfit: null,
+          combinedOutfitUrl: null,
+          combinedOutfitError: null,
           inputMeshUrl: null,
           inputMeshJobId: null,
           jobId: null,
@@ -1261,6 +1496,7 @@ export function clearClothingGarmentResult(project, accessoryIndex, opts = {}) {
           ...r,
           imageUrl: keepImage ? r.imageUrl : null,
           imageJobId: keepImage ? r.imageJobId : null,
+          imageSource: keepImage ? r.imageSource : null,
           meshUrl: null,
           meshJobId: null,
           traitUrl: null,
@@ -1641,6 +1877,25 @@ export function studioClothedPreviewOwed(project) {
 }
 
 /**
+ * The clothed preview already has a job that may still finish: it is queued
+ * or running on the API, or it was submitted in the last 30 minutes and the
+ * task list has not caught up. A restart must not submit a second one.
+ * @param {object} project
+ * @param {object[]} [tasks]
+ * @param {{ now?: number }} [opts]
+ */
+export function studioClothedPreviewJobPending(project, tasks = [], opts = {}) {
+  const image = project?.nodes?.find((n) => n.kind === 'text_to_image');
+  const jobId = image?.data?.garbedJobId;
+  if (!jobId) return false;
+  const t = findTaskByJobId(Array.isArray(tasks) ? tasks : [], jobId);
+  if (t) return taskInFlight(t);
+  const started = Date.parse(image.data.garbedStartedAt || '');
+  const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+  return Number.isFinite(started) && now - started < 30 * 60 * 1000;
+}
+
+/**
  * Status copy for the sticky Studio banner when React statusById was wiped by refresh.
  * @param {object} [project]
  * @returns {string}
@@ -1715,10 +1970,90 @@ export function getStudioRefreshBannerMessage(project) {
   return '';
 }
 
+/** Live clock for the left side of the Job running label. */
+export function studioStatusClock(value = new Date()) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('en-US', {
+    hour12: true,
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function studioShortJobId(jobId) {
+  const id = String(jobId || '').trim();
+  return id ? id.slice(0, 8) : '';
+}
+
+function studioProgressRow(stage, status, jobId, startedAt) {
+  const stageText = String(stage || 'Job').padEnd(12, ' ');
+  const statusText = String(status || '').padEnd(12, ' ');
+  const id = studioShortJobId(jobId).padEnd(8, ' ');
+  const started = studioStatusClock(startedAt);
+  return `${stageText} ${statusText} ${id}  ${started}`.trimEnd();
+}
+
 /**
- * @param {{ activeId?: string, workspaces?: object[] }} [store]
- * @returns {Record<string, string>}
+ * Terminal-style progress board for the Clothing Studio status bar.
+ * One line per job: stage, status, job, start time. The live clock is separate.
+ * @param {object} [project]
+ * @param {Date|string|number} [now]
+ * @returns {string}
  */
+export function studioStatusProgressBoard(project, now = new Date()) {
+  if (!project?.nodes?.length) return '';
+  const lines = [];
+  for (const node of project.nodes) {
+    const data = node?.data || {};
+    if (node.kind === 'text_to_image') {
+      if (data.jobId || (data.statusMessage && node.status === 'running')) {
+        lines.push(studioProgressRow('Body image', node.status, data.jobId, data.startedAt));
+      }
+      if (data.garbedJobId || data.garbedImageUrl) {
+        lines.push(
+          studioProgressRow(
+            'Clothed preview',
+            data.garbedImageUrl ? 'completed' : 'processing',
+            data.garbedJobId,
+            data.garbedStartedAt,
+          ),
+        );
+      }
+    } else if (node.kind === 'image_to_3d') {
+      if (data.jobId || node.status === 'running' || node.status === 'failed') {
+        lines.push(studioProgressRow('Mesh', node.status, data.jobId, data.startedAt));
+        if (node.status === 'failed' && data.statusMessage) {
+          lines.push(`  FAILED ${studioShortJobId(data.jobId)} ${data.statusMessage}`);
+        }
+      }
+    } else if (node.kind === 'auto_rigging') {
+      if (data.jobId || node.status === 'running' || node.status === 'failed') {
+        lines.push(studioProgressRow('Body wrap', node.status, data.jobId, data.startedAt));
+        if (node.status === 'failed' && data.statusMessage) {
+          lines.push(`  FAILED ${studioShortJobId(data.jobId)} ${data.statusMessage}`);
+        }
+      }
+    } else if (node.kind === 'appearance_clothing') {
+      const results = Array.isArray(data.results) ? data.results : [];
+      if (!results.length && (node.status === 'running' || node.status === 'failed')) {
+        lines.push(studioProgressRow('Clothing', node.status, data.jobId, data.startedAt));
+      }
+      results.forEach((result, index) => {
+        const jobId = result?.jobId || result?.meshJobId || result?.imageJobId;
+        if (!jobId && !result?.traitUrl && !result?.meshUrl) return;
+        const stage = result?.label || result?.appearance_slot || `Clothing ${index + 1}`;
+        lines.push(
+          studioProgressRow(stage, result?.status || node.status || 'completed', jobId, result?.startedAt),
+        );
+      });
+    }
+  }
+  if (!lines.length) return '';
+  return lines.join('\n');
+}
+
 export function studioBannerByWorkspace(store) {
   /** @type {Record<string, string>} */
   const out = {};
@@ -2296,15 +2631,45 @@ function pickClothingTaskByGarment(
   return matches[0] || null;
 }
 
+function taskIsClothedPreview(task) {
+  const role = String(
+    task?.options?.studio_preview_role ||
+      task?.result?.inputs?.studio_preview_role ||
+      task?.result?.generation_info?.studio_preview_role ||
+      '',
+  );
+  if (role === 'garbed') return true;
+  const name = String(
+    task?.options?.object_name ||
+      task?.result?.object_name ||
+      task?.result?.inputs?.object_name ||
+      '',
+  );
+  if (/garbed/i.test(name)) return true;
+  const prompt = String(
+    task?.prompt || task?.result?.generation_info?.text_prompt || task?.result?.text_prompt || '',
+  ).toLowerCase();
+  return prompt.includes('fully dressed and garbed') || prompt.includes('complete outfit with all garments');
+}
+
 function pickGarmentImageTask(tasks, acc) {
   const label = String(acc?.label || '').trim().toLowerCase();
   if (label.length < 8) return null;
   const matches = sortTasksNewestFirst(
     (tasks || []).filter((t) => {
       if (!taskTerminalSuccess(t)) return false;
+      if (taskIsClothedPreview(t)) return false;
       const typeOk = t.type === 'text-to-image';
       const featureOk = t.feature === 'text_to_image' || t.result?.feature === 'text_to_image';
       if (!typeOk && !featureOk) return false;
+      const slot = String(
+        t?.options?.appearance_slot || t?.result?.inputs?.appearance_slot || '',
+      );
+      const clothingLabel = String(
+        t?.options?.clothing_label || t?.result?.inputs?.clothing_label || '',
+      ).toLowerCase();
+      if (clothingLabel && clothingLabel === label) return true;
+      if (slot && acc?.appearance_slot && slot !== acc.appearance_slot) return false;
       const prompt = String(
         t.prompt || t.result?.generation_info?.text_prompt || t.result?.text_prompt || '',
       ).toLowerCase();
@@ -2519,7 +2884,31 @@ export function hydrateStudioClothingFromTasks(project, tasks = [], opts = {}) {
         acc,
       });
       const meshOnlyUrl = meshUrlFromTask(meshOnly);
-      if (!meshOnlyUrl) return;
+      if (!meshOnlyUrl) {
+        if (existing?.imageUrl) return;
+        const imageTask = pickGarmentImageTask(list, acc);
+        const imageUrl = imageUrlFromTask(imageTask, opts.resolveImageUrl);
+        if (!imageUrl) return;
+        const slotName = acc.appearance_slot || 'Chest';
+        results = upsertClothingHydrateResult(results, {
+          label: acc.label,
+          appearance_slot: slotName,
+          objectName: taskObjectName(imageTask) || objectName,
+          imageUrl,
+          imageJobId: taskJobId(imageTask),
+          meshUrl: existing?.meshUrl || null,
+          meshJobId: existing?.meshJobId || null,
+          traitUrl: existing?.traitUrl || null,
+          jobId: existing?.jobId || null,
+          equipped: Boolean(existing?.equipped),
+          equipSlot: existing?.equipSlot || slotName,
+          statusMessage: null,
+          hydratedFromTasks: true,
+          ...timingFieldsFromTask(imageTask, existing),
+        });
+        changed = true;
+        return;
+      }
       const imageTask = pickGarmentImageTask(list, acc);
       const slotName = acc.appearance_slot || 'Chest';
       results = upsertClothingHydrateResult(results, {
@@ -2657,6 +3046,131 @@ export function hydrateStudioClothingFromTasks(project, tasks = [], opts = {}) {
   return next;
 }
 
+/** Browser vs API clock gap allowed when matching a task to a fresh run. */
+export const STUDIO_FRESH_RUN_CLOCK_SLACK_MS = 60 * 1000;
+
+/**
+ * Mark (or clear) the start of a "Run full pipeline" fresh run on the project.
+ * Saved in project.data with the workspace. Continue / Re-run clear it.
+ * @param {object} project
+ * @param {string|number|Date|null} startedAt
+ */
+export function setStudioFreshRunStart(project, startedAt) {
+  if (!project) return project;
+  const iso = startedAt ? isoFromUnknown(startedAt) : null;
+  if (!iso && !project.data?.freshRunStartedAt) return project;
+  const data = { ...(project.data || {}) };
+  if (iso) data.freshRunStartedAt = iso;
+  else delete data.freshRunStartedAt;
+  return { ...project, data };
+}
+
+/** @returns {number} epoch ms of the fresh-run start, or 0 when none. */
+export function getStudioFreshRunStartMs(project) {
+  const ms = Date.parse(project?.data?.freshRunStartedAt || '');
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function studioTaskCreatedMs(task) {
+  for (const v of [task?.createdAt, task?.created_at, task?.startedAt, task?.started_at]) {
+    const iso = isoFromUnknown(v);
+    if (iso) return Date.parse(iso);
+  }
+  return 0;
+}
+
+/**
+ * During a fresh run only tasks created after it started may fill empty
+ * cards. With no fresh-run mark (Continue / Re-run) the list is unchanged.
+ * @param {object} project
+ * @param {object[]} tasks
+ */
+export function filterTasksForStudioFreshRun(project, tasks = []) {
+  const start = getStudioFreshRunStartMs(project);
+  if (!start || !Array.isArray(tasks)) return tasks;
+  const floor = start - STUDIO_FRESH_RUN_CLOCK_SLACK_MS;
+  // A task a card already references (job or task id) is never filtered out.
+  const refs = studioReferencedTaskIds(project);
+  return tasks.filter((t) => {
+    if ((t?.id && refs.has(t.id)) || (taskJobId(t) && refs.has(taskJobId(t)))) return true;
+    const ms = studioTaskCreatedMs(t);
+    return ms > 0 && ms >= floor;
+  });
+}
+
+/** Job / task ids the project's cards already point at. */
+function studioReferencedTaskIds(project) {
+  const refs = new Set();
+  const add = (v) => {
+    if (v) refs.add(String(v));
+  };
+  const addFrom = (d) => {
+    if (!d || typeof d !== 'object') return;
+    for (const k of ['jobId', 'taskId', 'garbedJobId', 'garbedTaskId', 'inputMeshJobId', 'imageJobId', 'meshJobId']) {
+      add(d[k]);
+    }
+    for (const k of ['imageUrl', 'meshUrl', 'traitUrl', 'garbedImageUrl']) {
+      add(d[k] ? jobIdFromArtifactUrl(d[k]) : null);
+    }
+  };
+  for (const node of project?.nodes || []) {
+    addFrom(node.data);
+    if (Array.isArray(node.data?.results)) node.data.results.forEach(addFrom);
+  }
+  return refs;
+}
+
+function clothingResultLandedAfter(result, tasks, floor) {
+  if (!result) return false;
+  const ids = [
+    result.jobId,
+    result.meshJobId,
+    result.imageJobId,
+    jobIdFromArtifactUrl(result.traitUrl),
+    jobIdFromArtifactUrl(result.meshUrl),
+  ].filter(Boolean);
+  return ids.some((id) => {
+    const task = findTaskByJobId(tasks, id);
+    const ms = studioTaskCreatedMs(task);
+    return ms > 0 && ms >= floor;
+  });
+}
+
+/**
+ * Clear the fresh-run mark once this run's own mesh has landed.
+ * Body+Cloth also waits until each clothing line has a result from this run,
+ * so the old clothing cards do not come back as soon as the mesh appears.
+ * Continue / Re-run clear the mark themselves.
+ */
+export function clearStudioFreshRunWhenMeshLanded(project, tasks = []) {
+  const start = getStudioFreshRunStartMs(project);
+  if (!start || !project?.nodes) return project;
+  const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+  if (!(mesh?.status === 'completed' && mesh.data?.meshUrl)) return project;
+  const jobId = mesh.data.jobId || jobIdFromArtifactUrl(mesh.data.meshUrl);
+  const task = jobId ? findTaskByJobId(Array.isArray(tasks) ? tasks : [], jobId) : null;
+  const landedMs =
+    studioTaskCreatedMs(task) ||
+    Date.parse(mesh.data.startedAt || '') ||
+    Date.parse(mesh.data.completedAt || '') ||
+    0;
+  const floor = start - STUDIO_FRESH_RUN_CLOCK_SLACK_MS;
+  if (!landedMs || landedMs < floor) return project;
+  const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
+  const accessories = Array.isArray(clothing?.data?.accessories) ? clothing.data.accessories : [];
+  if (accessories.length) {
+    const results = Array.isArray(clothing.data?.results) ? clothing.data.results : [];
+    const list = Array.isArray(tasks) ? tasks : [];
+    const everyPiece = accessories.every((acc, index) => {
+      const objectName = studioClothingObjectName(project, acc, index);
+      const result = findClothingResultForAccessory(results, acc, objectName);
+      return clothingResultLandedAfter(result, list, floor);
+    });
+    if (!everyPiece) return project;
+  }
+  return setStudioFreshRunStart(project, null);
+}
+
 /**
  * Hydrate empty image / mesh / rig / clothing nodes from Task Manager.
  * Never replaces a node that already has produced artifacts.
@@ -2664,15 +3178,81 @@ export function hydrateStudioClothingFromTasks(project, tasks = [], opts = {}) {
  * @param {object[]} [tasks]
  * @param {{ resolveImageUrl?: (task: object) => string|null }} [opts]
  */
+const EPHEMERAL_URL = /^(blob:|file:)/i;
+
+function ephemeralUrl(url) {
+  return typeof url === 'string' && EPHEMERAL_URL.test(url.trim());
+}
+
+/**
+ * A blob: or file: URL cannot be fetched after refresh. Drop it so the card
+ * does not say "Failed to fetch", and do not treat a missing upload as a
+ * clothed preview that still needs to be generated.
+ * @param {object} project
+ */
+export function dropEphemeralStudioUrls(project) {
+  if (!project?.nodes) return project;
+  let next = project;
+  for (const node of project.nodes) {
+    const d = node.data || {};
+    const patch = {};
+    for (const key of ['imageUrl', 'garbedImageUrl', 'meshUrl', 'inputMeshUrl']) {
+      if (ephemeralUrl(d[key])) patch[key] = null;
+    }
+    if (patch.garbedImageUrl === null) {
+      patch.garbedCompletedAt = d.garbedCompletedAt || d.completedAt || new Date().toISOString();
+      patch.garbedStatusMessage = null;
+      patch.garbedImageSource = null;
+    }
+    const garbedKept = Object.prototype.hasOwnProperty.call(patch, 'garbedImageUrl')
+      ? patch.garbedImageUrl
+      : d.garbedImageUrl;
+    if (
+      garbedKept &&
+      !ephemeralUrl(garbedKept) &&
+      String(d.garbedStatusMessage || '').includes('Upload it again')
+    ) {
+      patch.garbedStatusMessage = null;
+    }
+    if (
+      !garbedKept &&
+      String(d.garbedStatusMessage || '').includes('Upload it again')
+    ) {
+      patch.garbedStatusMessage = null;
+      patch.garbedImageSource = null;
+    }
+    if (node.kind === 'appearance_clothing' && Array.isArray(d.results)) {
+      let changed = false;
+      const results = d.results.map((r) => {
+        if (!r || typeof r !== 'object') return r;
+        const add = {};
+        for (const key of ['imageUrl', 'meshUrl', 'traitUrl']) {
+          if (ephemeralUrl(r[key])) add[key] = null;
+        }
+        if (!Object.keys(add).length) return r;
+        changed = true;
+        return { ...r, ...add };
+      });
+      if (changed) patch.results = results;
+    }
+    if (!Object.keys(patch).length) continue;
+    next = updateNode(next, node.id, { data: patch });
+  }
+  return next;
+}
+
 export function hydrateStudioProjectFromTasks(project, tasks = [], opts = {}) {
   if (!project?.nodes) return project;
   const list = Array.isArray(tasks) ? tasks : [];
   const workspaceId = getStudioWorkspaceId(project);
-  let next = reconcileStudioChainArtifacts(project, list);
+  let next = dropEphemeralStudioUrls(project);
+  next = reconcileStudioChainArtifacts(next, list);
   if (!list.length) return next;
+  // Run full pipeline (fresh run): older tasks may not fill empty cards.
+  const pickList = filterTasksForStudioFreshRun(next, list);
 
   const resolveImageUrl = opts.resolveImageUrl;
-  next = hydrateStudioImageFromTasks(next, list, resolveImageUrl);
+  next = hydrateStudioImageFromTasks(next, pickList, resolveImageUrl);
 
   const meshNode = next.nodes.find((n) => n.kind === 'image_to_3d');
   if (meshNode) {
@@ -2680,7 +3260,7 @@ export function hydrateStudioProjectFromTasks(project, tasks = [], opts = {}) {
       next = updateNode(next, meshNode.id, { status: 'completed', data: { statusMessage: null } });
     } else if (!(meshNode.status === 'completed' && meshNode.data?.meshUrl)) {
       const objectNameHint = meshNode.data?.objectName || next.name || '';
-      const meshTask = pickWorkspaceScopedTask(list, {
+      const meshTask = pickWorkspaceScopedTask(pickList, {
         types: ['image-to-3d'],
         features: ['image_to_3d', 'image_to_textured_mesh'],
         jobId: meshNode.data?.jobId || null,
@@ -2746,7 +3326,7 @@ export function hydrateStudioProjectFromTasks(project, tasks = [], opts = {}) {
         expectedBodyRigMode === AUTO_RIG_MODES.TEMPLATE
           ? ['template_wrap', 'template']
           : ['auto_rigging', 'auto_rig', 'template_wrap'];
-      const rigTask = pickWorkspaceScopedTask(list, {
+      const rigTask = pickWorkspaceScopedTask(pickList, {
         types: ['auto-rigging'],
         features: wrapFeatures,
         jobId: rigAfterClear?.data?.jobId || null,
@@ -2809,8 +3389,91 @@ export function hydrateStudioProjectFromTasks(project, tasks = [], opts = {}) {
     }
   }
 
-  next = hydrateStudioClothingFromTasks(next, list, opts);
+  next = hydrateStudioClothingFromTasks(next, pickList, opts);
   next = fillStudioTimestampsFromTasks(next, list);
+  next = restoreStudioCardUrlsFromTasks(next, list, opts);
+  next = dropStaleStudioCombinedOutfit(next);
+  next = clearStudioFreshRunWhenMeshLanded(next, list);
+  return next;
+}
+
+/**
+ * Drop a combined outfit that belongs to an older body auto-rig (e.g. left over
+ * from before Run full pipeline). Same rule as the card: resolveStudioCombinedOutfit.
+ */
+export function dropStaleStudioCombinedOutfit(project) {
+  if (!project?.nodes || !resolveStudioCombinedOutfit(project).stale) return project;
+  let next = project;
+  for (const node of project.nodes) {
+    const d = node.data || {};
+    if (node.kind === 'export_asset' && (d.combinedOutfit || d.combinedOutfitUrl || d.combinedOutfitError)) {
+      next = updateNode(next, node.id, {
+        data: { combinedOutfit: null, combinedOutfitUrl: null, combinedOutfitError: null },
+      });
+    } else if (node.kind === 'appearance_clothing' && d.combinedOutfit) {
+      next = updateNode(next, node.id, { data: { combinedOutfit: null } });
+    }
+  }
+  return next;
+}
+
+/**
+ * Reload safety net: a card that still holds its own job id but lost the URL
+ * gets the URL back from that job's completed task result. Never overwrites a
+ * URL, never adopts a different job, never changes status.
+ * (5:17 PM EDT 2026-10-24: cards must not say "No mesh URL yet" after a restart.)
+ */
+export function restoreStudioCardUrlsFromTasks(project, tasks = [], opts = {}) {
+  if (!project?.nodes || !Array.isArray(tasks) || !tasks.length) return project;
+  const done = (jobId) => {
+    const t = jobId ? findTaskByJobId(tasks, jobId) : null;
+    return t && taskTerminalSuccess(t) ? t : null;
+  };
+  const meshFrom = (jobId) => {
+    const t = done(jobId);
+    return t ? meshUrlFromTask(t) || null : null;
+  };
+  const imageFrom = (jobId) => {
+    const t = done(jobId);
+    return t ? imageUrlFromTask(t, opts.resolveImageUrl) || null : null;
+  };
+  let next = project;
+  for (const node of project.nodes) {
+    const d = node.data || {};
+    const patch = {};
+    if (node.kind === 'text_to_image' || node.kind === 'image_edit') {
+      if (!d.imageUrl && d.jobId) patch.imageUrl = imageFrom(d.jobId);
+      if (node.kind === 'text_to_image' && !d.garbedImageUrl && d.garbedJobId) {
+        patch.garbedImageUrl = imageFrom(d.garbedJobId);
+      }
+    } else if (['image_to_3d', 'auto_rigging', 'export_asset'].includes(node.kind)) {
+      if (!d.meshUrl && d.jobId) patch.meshUrl = meshFrom(d.jobId);
+    } else if (node.kind === 'appearance_clothing' && Array.isArray(d.results)) {
+      let changed = false;
+      const results = d.results.map((r) => {
+        if (!r || typeof r !== 'object') return r;
+        const add = {};
+        if (!r.traitUrl && r.jobId) add.traitUrl = meshFrom(r.jobId);
+        if (!r.meshUrl && r.meshJobId) add.meshUrl = meshFrom(r.meshJobId);
+        if (!r.imageUrl && r.imageJobId) add.imageUrl = imageFrom(r.imageJobId);
+        for (const k of Object.keys(add)) if (!add[k]) delete add[k];
+        if (!Object.keys(add).length) return r;
+        changed = true;
+        return { ...r, ...add };
+      });
+      if (changed) patch.results = results;
+    }
+    for (const k of Object.keys(patch)) if (!patch[k]) delete patch[k];
+    if (!Object.keys(patch).length) continue;
+    // A card whose own job finished shows as done, not idle with a picture
+    // (after a page restart the settle step can leave it idle and blank).
+    const primary = patch.imageUrl || patch.meshUrl;
+    if (primary && node.status !== 'running' && node.status !== 'completed' && node.status !== 'failed') {
+      next = updateNode(next, node.id, { status: 'completed', data: { ...patch, statusMessage: null } });
+    } else {
+      next = updateNode(next, node.id, { data: patch });
+    }
+  }
   return next;
 }
 
@@ -2837,7 +3500,53 @@ export function healStudioWorkspaceChain(project, tasks = [], opts = {}) {
     now: opts.now,
     graceMs: opts.graceMs,
   });
+  // A card the settle step left without a picture gets it back from its own
+  // finished job, so a restart never blanks a completed card.
+  next = restoreStudioCardUrlsFromTasks(next, tasks, { resolveImageUrl: opts.resolveImageUrl });
   return next;
+}
+
+const STUDIO_MESH_TASK_TYPES = new Set(['image-to-3d', 'image_to_3d', 'text-to-3d', 'text_to_3d', 'mesh-generation']);
+
+function studioTaskIsMeshJob(task) {
+  const kinds = [task?.type, task?.feature, task?.result?.feature, task?.result?.type]
+    .map((v) => String(v || '').toLowerCase().replace(/\s+/g, '-'));
+  return kinds.some((k) => STUDIO_MESH_TASK_TYPES.has(k) || /image[-_]to[-_]3d|mesh[-_]generation/.test(k));
+}
+
+/**
+ * After a page restart mid fresh run: the body image finished, but nothing
+ * submitted the mesh. Returns { key, imageJobId } when the page should
+ * continue the chain from the mesh stage, else null.
+ * Never when: no fresh-run mark, the image is from an older run, the mesh
+ * card already has a job or a mesh, any stage is in flight, or any mesh job
+ * is queued / running on the API.
+ * @param {object} project
+ * @param {object[]} [tasks] fresh API task list
+ */
+export function studioAutoContinueMeshAfterImage(project, tasks = []) {
+  if (!project?.nodes?.length) return null;
+  const start = getStudioFreshRunStartMs(project);
+  if (!start) return null;
+  const image = project.nodes.find((n) => n.kind === 'text_to_image');
+  const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+  if (!image || !mesh) return null;
+  if (image.status !== 'completed' || !image.data?.imageUrl) return null;
+  const md = mesh.data || {};
+  if (mesh.status === 'running' || mesh.status === 'completed') return null;
+  if (md.jobId || md.meshUrl || md.taskId) return null;
+  if (studioProjectHasInFlightWork(project)) return null;
+  const list = Array.isArray(tasks) ? tasks : [];
+  if (list.some((t) => taskInFlight(t) && studioTaskIsMeshJob(t))) return null;
+  const imageJobId = image.data?.jobId || jobIdFromArtifactUrl(image.data.imageUrl) || null;
+  if (!imageJobId) return null;
+  const floor = start - STUDIO_FRESH_RUN_CLOCK_SLACK_MS;
+  const imageTask = findTaskByJobId(list, imageJobId);
+  const imageMs = imageTask
+    ? studioTaskCreatedMs(imageTask)
+    : Date.parse(image.data?.startedAt || '') || 0;
+  if (!imageMs || imageMs < floor) return null;
+  return { key: `${project.data?.freshRunStartedAt || start}:${imageJobId}`, imageJobId };
 }
 
 /**
@@ -2937,7 +3646,21 @@ export function isStudioEdgePending(project, edge) {
 
 export function toReactFlowElements(
   project,
-  { apiEndpoint, running, onRerunClothing, onClothingEditPromptChange } = {},
+  {
+    apiEndpoint,
+    running,
+    onRerunClothing,
+    onClothingEditPromptChange,
+    onClothingLockChange,
+    onClothingImageUpload,
+    onBuildCombinedOutfit,
+    onImageLockChange,
+    onImageUpload,
+    onRerunImage,
+    onGarbedLockChange,
+    onGarbedUpload,
+    onRerunGarbed,
+  } = {},
 ) {
   const creatureMotion = projectIsCreatureMotion(project);
   const subjectPrompt = String(
@@ -2965,7 +3688,7 @@ export function toReactFlowElements(
         : n.kind === 'auto_rigging' || n.kind === 'image_to_3d'
           ? { width: 260 }
           : n.kind === 'text_to_image'
-            ? { width: 248 }
+            ? { width: 280 }
             : undefined,
     data: {
       kind: n.kind,
@@ -3014,8 +3737,54 @@ export function toReactFlowElements(
         typeof onClothingEditPromptChange === 'function'
           ? onClothingEditPromptChange
           : undefined,
+      onClothingLockChange:
+        n.kind === 'appearance_clothing' && typeof onClothingLockChange === 'function'
+          ? onClothingLockChange
+          : undefined,
+      onClothingImageUpload:
+        n.kind === 'appearance_clothing' && typeof onClothingImageUpload === 'function'
+          ? onClothingImageUpload
+          : undefined,
+      onBuildCombinedOutfit:
+        n.kind === 'export_asset' && typeof onBuildCombinedOutfit === 'function'
+          ? onBuildCombinedOutfit
+          : undefined,
+      onImageLockChange:
+        n.kind === 'text_to_image' && typeof onImageLockChange === 'function'
+          ? onImageLockChange
+          : undefined,
+      onImageUpload:
+        n.kind === 'text_to_image' && typeof onImageUpload === 'function'
+          ? onImageUpload
+          : undefined,
+      onRerunImage:
+        n.kind === 'text_to_image' && typeof onRerunImage === 'function'
+          ? onRerunImage
+          : undefined,
+      onGarbedLockChange:
+        n.kind === 'text_to_image' &&
+        getStudioTemplate(project.templateId)?.includeClothing &&
+        typeof onGarbedLockChange === 'function'
+          ? onGarbedLockChange
+          : undefined,
+      onGarbedUpload:
+        n.kind === 'text_to_image' &&
+        getStudioTemplate(project.templateId)?.includeClothing &&
+        typeof onGarbedUpload === 'function'
+          ? onGarbedUpload
+          : undefined,
+      onRerunGarbed:
+        n.kind === 'text_to_image' &&
+        getStudioTemplate(project.templateId)?.includeClothing &&
+        typeof onRerunGarbed === 'function'
+          ? onRerunGarbed
+          : undefined,
       clothingAccessories:
         n.kind === 'appearance_clothing' ? n.data?.accessories || [] : undefined,
+      garbedImageUrl:
+        n.kind === 'appearance_clothing'
+          ? project.nodes.find((node) => node.kind === 'text_to_image')?.data?.garbedImageUrl || null
+          : undefined,
     },
   }));
   const edges = project.edges.map((e) => {

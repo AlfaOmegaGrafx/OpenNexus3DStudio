@@ -136,7 +136,7 @@ export class VRMManager {
      * @param {Array} colliderGroups - Array of collider groups to add
      */
     _addCollidersToJoints(vrm, colliderGroups) {
-        vrm.springBoneManager.joints.forEach((joint) => {
+        (vrm.springBoneManager?.joints ?? []).forEach((joint) => {
             for (const group of colliderGroups) {
                 const joinGroup = joint.colliderGroups.find((cg) => cg.name == group.name);
                 if (joinGroup) {

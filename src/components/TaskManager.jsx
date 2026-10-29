@@ -912,6 +912,11 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
         PIPELINE_MESH_DECIMATION_TARGET;
       options.target_face_count = faceTarget;
       if (newTaskModel === 'instant_meshes_retopology') {
+        options.model_parameters = {
+          ...(options.model_parameters || {}),
+          smooth_iterations: Number(taskOptions.smooth_iterations) || 2,
+          target_face_count: faceTarget,
+        };
         const ok = window.confirm(
           'Instant Meshes rebuilds topology and often leaves holes on AIGC characters (capes, fingers, wings). Textures are also lost.\n\n' +
             'Prefer “Mesh Decimate” to reduce triangles while keeping a complete model.\n\nContinue with Instant Meshes anyway?',
@@ -926,6 +931,14 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
       ) {
         return;
       }
+    }
+    if (newTaskType === 'mesh-uv-unwrapping' && newTaskModel === 'autouv_uv_unwrapping') {
+      options.output_format = 'glb';
+      options.model_parameters = {
+        ...(options.model_parameters || {}),
+        max_cone_deg: Number(taskOptions.max_cone_deg) || 50,
+        refine_target_faces: Number(taskOptions.refine_target_faces) || 80,
+      };
     }
     if (newTaskType === 'mesh-editing-text' || newTaskType === 'mesh-editing-image') {
       options.source_prompt = taskOptions.source_prompt?.trim() || newTaskPrompt.trim();
@@ -1513,10 +1526,8 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
   const handleOpenSpaceTimeImmersive = (event) => {
     event?.stopPropagation?.();
     try {
-      const result = openSpaceTimeImmersive();
-      alert(
-        `Space-Time XR URL copied for Galaxy XR (Chrome + face relay).\n\nPaste on headset or open:\n${result.url}`,
-      );
+      // Own window (Pico Web App spatial container / desktop tab) — not same-shell navigate.
+      openSpaceTimeImmersive();
     } catch (err) {
       console.error('[SpatialFabric] Space-Time XR failed', err);
       alert(err?.message || String(err));
@@ -2846,6 +2857,26 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                     className="input w-full"
                     style={{ padding: '0.375rem', fontSize: '0.65rem' }}
                   />
+                  {newTaskModel === 'instant_meshes_retopology' ? (
+                    <label style={{ fontSize: '0.65rem', display: 'block', marginTop: '0.35rem', color: '#ccc' }}>
+                      Smooth iterations
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        step={1}
+                        value={taskOptions.smooth_iterations ?? 2}
+                        onChange={(e) =>
+                          setTaskOptions((prev) => ({
+                            ...prev,
+                            smooth_iterations: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="input w-full"
+                        style={{ padding: '0.375rem', fontSize: '0.65rem', marginTop: '0.25rem' }}
+                      />
+                    </label>
+                  ) : null}
                   <p style={{ fontSize: '0.55rem', color: '#888', margin: '0.25rem 0 0' }}>
                     {isQuadRemeshModel(newTaskModel) ? (
                       <>
@@ -2860,6 +2891,50 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                         {PIPELINE_MESH_DECIMATION_TARGET.toLocaleString()} triangles.
                       </>
                     )}
+                  </p>
+                </div>
+              )}
+
+              {newTaskType === 'mesh-uv-unwrapping' && newTaskModel === 'autouv_uv_unwrapping' && (
+                <div className="mb-1.5">
+                  <label style={{ fontSize: '0.65rem', display: 'block', marginBottom: '0.25rem', color: '#ccc' }}>
+                    Curvature cap (degrees)
+                  </label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={89}
+                    step={1}
+                    value={taskOptions.max_cone_deg ?? 50}
+                    onChange={(e) =>
+                      setTaskOptions((prev) => ({
+                        ...prev,
+                        max_cone_deg: Number(e.target.value) || 50,
+                      }))
+                    }
+                    className="input w-full"
+                    style={{ padding: '0.375rem', fontSize: '0.65rem' }}
+                  />
+                  <label style={{ fontSize: '0.65rem', display: 'block', margin: '0.35rem 0 0.25rem', color: '#ccc' }}>
+                    Island size (faces)
+                  </label>
+                  <input
+                    type="number"
+                    min={8}
+                    max={2000}
+                    step={1}
+                    value={taskOptions.refine_target_faces ?? 80}
+                    onChange={(e) =>
+                      setTaskOptions((prev) => ({
+                        ...prev,
+                        refine_target_faces: Number(e.target.value) || 80,
+                      }))
+                    }
+                    className="input w-full"
+                    style={{ padding: '0.375rem', fontSize: '0.65rem' }}
+                  />
+                  <p style={{ fontSize: '0.55rem', color: '#888', margin: '0.25rem 0 0' }}>
+                    AutoUV keeps fewer, larger islands. A higher curvature cap merges more of the surface into each island.
                   </p>
                 </div>
               )}

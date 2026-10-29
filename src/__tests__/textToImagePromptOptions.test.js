@@ -4,15 +4,19 @@ import {
   buildTextToImageNegativePrompt,
   buildTextToImagePrompt,
   buildHeadlessBodySubjectPrompt,
+  composeGarbedBodyPreviewPrompt,
   normalizeTextToImagePromptOptions,
   previewTextToImagePrompt,
   commitBodyWeightInput,
+  heightInchesFieldText,
+  cmToFeetInches,
   STUDIO_CREATURE_MESH_READY_TEXT_TO_IMAGE_OPTIONS,
   STUDIO_HEADLESS_BODY_TEXT_TO_IMAGE_OPTIONS,
   STUDIO_GARMENT_TEXT_TO_IMAGE_OPTIONS,
   studioGarmentTextToImageOptionsForSlot,
   STUDIO_ORTHOGRAPHIC_VIEW_IDS,
   HEADLESS_BODY_NEGATIVE_PROMPT,
+  clothedPreviewGarmentIsolationPrompt,
 } from '../library/textToImagePromptOptions.js';
 
 describe('textToImagePromptOptions', () => {
@@ -90,18 +94,20 @@ describe('textToImagePromptOptions', () => {
     expect(prompt).not.toContain('T-pose');
   });
 
-  it('headless body prompt forces bare mannequin not outfit on body stage', () => {
+  it('headless body prompt uses skin-tight underwear not street clothes or full nude', () => {
     const prompt = buildTextToImagePrompt(
       'brown tracksuit character',
       STUDIO_HEADLESS_BODY_TEXT_TO_IMAGE_OPTIONS,
     );
-    expect(prompt).toContain('bare neck-open humanoid mannequin');
-    expect(prompt).toContain('NO clothing');
-    expect(prompt).toContain('Appearance slots');
+    expect(prompt).toContain('neck-open humanoid mannequin');
+    expect(prompt).toContain('skin-tight briefs');
+    expect(prompt).toContain('Appearance-slot');
     expect(prompt).toContain('neck-down');
     expect(prompt).toContain('open neck');
     expect(prompt).toContain('arms extended horizontally');
-    expect(prompt).toContain('palms facing straight down');
+    // 2026-10-24 (pt190u): hand wording matches the clothed preview, no palms-down.
+    expect(prompt).not.toContain('palms facing straight down');
+    expect(prompt).not.toContain('NO clothing NO fabric');
     expect(prompt).not.toContain('head to toe visible');
   });
 
@@ -112,6 +118,7 @@ describe('textToImagePromptOptions', () => {
     });
     expect(prompt).toContain('adult male neck-open humanoid mannequin');
     expect(prompt).toContain('adult male mannequin body');
+    expect(prompt).toContain('boxer briefs');
     expect(prompt).toContain('NOT female');
     expect(prompt).not.toContain('neutral grey or skin-toned mannequin');
     expect(prompt).not.toContain('female presentation');
@@ -124,15 +131,17 @@ describe('textToImagePromptOptions', () => {
     });
     expect(prompt).toContain('adult female neck-open humanoid mannequin');
     expect(prompt).toContain('adult female mannequin body');
+    expect(prompt).toContain('tube bra');
+    expect(prompt).toContain("women's briefs");
     expect(prompt).toContain('NOT male');
   });
 
-  it('buildHeadlessBodySubjectPrompt separates character concept from garments', () => {
+  it('buildHeadlessBodySubjectPrompt separates character concept from outerwear', () => {
     const wrapped = buildHeadlessBodySubjectPrompt('cyberpunk runner in a tracksuit', 'male');
     expect(wrapped).toContain('adult male neck-open');
     expect(wrapped).toContain('cyberpunk runner');
-    expect(wrapped).toContain('NO clothing');
-    expect(wrapped).toContain('Appearance slots');
+    expect(wrapped).toContain('boxer briefs');
+    expect(wrapped).toContain('Appearance-slot');
   });
 
   it('headless body prompt forces neck-open / no-head phrases', () => {
@@ -151,12 +160,50 @@ describe('textToImagePromptOptions', () => {
     expect(prompt).not.toContain('head to toe visible');
   });
 
+  it('headless body uses the clothed preview hand and leg spread wording', () => {
+    const prompt = buildTextToImagePrompt(
+      'casual streetwear body',
+      STUDIO_HEADLESS_BODY_TEXT_TO_IMAGE_OPTIONS,
+    );
+    const previewHands =
+      'each finger separately visible, a clear gap between every finger so no two fingers touch or overlap, ' +
+      'fingers gently curved in a natural rest, thumb held out away from the index finger';
+    expect(prompt).toContain(previewHands);
+    expect(composeGarbedBodyPreviewPrompt('casual streetwear body').prompt).toContain(previewHands);
+    expect(prompt).not.toMatch(/palms down|palms facing straight down/i);
+    expect(prompt).not.toContain('hands far from the torso, palms down');
+    expect(prompt).toContain('fingernail on the thumb and on every finger');
+    // Moderate stance like the clothed preview (not the old too-wide straddle).
+    const stance =
+      'legs straight with the feet about shoulder-width apart, ' +
+      'a clear gap between the left and right legs from the thighs down to the ankles';
+    expect(prompt).toContain(stance);
+    expect(prompt).toContain('NOT feet together');
+    expect(prompt).not.toContain('only slightly apart');
+    expect(prompt).not.toMatch(/hip-width|air gap|legs must not touch/i);
+    expect(prompt).not.toContain('shin guards and ankle pads stay separate');
+    expect(prompt).not.toContain('1.25 to 1.5');
+    const thick = buildTextToImagePrompt('casual streetwear body', {
+      ...STUDIO_HEADLESS_BODY_TEXT_TO_IMAGE_OPTIONS,
+      body_composition: 'fat',
+    });
+    expect(thick).toContain(stance);
+    expect(thick).not.toMatch(/hip-width|air gap/i);
+    expect(thick).not.toContain('1.5 to 2');
+    const negative = buildTextToImageNegativePrompt(STUDIO_HEADLESS_BODY_TEXT_TO_IMAGE_OPTIONS);
+    expect(negative).toContain('fused fingers');
+    expect(negative).toContain('missing fingernails');
+    expect(negative).not.toMatch(/knees touching|legs touching|merged legs|feet together|wide straddle/);
+  });
+
   it('headless body negative prompt bans head and crossed arms for Krea', () => {
     const negative = buildTextToImageNegativePrompt(STUDIO_HEADLESS_BODY_TEXT_TO_IMAGE_OPTIONS);
     expect(negative).toBe(HEADLESS_BODY_NEGATIVE_PROMPT);
     expect(negative).toContain('head');
     expect(negative).toContain('crossed arms');
     expect(buildTextToImageNegativePrompt({ headless_body: false })).toBe('');
+    // clothing pieces get the clothing-only negative
+    expect(buildTextToImageNegativePrompt({ isolated_garment: true })).toContain('mannequin');
   });
 
   it('garment prompt is isolated clothing without full body', () => {
@@ -170,52 +217,74 @@ describe('textToImagePromptOptions', () => {
     expect(prompt).not.toContain('head to toe');
   });
 
-  it('worn T-pose garment options force mannequin T-pose for limb slots', () => {
+  it('worn T-pose clothing options ask for clothing-only ghost mannequin shots', () => {
     const opts = studioGarmentTextToImageOptionsForSlot('Chest');
     expect(opts.worn_tpose_garment).toBe(true);
     expect(opts.t_pose).toBe(true);
     const prompt = buildTextToImagePrompt('quilted vest', opts);
-    expect(prompt).toContain('T-pose mannequin');
-    expect(prompt).toContain('arms extended horizontally');
-    expect(prompt).toContain('wider than shoulder-width');
+    expect(prompt).toContain('clothing-only ghost mannequin');
+    expect(prompt).toContain('invisible body');
+    expect(prompt).toContain('T-pose');
+    expect(prompt).toContain('sleeves extended straight out horizontally');
+    expect(prompt).toMatch(/NO visible body, NO skin/);
+    expect(prompt).not.toMatch(/worn on a featureless|wider than shoulder-width|straddle/);
     expect(prompt).not.toContain('isolated garment');
+    const neg = buildTextToImageNegativePrompt(opts);
+    expect(neg).toContain('mannequin');
+    expect(neg).toContain('bare skin');
+    expect(neg).toContain('head');
+    expect(neg).toContain('bare feet');
+
+    // physique only sizes the clothing; no body is drawn
+    const muscular = buildTextToImagePrompt(
+      'quilted vest',
+      studioGarmentTextToImageOptionsForSlot('Chest', {
+        body_composition: 'muscular',
+        character_gender: 'male',
+      }),
+    );
+    expect(muscular).toContain('clothing sized and cut to fit a muscular body');
+    expect(muscular).toContain('menswear cut');
+    expect(muscular).not.toMatch(/mannequin proportions|defined physique/);
 
     const legsOpts = studioGarmentTextToImageOptionsForSlot('Legs');
     const legsPrompt = buildTextToImagePrompt('tactical pants', legsOpts);
-    expect(legsPrompt).toContain('wide open stance');
-    expect(legsPrompt).toContain('air gap between the thighs');
-    expect(legsPrompt).toContain('must not touch');
-    expect(legsPrompt).toMatch(/bare (mannequin )?feet|NO shoes/i);
-    expect(legsPrompt).not.toMatch(
-      /shoes or boots|each boot|footwear stance|footwear plates|boots or greaves/i,
-    );
+    expect(legsPrompt).toContain('legwear only');
+    expect(legsPrompt).toContain('only slightly apart');
+    expect(legsPrompt).toMatch(/NO shoes/);
+    expect(legsPrompt).not.toMatch(/wide open stance|1\.25 to 1\.5|straddle|bare (mannequin )?feet planted/i);
+    expect(buildTextToImageNegativePrompt(legsOpts)).toContain('boots');
+
+    const bodyPrompt = buildTextToImagePrompt('jumpsuit', studioGarmentTextToImageOptionsForSlot('Body'));
+    expect(bodyPrompt).toMatch(/NO shoes/);
+    expect(bodyPrompt).toContain('full-body clothing only');
 
     const handsOpts = studioGarmentTextToImageOptionsForSlot('Hands');
     const handsPrompt = buildTextToImagePrompt('leather gloves', handsOpts);
-    expect(handsPrompt).toContain('fingers clearly separated');
-    expect(handsPrompt).toContain('thumb index and middle');
-    expect(handsPrompt).toMatch(/palms facing (straight )?down|palms down/i);
-    expect(handsPrompt).toMatch(/thumbs pointing forward/i);
+    expect(handsPrompt).toContain('each finger separately visible');
+    expect(handsPrompt).toContain('thumb held out away from the index finger');
+    expect(handsPrompt).toMatch(/relaxed open hands/i);
+    expect(handsPrompt).toMatch(/NOT an edge-on hand/i);
     expect(handsPrompt).not.toMatch(/open palm/i);
+    const handsNeg = buildTextToImageNegativePrompt(handsOpts);
+    expect(handsNeg).toContain('bare hands');
+    expect(handsNeg).not.toMatch(/, fingers/);
 
-    const mittenOpts = studioGarmentTextToImageOptionsForSlot('Hands');
-    const mittenPrompt = buildTextToImagePrompt('knit mittens', mittenOpts);
-    expect(mittenPrompt).toMatch(/palms facing (straight )?down|palms down/i);
-    expect(mittenPrompt).toMatch(/thumbs pointing forward/i);
+    const mittenPrompt = buildTextToImagePrompt('knit mittens', handsOpts);
+    expect(mittenPrompt).toMatch(/relaxed open hands/i);
+    expect(mittenPrompt).toMatch(/each finger separately visible/i);
 
     const shoesOpts = studioGarmentTextToImageOptionsForSlot('Shoes');
     const shoesPrompt = buildTextToImagePrompt('armored boots', shoesOpts);
-    expect(shoesPrompt).toContain('1.25 to 1.5');
-    expect(shoesPrompt).toContain('must not touch');
-    expect(shoesPrompt).toContain('skin-weight');
+    expect(shoesPrompt).toContain('a pair of footwear only');
+    expect(shoesPrompt).toMatch(/NO legs, NO feet/);
     expect(shoesPrompt.toLowerCase()).toMatch(/\b(boots?|shoes?|footwear)\b/);
+    expect(shoesPrompt).not.toMatch(/1\.25 to 1\.5|straddle/);
 
-    const fatShoes = buildTextToImagePrompt(
-      'armored boots',
-      studioGarmentTextToImageOptionsForSlot('Shoes', { body_composition: 'fat' }),
-    );
-    expect(fatShoes).toContain('1.5 to 2');
-    expect(fatShoes).toContain('heavyset');
+    const headNeg = buildTextToImageNegativePrompt(studioGarmentTextToImageOptionsForSlot('Head'));
+    expect(headNeg).toContain('face');
+    const hairNeg = buildTextToImageNegativePrompt(studioGarmentTextToImageOptionsForSlot('Hair'));
+    expect(hairNeg).not.toMatch(/, hair\b/);
 
     const headOpts = studioGarmentTextToImageOptionsForSlot('Head');
     expect(headOpts.isolated_garment).toBe(true);
@@ -266,6 +335,57 @@ describe('textToImagePromptOptions', () => {
     });
     expect(cleared.character_ethnicity).toBe('');
     expect(cleared.character_gender).toBe('');
+  });
+
+  it('headless African body colors the skin and keeps spread fingers with nails', () => {
+    const prompt = buildTextToImagePrompt('casual streetwear body', {
+      ...STUDIO_HEADLESS_BODY_TEXT_TO_IMAGE_OPTIONS,
+      character_ethnicity: 'black',
+      character_gender: 'male',
+    });
+    expect(prompt).toContain('dark brown African human skin');
+    expect(prompt).not.toContain('African facial features');
+    expect(prompt).toContain('skin-tight male boxer briefs');
+    expect(prompt).toContain('fingernail on the thumb and on every finger');
+  });
+
+  it('clothed preview uses the ICT head, the complexion swatch, spread fingers, and nails', () => {
+    const fair = composeGarbedBodyPreviewPrompt('runner', {
+      character_ethnicity: 'black',
+      character_gender: 'male',
+      skin_tone_phrase: 'warm fair skin tone approximately #f3d2c3',
+      skin_tone_hex: '#f3d2c3',
+    });
+    expect(fair.prompt).toContain('ICT humanoid template head');
+    expect(fair.prompt).toContain('not a unique photoreal portrait');
+    expect(fair.prompt).toContain('#f3d2c3');
+    expect(fair.prompt).toContain('complexion swatch');
+    expect(fair.prompt).not.toContain('dark brown African human skin');
+    expect(fair.prompt).not.toContain('African facial features');
+    expect(fair.prompt).toContain('each finger separately visible');
+    expect(fair.prompt).toContain('fingernail on the thumb and on every finger');
+
+    const deep = composeGarbedBodyPreviewPrompt('runner', {
+      character_ethnicity: 'white',
+      skin_tone_phrase: 'warm very deep skin tone approximately #5c3317',
+      skin_tone_hex: '#5c3317',
+    });
+    expect(deep.prompt).toContain('#5c3317');
+    expect(deep.prompt).not.toContain('light European human skin');
+  });
+
+  it('headless body complexion follows the swatch instead of the ethnicity fallback', () => {
+    const prompt = buildTextToImagePrompt('casual streetwear body', {
+      ...STUDIO_HEADLESS_BODY_TEXT_TO_IMAGE_OPTIONS,
+      character_ethnicity: 'black',
+      character_gender: 'female',
+      skin_tone_phrase: 'cool light skin tone approximately #e6c2a6',
+      skin_tone_hex: '#e6c2a6',
+    });
+    expect(prompt).toContain('#e6c2a6');
+    expect(prompt).toContain('complexion swatch');
+    expect(prompt).toContain('chest, stomach, arms, hands, and legs');
+    expect(prompt).not.toContain('dark brown African human skin');
   });
 
   it('normalizes head_track on the humanoid wrap options', () => {
@@ -324,6 +444,14 @@ describe('textToImagePromptOptions', () => {
     expect(views[1].prompt).toContain('back view');
   });
 
+  it('leaves the inches field blank when the height has zero inches', () => {
+    expect(cmToFeetInches(182.88).inches).toBe(0);
+    expect(heightInchesFieldText(0)).toBe('');
+    expect(heightInchesFieldText('0')).toBe('');
+    expect(heightInchesFieldText('')).toBe('');
+    expect(heightInchesFieldText(11)).toBe('11');
+  });
+
   it('commitBodyWeightInput keeps incomplete lb drafts without wiping', () => {
     expect(commitBodyWeightInput('1', 'lb')).toEqual({ kg: null, committed: false });
     expect(commitBodyWeightInput('15', 'lb')).toEqual({ kg: null, committed: false });
@@ -376,5 +504,60 @@ describe('textToImagePromptOptions', () => {
     expect(creature.body_composition).toBe('');
     expect(creature.body_height_cm).toBeNull();
     expect(creature.body_weight_kg).toBeNull();
+  });
+
+  it('asks Mage to keep only the clothing that belongs on that slot', () => {
+    const siblings = [
+      'chrome electric cyan circuit-print coat',
+      'chrome acid green wear chrome shin guards',
+      'chrome electric cyan utility belt',
+    ];
+    const coat = clothedPreviewGarmentIsolationPrompt(
+      'chrome electric cyan circuit-print coat',
+      'Chest',
+      '',
+      siblings,
+    );
+    expect(coat).toContain('only one clothing piece');
+    expect(coat).toContain('stretched straight out to the wrists');
+    expect(coat).toContain('The inside of the coat is empty');
+    expect(coat).toContain('Erase the shin guards, the belt, and the person');
+    expect(coat).toContain('upper-arm bones only');
+    expect(coat).not.toContain('Do not redraw the rest of the figure');
+    const belt = clothedPreviewGarmentIsolationPrompt('utility belt', 'Waist');
+    expect(belt).toContain('only as tall as a belt');
+    expect(belt).toContain('no wider than the hips');
+    expect(belt).not.toContain('Keep the belt or waist piece');
+    const neck = clothedPreviewGarmentIsolationPrompt('collar necklace', 'Neck');
+    expect(neck).toContain('only as tall as the neck bone');
+    expect(neck).toContain('empty in the middle');
+    const legs = clothedPreviewGarmentIsolationPrompt(
+      'chrome acid green wear chrome shin guards',
+      'Legs',
+      '',
+      siblings,
+    );
+    expect(legs).toContain('just below the knee');
+    expect(legs).toContain('just above the ankle');
+    expect(legs).toContain('Erase the pants');
+    expect(legs).not.toContain('acid-green pants');
+    expect(legs).not.toMatch(/\bwear\b/);
+    const gloves = clothedPreviewGarmentIsolationPrompt('techno gloves', 'Hands');
+    expect(gloves).toContain('Each hand stays relaxed and open');
+    expect(gloves).toContain('Each finger stays separately visible');
+    const cut = clothedPreviewGarmentIsolationPrompt(
+      'chrome acid green wear chrome shin guards',
+      'Legs',
+      '',
+      siblings,
+      { slotView: true },
+    );
+    expect(cut).toContain('Erase any fabric along the top edge');
+    expect(cut).toContain('Keep those pixels');
+    const beltCut = clothedPreviewGarmentIsolationPrompt('utility belt', 'Waist', '', [], { slotView: true });
+    expect(beltCut).toContain('not part of the belt');
+    expect(cut).toContain('Do not draw clothing that is not already in this cut');
+    expect(cut).not.toContain('high-top sneakers');
+    expect(cut).not.toContain('Edit this photo so it shows only one clothing piece');
   });
 });

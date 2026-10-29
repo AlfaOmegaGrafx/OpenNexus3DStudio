@@ -17,6 +17,8 @@ export { XR_HAND_TRACKING_FEATURE };
 
 /** Opacity for controller meshes while hands are the primary input (seated / hand tracking). */
 export const XR_CONTROLLER_IDLE_OPACITY = 0.5;
+/** Controllers yield while hand tracking has precedence. */
+export const XR_CONTROLLER_HANDS_OPACITY = 0.12;
 
 /** Target-ray line length (m) from controller aim pose. */
 export const XR_CONTROLLER_RAY_LENGTH_M = 4;
@@ -307,7 +309,7 @@ export class SceneManagerXrControllerVisuals {
         this._grips[i].visible = true;
         setObjectOpacity(
           this._grips[i],
-          somePreferHand ? XR_CONTROLLER_IDLE_OPACITY : 1,
+          somePreferHand ? XR_CONTROLLER_HANDS_OPACITY : 1,
           somePreferHand,
         );
       }
@@ -315,7 +317,7 @@ export class SceneManagerXrControllerVisuals {
         this._controllers[i].visible = true;
         setObjectOpacity(
           this._controllers[i],
-          somePreferHand ? XR_CONTROLLER_IDLE_OPACITY : 1,
+          somePreferHand ? XR_CONTROLLER_HANDS_OPACITY : 1,
           somePreferHand,
         );
         const ray = this._controllers[i].userData.opennexusTargetRay;

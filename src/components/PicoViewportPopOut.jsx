@@ -17,6 +17,13 @@ import {
   PICO_POP_OUT_FORWARD_PX,
   PICO_POP_OUT_YAW_DEGREES,
 } from '../library/picoViewportPopOut.js'
+import {
+  PICO_SHARED_SPACE_CLEAR_EVENT,
+  PICO_SHARED_SPACE_MODEL_EVENT,
+  PICO_SHARED_SPACE_ORBIT_EVENT,
+  isPicoSharedSpaceFetchUrl,
+  rectFromElement,
+} from '../library/picoSharedSpaceBus.js'
 
 function readViewportLightUi() {
   const light = document.querySelector('.light-intensity-controls input.control-slider')
@@ -43,6 +50,34 @@ async function bakePicoSpatialModel(body, filename, lightUi) {
   return data.url
 }
 
+/** Catch native Model render crashes so Formal lab pages stay usable. */
+class PicoSharedSpaceModelBoundary extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = { failed: false }
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  componentDidCatch(error) {
+    console.warn('[pico-webapp] shared-space Model crashed (lab page kept)', error?.message || error)
+    this.props.onFail?.()
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.failed) {
+      this.setState({ failed: false })
+    }
+  }
+
+  render() {
+    if (this.state.failed) return null
+    return this.props.children
+  }
+}
+
 /**
  * Pico Web App only. A loaded GLB/VRM is also placed as a native 3D model
  * in front of the flat window. Desktop browsers render nothing.
@@ -58,6 +93,17 @@ export default function PicoViewportPopOut() {
   const lastDetail = useRef(null)
   const placeGen = useRef(0)
   const placeRef = useRef(null)
+  const anchorRef = useRef({ selector: '.main-viewport', rect: null })
+
+  const resolveAnchorRect = () => {
+    const stored = anchorRef.current?.rect
+    if (stored && stored.width > 40 && stored.height > 40) return stored
+    const selector = anchorRef.current?.selector || '.main-viewport'
+    const el =
+      (typeof document !== 'undefined' && selector && document.querySelector(selector)) ||
+      (typeof document !== 'undefined' && document.querySelector('.main-viewport'))
+    return rectFromElement(el)
+  }
 
   const applyViewer = (view) => {
     if (!view) return
@@ -83,7 +129,17 @@ export default function PicoViewportPopOut() {
       if (!isPicoWebAppRuntime(detectPicoWebRuntime())) return
       // Kimodo / text-to-motion is a clip on the existing mesh — keep the shared avatar.
       if (detail?.motion) return
-      if (detail) lastDetail.current = detail
+      if (detail) {
+        lastDetail.current = detail
+        if (detail.anchorRect) {
+          anchorRef.current = {
+            selector: detail.anchor || anchorRef.current.selector,
+            rect: detail.anchorRect,
+          }
+        } else if (detail.anchor) {
+          anchorRef.current = { selector: detail.anchor, rect: null }
+        }
+      }
       const source = detail || lastDetail.current
       if (!source) return
 
@@ -124,31 +180,60 @@ export default function PicoViewportPopOut() {
       }
 
       const file = source?.file
-      if (!file || !isPicoSpatialModelName(file.name)) return
-      console.info('[pico-webapp] viewport pop-out start', { file: file.name, lightUi: light })
-      try {
-        const baked = await bakePicoSpatialModel(file, file.name, light)
-        if (cancelled || gen !== placeGen.current) return
-        console.info('[pico-webapp] viewport pop-out', { src: baked, file: file.name, lightUi: light })
-        setModelUrl(baked)
-      } catch (error) {
-        console.warn('[pico-webapp] viewport pop-out cache failed', error?.message || error)
+      if (file && isPicoSpatialModelName(file.name)) {
+        console.info('[pico-webapp] viewport pop-out start', { file: file.name, lightUi: light })
+        try {
+          const baked = await bakePicoSpatialModel(file, file.name, light)
+          if (cancelled || gen !== placeGen.current) return
+          console.info('[pico-webapp] viewport pop-out', { src: baked, file: file.name, lightUi: light })
+          setModelUrl(baked)
+        } catch (error) {
+          console.warn('[pico-webapp] viewport pop-out cache failed', error?.message || error)
+        }
+        return
+      }
+
+      // Space-Time / Companion / Studio card URLs (blob: or job download) — bake when fetchable.
+      const rawUrl = String(source?.url || '').trim()
+      if (rawUrl && isPicoSharedSpaceFetchUrl(rawUrl)) {
+        try {
+          const meshRes = await fetch(rawUrl)
+          if (!meshRes.ok) throw new Error(`url fetch ${meshRes.status}`)
+          const leaf = rawUrl.split('?')[0].split('/').pop() || 'model.glb'
+          const nameGuess = isPicoSpatialModelName(leaf) ? leaf : `${leaf || 'model'}.glb`
+          const baked = await bakePicoSpatialModel(await meshRes.blob(), nameGuess, light)
+          if (cancelled || gen !== placeGen.current) return
+          console.info('[pico-webapp] viewport pop-out', { src: baked, baked: true, from: 'url', lightUi: light })
+          setModelUrl(baked)
+        } catch (error) {
+          if (cancelled || gen !== placeGen.current) return
+          console.warn('[pico-webapp] viewport pop-out url bake failed', error?.message || error)
+        }
       }
     }
     const onSource = (event) => {
       void place(event?.detail)
     }
     const onComplete = (event) => {
+      // Main OpenNexus viewport only — Clothing Studio cards must opt in via pointer.
       void place(event?.detail)
     }
-    window.addEventListener('opennexus-viewport-model-source', onSource)
+    const onClear = () => {
+      if (cancelled) return
+      lastDetail.current = null
+      setModelUrl(null)
+      setBox(null)
+    }
+    window.addEventListener(PICO_SHARED_SPACE_MODEL_EVENT, onSource)
     window.addEventListener('viewportLoadComplete', onComplete)
+    window.addEventListener(PICO_SHARED_SPACE_CLEAR_EVENT, onClear)
     placeRef.current = place
     return () => {
       cancelled = true
       placeRef.current = null
-      window.removeEventListener('opennexus-viewport-model-source', onSource)
+      window.removeEventListener(PICO_SHARED_SPACE_MODEL_EVENT, onSource)
       window.removeEventListener('viewportLoadComplete', onComplete)
+      window.removeEventListener(PICO_SHARED_SPACE_CLEAR_EVENT, onClear)
     }
   }, [])
 
@@ -159,8 +244,8 @@ export default function PicoViewportPopOut() {
       latestView.current = view
       applyViewer(view)
     }
-    window.addEventListener('opennexus-viewport-orbit', onOrbit)
-    return () => window.removeEventListener('opennexus-viewport-orbit', onOrbit)
+    window.addEventListener(PICO_SHARED_SPACE_ORBIT_EVENT, onOrbit)
+    return () => window.removeEventListener(PICO_SHARED_SPACE_ORBIT_EVENT, onOrbit)
   }, [])
 
   useEffect(() => {
@@ -188,8 +273,7 @@ export default function PicoViewportPopOut() {
   useEffect(() => {
     if (!modelUrl) return undefined
     const measure = () => {
-      const viewport = document.querySelector('.main-viewport')
-      const rect = viewport?.getBoundingClientRect()
+      const rect = resolveAnchorRect()
       setBox(picoPopOutFloorBox(rect || null, window.innerWidth, window.innerHeight))
     }
     measure()
@@ -214,28 +298,38 @@ export default function PicoViewportPopOut() {
   }
 
   return (
-    <Model
-      ref={modelRef}
-      enable-xr
-      src={modelUrl}
-      autoPlay
-      loop
-      onLoad={onModelLoad}
-      onError={() => {
-        console.warn('[pico-webapp] viewport pop-out failed', { src: modelUrl })
+    <PicoSharedSpaceModelBoundary
+      resetKey={modelUrl}
+      onFail={() => {
+        setModelUrl(null)
+        setBox(null)
       }}
-      style={{
-        position: 'fixed',
-        left: `${box.left}px`,
-        top: `${box.top}px`,
-        width: `${box.width}px`,
-        height: `${box.height}px`,
-        zIndex: 4,
-        pointerEvents: 'none',
-        transform: `translateZ(${PICO_POP_OUT_FORWARD_PX}px)`,
-        filter: `brightness(${PICO_POP_OUT_BRIGHTNESS})`,
-        background: 'transparent',
-      }}
-    />
+    >
+      <Model
+        ref={modelRef}
+        enable-xr
+        src={modelUrl}
+        autoPlay
+        loop
+        onLoad={onModelLoad}
+        onError={() => {
+          console.warn('[pico-webapp] viewport pop-out failed', { src: modelUrl })
+          setModelUrl(null)
+          setBox(null)
+        }}
+        style={{
+          position: 'fixed',
+          left: `${box.left}px`,
+          top: `${box.top}px`,
+          width: `${box.width}px`,
+          height: `${box.height}px`,
+          zIndex: 4,
+          pointerEvents: 'none',
+          transform: `translateZ(${PICO_POP_OUT_FORWARD_PX}px)`,
+          filter: `brightness(${PICO_POP_OUT_BRIGHTNESS})`,
+          background: 'transparent',
+        }}
+      />
+    </PicoSharedSpaceModelBoundary>
   )
 }

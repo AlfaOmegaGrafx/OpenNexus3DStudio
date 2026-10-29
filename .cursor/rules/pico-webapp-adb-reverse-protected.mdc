@@ -19,6 +19,7 @@ Unlock only if the user says **`Unlock pico-webapp-adb-reverse`** in this turn.
 | Prerequisite | `adb reverse tcp:3000 tcp:3000` (and `tcp:8453` for MSF) |
 | Code | `preferredPicoInstallOrigin()` in `src/library/picoWebAppRuntime.js` |
 | Ensure | `bash scripts/ensure-pico-webapp-reverse.sh` |
+| Keepalive | `bash scripts/install-pico-webapp-reverse-keepalive.sh` (Surface task, 20s poll) |
 | Verify | `bash scripts/verify-pico-webapp-runtime.sh` |
 
 ## Do not
@@ -29,6 +30,7 @@ Unlock only if the user says **`Unlock pico-webapp-adb-reverse`** in this turn.
 - Treat SpaceTime Host APK and Pico Web App as the same product
 - Invent alternate ports for the Web App Install origin without Unlock + user OK
 - Prefer a local PATH `adb` on DGX over `~/bin/adb` (Surface USB shim)
+- Uninstall Surface reverse keepalive tasks without Unlock + user OK
 
 ## Related
 

@@ -1,5 +1,9 @@
 /**
  * Infer WebXR-style face weights from MediaPipe landmarks (0–1 space, before Kalidokit mutates them).
+ *
+ * Smile vs open-mouth: MediaPipe mouth width / Kalidokit mouth.y rise on a closed smile and used to
+ * dump into jaw_drop / lip_stretcher → VRM aa/ee/oh (looks like a wide-open mouth). We gate jaw and
+ * stretch against lip-corner smile, and set lip pressor/seal so the shared XR closed-smile path works.
  */
 
 function clamp01(v) {
@@ -25,6 +29,35 @@ const BROW_RIGHT = [265, 464, 293, 334, 296, 449, 450, 451];
 let webcamNeutral = null;
 let webcamNeutralFrames = 0;
 const NEUTRAL_CAPTURE_FRAMES = 24;
+
+/** Default tuning (desktop front webcam). */
+export const WEBCAM_FACE_TUNE_DESKTOP = Object.freeze({
+  smileGain: 1,
+  jawGain: 1,
+  /** Mouth 13–14 / eyeInner floor for jaw (raised further when smiling). */
+  jawOpenBaseMin: 0.2,
+  jawOpenMax: 0.55,
+  smileJawExtraMin: 0.14,
+  smileJawSuppress: 0.88,
+  clearlyOpenBase: 0.3,
+  lipStretcherNeutralWidth: 0.58,
+  lipStretcherSmileSuppress: 0.8,
+});
+
+/**
+ * Headset / downward cams: foreshortened face → weaker landmark deltas; boost smile, keep jaw gated.
+ */
+export const WEBCAM_FACE_TUNE_HEADSET = Object.freeze({
+  smileGain: 1.45,
+  jawGain: 1.15,
+  jawOpenBaseMin: 0.18,
+  jawOpenMax: 0.52,
+  smileJawExtraMin: 0.12,
+  smileJawSuppress: 0.9,
+  clearlyOpenBase: 0.28,
+  lipStretcherNeutralWidth: 0.56,
+  lipStretcherSmileSuppress: 0.82,
+});
 
 export function resetWebcamFaceNeutralBaseline() {
   webcamNeutral = null;
@@ -71,10 +104,11 @@ function browRaiseSide(lm, side) {
 }
 
 /** Smile = corners above lip center (image Y down). */
-function lipCornerPullSide(lm, cornerIdx, eyeInner) {
+function lipCornerPullSide(lm, cornerIdx, eyeInner, smileGain) {
   const centerY = (lm[13].y + lm[14].y) * 0.5;
   const d = (centerY - lm[cornerIdx].y) / Math.max(eyeInner, 1e-6);
-  return remap(d, 0.045, 0.14);
+  // Slightly earlier onset so headset foreshortening still registers a smile.
+  return clamp01(remap(d, 0.035, 0.13) * smileGain);
 }
 
 function lipCornerDepressSide(lm, cornerIdx, eyeInner) {
@@ -114,11 +148,17 @@ function applyWebcamNeutralDelta(record) {
 
 /**
  * @param {Array<{x:number,y:number,z?:number}>} faceLm — clone in 0–1 space (before Face.solve).
- * @param {object|null} faceRig — Kalidokit Face.solve() (eyes, pupil, mouth.y).
+ * @param {object|null} faceRig — Kalidokit Face.solve() (eyes, pupil); mouth.y is NOT used for jaw
+ *   (it conflates smile with open mouth on MediaPipe).
  * @param {{ width?: number, height?: number }} [imageSize]
+ * @param {Partial<typeof WEBCAM_FACE_TUNE_DESKTOP>} [tune]
  */
-export function inferMediaPipeFaceWeightRecord(faceLm, faceRig, imageSize = null) {
+export function inferMediaPipeFaceWeightRecord(faceLm, faceRig, imageSize = null, tune = null) {
   if (!faceLm?.length || faceLm.length < 468) return {};
+
+  const t = { ...WEBCAM_FACE_TUNE_DESKTOP, ...(tune || {}) };
+  const smileGain = t.smileGain ?? 1;
+  const jawGain = t.jawGain ?? 1;
 
   const lm = ensureNormalized01(faceLm, imageSize);
   const eyeInner = lmDist(lm, 133, 362) || 0.08;
@@ -133,15 +173,30 @@ export function inferMediaPipeFaceWeightRecord(faceLm, faceRig, imageSize = null
   const browL = browRaiseSide(lm, 'left');
   const browR = browRaiseSide(lm, 'right');
 
-  const pullL = lipCornerPullSide(lm, 61, eyeInner);
-  const pullR = lipCornerPullSide(lm, 291, eyeInner);
+  const pullL = lipCornerPullSide(lm, 61, eyeInner, smileGain);
+  const pullR = lipCornerPullSide(lm, 291, eyeInner, smileGain);
   const depL = lipCornerDepressSide(lm, 61, eyeInner);
   const depR = lipCornerDepressSide(lm, 291, eyeInner);
+  const smile = Math.max(pullL, pullR);
 
-  const jaw_drop = remap(mouthOpen, 0.09, 0.42);
-  const lip_stretcher = remap((mouthWidth - 0.52) * 2.5, 0, 1);
+  // Jaw requires clear vertical lip separation; smile raises the floor so a grin ≠ aa.
+  const jawOpenMin = t.jawOpenBaseMin + smile * t.smileJawExtraMin;
+  let jaw_drop = remap(mouthOpen, jawOpenMin, t.jawOpenMax) * jawGain;
+  const clearlyOpen = mouthOpen >= t.clearlyOpenBase + smile * 0.06;
+  if (!clearlyOpen && smile > 0.18) {
+    jaw_drop *= clamp01(1 - smile * t.smileJawSuppress);
+  }
+  jaw_drop = clamp01(jaw_drop);
 
-  const lips_toward = remap(faceRig?.mouth?.y ?? mouthOpen * 0.45, 0.15, 0.58);
+  // lips_toward: vertical open only — never Kalidokit mouth.y (smile bleed).
+  const lips_toward = clearlyOpen ? remap(mouthOpen, t.clearlyOpenBase, 0.58) * jawGain : 0;
+
+  // Width stretch for ee/ih: suppress when closed smile (corner pull owns happy).
+  let lip_stretcher = remap((mouthWidth - t.lipStretcherNeutralWidth) * 2.2, 0, 1);
+  if (smile > 0.22 && jaw_drop < 0.16) {
+    lip_stretcher *= clamp01(1 - smile * t.lipStretcherSmileSuppress);
+  }
+  lip_stretcher = clamp01(lip_stretcher);
 
   const cheek_raiser_left = clamp01(pullL * 0.72);
   const cheek_raiser_right = clamp01(pullR * 0.72);
@@ -174,12 +229,21 @@ export function inferMediaPipeFaceWeightRecord(faceLm, faceRig, imageSize = null
   const lookLeft = remap(-pupilX, 0.1, 0.4);
   const lookRight = remap(pupilX, 0.1, 0.4);
 
+  // Closed smile: feed lip pressor/seal so XR inferVRMMorphTargets closed-smile aa suppress trips.
+  const closedSmile = smile > 0.22 && jaw_drop < 0.14;
+  const lip_pressor = closedSmile
+    ? clamp01(smile * 0.58)
+    : clamp01(lips_toward * 0.35 * (1 - jaw_drop));
+  const lip_tightener = closedSmile
+    ? clamp01(smile * 0.42)
+    : clamp01(lips_toward * 0.25);
+
   const raw = {
     eyes_closed_left,
     eyes_closed_right,
     jaw_drop,
     jaw_thrust: jaw_drop * 0.3,
-    lips_toward,
+    lips_toward: clamp01(lips_toward),
     lip_stretcher_left: lip_stretcher,
     lip_stretcher_right: lip_stretcher,
     lip_corner_puller_left: pullL,
@@ -200,10 +264,10 @@ export function inferMediaPipeFaceWeightRecord(faceLm, faceRig, imageSize = null
     lid_tightener_right,
     nose_wrinkler_left: noseWrinkle,
     nose_wrinkler_right: noseWrinkle,
-    lip_pressor_left: clamp01(lips_toward * 0.35 * (1 - jaw_drop)),
-    lip_pressor_right: clamp01(lips_toward * 0.35 * (1 - jaw_drop)),
-    lip_tightener_left: clamp01(lips_toward * 0.25),
-    lip_tightener_right: clamp01(lips_toward * 0.25),
+    lip_pressor_left: lip_pressor,
+    lip_pressor_right: lip_pressor,
+    lip_tightener_left: lip_tightener,
+    lip_tightener_right: lip_tightener,
     dimpler_left: clamp01(brow_lowerer_left * 0.3),
     dimpler_right: clamp01(brow_lowerer_right * 0.3),
     eyes_look_up_left: lookUp,

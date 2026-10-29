@@ -7,6 +7,7 @@ import {
   readControllerTrigger,
   readLeftThumbstickAxes,
   readRightThumbstickAxes,
+  resolveXrWalkSprintMultiplier,
 } from './sceneManagerXrAxes.js';
 import {
   XR_LOCOMOTION_MODE_AVATAR,
@@ -27,8 +28,6 @@ import {
 export { XR_LOCOMOTION_MODE_AVATAR, XR_LOCOMOTION_MODE_VIEWPOINT };
 
 const MOVE_SPEED = 2.4;
-const SPRINT_TRIGGER_MIN = 0.35;
-const SPRINT_MULTIPLIER_MAX = 2.25;
 const SNAP_TURN_DEG = 30;
 
 const _forward = new THREE.Vector3();
@@ -105,14 +104,19 @@ export class SpacetimeXrLocomotion {
     /** @type {THREE.Vector3|null} */
     let moveHintXZ = null;
 
-    if (left) {
-      const moveAxes = readLeftThumbstickAxes(left);
+    if (left || options.handMove) {
+      const moveAxes = options.handMove || readLeftThumbstickAxes(left);
       const moveX = applyDeadzone(moveAxes.x);
       const moveY = applyDeadzone(moveAxes.y);
-      const sprintTrigger = Math.max(
-        readControllerTrigger(left),
-        readControllerTrigger(right),
-      );
+      // Host parity: right trigger 4×, else left trigger 2× (threshold 0.45).
+      // Right spread is 4× and right open palm is 2× while hands lead.
+      const sprintMult =
+        typeof options.sprintMultiplier === 'number'
+          ? options.sprintMultiplier
+          : resolveXrWalkSprintMultiplier(
+              readControllerTrigger(left),
+              readControllerTrigger(right),
+            );
 
       if (moveX !== 0 || moveY !== 0) {
         moveHintXZ = this._applyLeftStickMove(
@@ -127,7 +131,7 @@ export class SpacetimeXrLocomotion {
           thirdPersonFollowLead,
           syncAvatarToViewpoint,
           groundFollow,
-          sprintTrigger,
+          sprintMult,
         );
       }
     }
@@ -136,7 +140,9 @@ export class SpacetimeXrLocomotion {
     const turnAxis =
       options.skipRightTurn || disableSnapTurn
         ? 0
-        : applyDeadzone(Math.abs(rightStick.y) > Math.abs(rightStick.x) ? 0 : rightStick.x);
+        : typeof options.handTurn === 'number'
+          ? options.handTurn
+          : applyDeadzone(Math.abs(rightStick.y) > Math.abs(rightStick.x) ? 0 : rightStick.x);
 
     if (turnAxis !== 0) {
       const sign = Math.sign(turnAxis);
@@ -194,7 +200,7 @@ export class SpacetimeXrLocomotion {
     thirdPersonFollowLead,
     syncAvatarToViewpoint,
     groundFollow,
-    sprintTrigger = 0,
+    sprintMult = 1,
   ) {
     camera.getWorldDirection(_forward);
     _forward.y = 0;
@@ -214,11 +220,8 @@ export class SpacetimeXrLocomotion {
 
     const fwd = avatarControl ? -moveY : moveY;
     const strafe = avatarControl ? moveX : -moveX;
-    const sprint =
-      sprintTrigger >= SPRINT_TRIGGER_MIN
-        ? 1 + (SPRINT_MULTIPLIER_MAX - 1) * sprintTrigger
-        : 1;
-    const speed = MOVE_SPEED * sprint;
+    // Host parity multiplier already resolved (L=2× / R=4×).
+    const speed = MOVE_SPEED * (Number(sprintMult) > 0 ? Number(sprintMult) : 1);
     _move.addScaledVector(_forward, fwd * speed * deltaSeconds);
     _move.addScaledVector(_right, strafe * speed * deltaSeconds);
 

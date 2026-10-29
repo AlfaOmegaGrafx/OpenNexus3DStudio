@@ -1,0 +1,31 @@
+---
+description: HARD — a change or a lock stated from the in-app browser must already be true on the Chrome checkout
+alwaysApply: true
+---
+
+# In-app browser and Chrome stay the same (HARD)
+
+**User:** Anything done or stated from the in-app browser must be true for Chrome. Unlock only if the user says **`Unlock in-app-browser-chrome-sync-20261026`** in this turn.
+
+The in-app browser loads DGX Vite at `https://192.168.1.158:3000`. Chrome loads the Surface checkout `%USERPROFILE%\Documents\GitHub\OpenNexus3DStudio` through Surface Vite (`https://127.0.0.1:3000` and `https://192.168.1.32:3000`). Chrome also opens `https://192.168.1.158:3000`.
+
+A hot reload in the in-app tab is not done. Done means the Surface tree has the same files, and the sentence you tell the user is true there.
+
+## What must match
+
+- What the page shows: color, layout, and copy
+- What you state: a lock, an unlock phrase, a verify script, and a protected rule. Chrome reads the Surface working tree. Do not push to make the git commit match.
+
+Example: locking the header controls is not stated until Surface has `src/App.css` (thumb `#555`, track `#2a2a2a`, hover `#777`), `scripts/verify-header-controls-scroll.sh`, and `.cursor/rules/header-controls-scroll-20261026-protected.mdc`, and that rule is also in `%USERPROFILE%\.cursor\rules\`.
+
+## Before you say it
+
+1. Copy every file you changed or cited to that Surface checkout, including `scripts/` and `.cursor/rules/`.
+2. Copy a new alwaysApply rule to `%USERPROFILE%\.cursor\rules\` as well.
+3. Read the Surface file back and confirm the marker you are about to state (the unlock phrase, the color, the verify line).
+4. Do not open a new browser tab. If the open Chrome tab is still on the old page, hard-refresh that tab.
+
+## Do not
+
+- Call a lock, a color, or a fix done from the in-app tab alone
+- Leave the rule only on DGX

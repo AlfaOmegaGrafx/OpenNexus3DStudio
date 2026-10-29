@@ -17,12 +17,20 @@ import {
   resolveAvatarUploadUrl,
   resolvePeerAvatarFetchUrl,
   resolvePresenceConnectUrl,
+  presencePoseForPeer,
+  presenceAnimForPeer,
+  picoDisplayYaw,
+  PICO_HOST_PRESENCE_ID,
+  sanitizePresenceWear,
 } from './spacetimePresenceProtocol.js';
+import { AVATAR_WALLET_EVENT, AVATAR_WALLET_KEY, readActiveWalletAvatar } from './avatarWallet.js';
 import {
+  attachSpacetimeWearVrm,
   disposeSpacetimeWalkerVrm,
   loadSpacetimeWalkerVrm,
   seatSpacetimeWalkerSoles,
 } from './spacetimeXrWalker.js';
+import { XrAvatarLocomotionAnims } from './xrAvatarLocomotionAnims.js';
 import {
   attachScaredGhostCapsule,
   createViewpointGhostCapsule,
@@ -159,6 +167,8 @@ function createCapsulePeer(parent, id, displayName) {
  * @param {ReturnType<typeof createCapsulePeer>} remote
  */
 function restoreCapsuleMeshes(remote) {
+  remote.loco?.dispose();
+  remote.loco = null;
   disposeSpacetimeWalkerVrm(remote.root);
   attachScaredGhostCapsule(remote.root, remote.id);
   remote.kind = 'capsule';
@@ -187,6 +197,7 @@ export function createSpacetimeXrPresence(opts) {
     fabricUrl,
     fabricDoc = null,
     getLocalPose,
+    getWearHost = null,
     displayName = 'Visitor',
     presenceUrl = '',
   } = opts;
@@ -223,6 +234,7 @@ export function createSpacetimeXrPresence(opts) {
   /** @type {Map<string, ReturnType<typeof createCapsulePeer>>} */
   const remotes = new Map();
   let lastPoseSent = 0;
+  let lastTickAt = 0;
   let closed = false;
   let reconnectTimer = null;
   let poseTimer = null;
@@ -235,6 +247,8 @@ export function createSpacetimeXrPresence(opts) {
   function removeRemote(id) {
     const remote = remotes.get(id);
     if (!remote) return;
+    remote.loco?.dispose();
+    remote.loco = null;
     if (remote.kind === 'vrm') {
       disposeSpacetimeWalkerVrm(remote.root);
     }
@@ -246,14 +260,87 @@ export function createSpacetimeXrPresence(opts) {
     remotes.delete(id);
   }
 
+  function peerPlanarSpeed(remote, p) {
+    const now = performance.now();
+    const prev = remote._planar;
+    remote._planar = { x: p[0], z: p[2], t: now };
+    if (!prev) return 0;
+    const dt = (now - prev.t) / 1000;
+    if (!(dt > 0) || dt > 0.5) return 0;
+    return Math.hypot(p[0] - prev.x, p[2] - prev.z) / dt;
+  }
+
+  function logPicoCompare(pose, shownYaw, shownAnim, headP) {
+    const now = performance.now();
+    const yaw = Number(pose.yaw);
+    const shown = Number(shownYaw);
+    const key = [
+      pose.p[0].toFixed(2),
+      pose.p[2].toFixed(2),
+      yaw.toFixed(3),
+      pose.anim || 'none',
+      shownAnim,
+      shown.toFixed(3),
+    ].join('|');
+    if (key === logPicoCompare.key) return;
+    if (now - (logPicoCompare.at || 0) < 250) return;
+    logPicoCompare.at = now;
+    logPicoCompare.key = key;
+    const head = Array.isArray(headP) && headP.length >= 3
+      ? `${headP[0].toFixed(2)},${headP[1].toFixed(2)},${headP[2].toFixed(2)}`
+      : 'none';
+    console.info(
+      `[spacetime-xr] pico compare raw=${pose.p[0].toFixed(2)},${pose.p[1].toFixed(2)},${pose.p[2].toFixed(2)} yaw=${yaw.toFixed(3)} anim=${pose.anim || 'none'} shownYaw=${shown.toFixed(3)} shownAnim=${shownAnim} head=${head}`,
+    );
+  }
+
   function applyPose(remote, pose) {
     if (!pose?.p || pose.p.length < 3) return;
-    remote.root.position.set(pose.p[0], pose.p[1], pose.p[2]);
-    if (typeof pose.yaw === 'number') {
-      remote.root.rotation.set(0, pose.yaw, 0);
+    const shown = presencePoseForPeer(remote.id, pose.p, pose.yaw);
+    const p = shown.p || pose.p;
+    remote.root.position.set(p[0], p[1], p[2]);
+    let headP = null;
+    if (remote.id === PICO_HOST_PRESENCE_ID && typeof pose.yaw === 'number') {
+      headP = getLocalPose?.()?.viewP;
+      const step = picoDisplayYaw({
+        yaw: pose.yaw,
+        x: p[0],
+        z: p[2],
+        headX: headP?.[0],
+        headZ: headP?.[2],
+        prevBase: remote._picoBase,
+        prevShown: remote._picoShown,
+      });
+      remote._picoBase = step.base;
+      remote._picoShown = step.shown;
+      if (typeof step.shown === 'number') remote.root.rotation.set(0, step.shown, 0);
+    } else if (typeof shown.yaw === 'number') {
+      remote.root.rotation.set(0, shown.yaw, 0);
     } else if (Array.isArray(pose.q) && pose.q.length >= 4) {
       remote.root.quaternion.set(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
     }
+    const shownAnim = presenceAnimForPeer(remote.id, pose.anim, peerPlanarSpeed(remote, p));
+    applyRemoteAnim(remote, shownAnim);
+    if (remote.id === PICO_HOST_PRESENCE_ID) {
+      logPicoCompare(pose, remote._picoShown ?? shown.yaw, shownAnim, headP);
+    }
+  }
+
+  function applyRemoteAnim(remote, anim) {
+    if (anim !== 'idle' && anim !== 'walk' && anim !== 'run' && anim !== 'wave') return;
+    remote.pendingAnim = anim;
+    remote.loco?.playNamed(anim);
+  }
+
+  function bindRemoteLoco(remote) {
+    remote.loco?.dispose();
+    const loco = new XrAvatarLocomotionAnims();
+    if (!loco.bindVrm(remote.vrm)) {
+      remote.loco = null;
+      return;
+    }
+    remote.loco = loco;
+    loco.playNamed(remote.pendingAnim || 'idle');
   }
 
   /**
@@ -443,6 +530,9 @@ export function createSpacetimeXrPresence(opts) {
         peers: remotes.size,
       });
     }
+    if (peer.worn && typeof peer.worn === 'object') {
+      remote.worn = { ...(remote.worn || {}), ...peer.worn };
+    }
     if (peer.pose) {
       applyPose(remote, peer.pose);
       applyViewpointPose(remote, peer.pose);
@@ -482,6 +572,41 @@ export function createSpacetimeXrPresence(opts) {
     if (remote.kind !== 'vrm' && !remote.root.getObjectByName('ScaredGhostFace')) {
       restoreCapsuleMeshes(remote);
     }
+    if (remote.vrm) void applyRemoteWorn(remote);
+  }
+
+  async function applyRemoteWorn(remote) {
+    const scene = remote?.vrm?.scene;
+    if (!scene || !remote.worn) return;
+    if (!remote.wornShown) remote.wornShown = {};
+    for (const entry of Object.values(remote.worn)) {
+      if (!entry?.slot) continue;
+      const next = entry.assetUrl || '';
+      if (remote.wornShown[entry.slot] === next) continue;
+      try {
+        await attachSpacetimeWearVrm(scene, next, entry.slot);
+        remote.wornShown[entry.slot] = next;
+      } catch (err) {
+        console.warn('[spacetime-xr] presence wear failed', remote.id, entry.slot, err?.message || err);
+      }
+    }
+  }
+
+  function shareWalletAvatar() {
+    const active = readActiveWalletAvatar();
+    const url = String(active?.avatarUrl || '');
+    if (!url || isLocalOnlyAvatarUrl(url)) return;
+    void shareLocalAvatar(url);
+  }
+
+  function onWalletAvatar(ev) {
+    if (ev?.detail && ev.detail.roomAvatar !== true) return;
+    shareWalletAvatar();
+  }
+
+  function onWalletStorage(ev) {
+    if (ev.key !== AVATAR_WALLET_KEY) return;
+    shareWalletAvatar();
   }
 
   /**
@@ -517,6 +642,8 @@ export function createSpacetimeXrPresence(opts) {
         remote.avatarFailed = false;
         remote.avatarAttempts = 0;
         seatSpacetimeWalkerSoles(remote.vrm);
+        bindRemoteLoco(remote);
+        void applyRemoteWorn(remote);
       } else {
         restoreCapsuleMeshes(remote);
       }
@@ -589,6 +716,8 @@ export function createSpacetimeXrPresence(opts) {
         avatarUploadPath,
         avatarReady: !!msg.avatarReady,
       });
+      const local = getLocalPose?.();
+      if (!local?.avatarUrl) shareWalletAvatar();
       return;
     }
     if (msg.type === 'join' && msg.peer) {
@@ -622,6 +751,7 @@ export function createSpacetimeXrPresence(opts) {
         q: msg.q,
         yaw: msg.yaw,
         t: msg.t,
+        anim: msg.anim,
         viewP: msg.viewP,
         viewYaw: msg.viewYaw,
       };
@@ -635,6 +765,20 @@ export function createSpacetimeXrPresence(opts) {
         applyPose(remote, pose);
         applyViewpointPose(remote, pose);
       }
+      return;
+    }
+    if (msg.type === 'wear' && typeof msg.clientId === 'string' && msg.clientId !== clientId) {
+      const wear = sanitizePresenceWear(msg);
+      if (!wear) return;
+      void ensureRemote({ id: msg.clientId });
+      const remote = remotes.get(msg.clientId);
+      if (!remote) return;
+      if (!remote.worn) remote.worn = {};
+      const prev = remote.worn[wear.slot];
+      if (prev && prev.seq > wear.seq) return;
+      if (wear.assetUrl || wear.label) remote.worn[wear.slot] = wear;
+      else delete remote.worn[wear.slot];
+      void applyRemoteWorn(remote);
     }
   }
 
@@ -744,6 +888,11 @@ export function createSpacetimeXrPresence(opts) {
     }, delay);
   }
 
+  if (typeof window !== 'undefined') {
+    window.addEventListener(AVATAR_WALLET_EVENT, onWalletAvatar);
+    window.addEventListener('storage', onWalletStorage);
+  }
+
   console.info('[spacetime-xr] presence starting', { connectUrl, room, hasService: !!service });
   connect();
   poseTimer = setInterval(sendPose, POSE_INTERVAL_MS);
@@ -767,11 +916,15 @@ export function createSpacetimeXrPresence(opts) {
     },
     tick() {
       sendPose();
+      const now = performance.now();
+      const dt = lastTickAt > 0 ? Math.min(0.1, (now - lastTickAt) / 1000) : POSE_INTERVAL_MS / 1000;
+      lastTickAt = now;
       for (const remote of remotes.values()) {
         if (remote.vrm) {
           try {
-            remote.vrm.update(POSE_INTERVAL_MS / 1000);
+            remote.vrm.update(dt);
             seatSpacetimeWalkerSoles(remote.vrm);
+            remote.loco?.tickMixer(dt);
           } catch {
             /* ignore */
           }
@@ -780,6 +933,10 @@ export function createSpacetimeXrPresence(opts) {
     },
     dispose() {
       closed = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(AVATAR_WALLET_EVENT, onWalletAvatar);
+        window.removeEventListener('storage', onWalletStorage);
+      }
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (poseTimer) clearInterval(poseTimer);
       try {

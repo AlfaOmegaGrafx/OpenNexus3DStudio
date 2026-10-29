@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { resolveTaskModelUrl } from '../../library/taskModelUrl.js';
 import { get3daigcAuthHeaders } from '../../library/taskManager.js';
+import { isStudioUploadUrl, resolveStudioUploadUrl } from '../../library/studioUploadStore.js';
 import ImagePanelPreview from '../ImagePanelPreview.jsx';
 
 /** Auth-fetch image thumb for Studio galleries; click enlarges like Task Manager Completed. */
@@ -19,7 +20,27 @@ export default function StudioAuthenticatedThumb({ imageUrl, apiEndpoint, label 
     const absolute = resolveTaskModelUrl(imageUrl, apiEndpoint) || imageUrl;
     (async () => {
       try {
-        const response = await fetch(absolute, { headers: get3daigcAuthHeaders() });
+        if (isStudioUploadUrl(imageUrl)) {
+          const stored = await resolveStudioUploadUrl(imageUrl);
+          if (revoked) {
+            if (stored?.startsWith('blob:')) URL.revokeObjectURL(stored);
+            return;
+          }
+          if (!stored) {
+            setSrc(null);
+            setError('Uploaded image is no longer on this browser. Upload it again.');
+            return;
+          }
+          objectUrl = stored;
+          setSrc(stored);
+          setError(null);
+          return;
+        }
+        const headers =
+          absolute.startsWith('blob:') || absolute.startsWith('data:')
+            ? {}
+            : get3daigcAuthHeaders();
+        const response = await fetch(absolute, { headers });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const type = response.headers.get('content-type') || '';
         if (type.includes('text/html')) {

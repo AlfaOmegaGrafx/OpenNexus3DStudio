@@ -210,6 +210,44 @@ export function tickSpacetimeWalkerVrm(vrm, deltaSeconds) {
 /**
  * @param {THREE.Group} playerRoot
  */
+/**
+ * Hang one Clothing Studio avatar piece on a walker. Does not replace the body.
+ * An empty source removes that slot.
+ * @param {THREE.Object3D} hostScene
+ * @param {string} source
+ * @param {string} slot
+ */
+export async function attachSpacetimeWearVrm(hostScene, source, slot) {
+  if (!hostScene || !slot) return null;
+  const name = `presence-wear-${slot}`;
+  if (!hostScene.userData.presenceWearSeq) hostScene.userData.presenceWearSeq = {};
+  const seq = (hostScene.userData.presenceWearSeq[slot] || 0) + 1;
+  hostScene.userData.presenceWearSeq[slot] = seq;
+  const previous = hostScene.getObjectByName(name);
+  if (previous) hostScene.remove(previous);
+  if (!source) return null;
+
+  const loader = new VRMLoader();
+  const vrm = await loader.loadVRM(source, {
+    passthrough: true,
+    normalize: false,
+    addDefaultMaterials: false,
+    processBlendShapes: false,
+    setupBones: false,
+    allowMissingHumanoidBones: true,
+  });
+  if (hostScene.userData.presenceWearSeq[slot] !== seq) return null;
+  const scene = vrm?.scene;
+  if (!scene) return null;
+  scene.name = name;
+  scene.userData.presenceWearSlot = slot;
+  scene.traverse((child) => {
+    child.frustumCulled = false;
+  });
+  hostScene.add(scene);
+  return vrm;
+}
+
 export function disposeSpacetimeWalkerVrm(playerRoot) {
   if (!playerRoot) return;
   playerRoot.traverse((child) => {

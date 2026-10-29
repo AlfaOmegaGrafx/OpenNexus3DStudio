@@ -4,6 +4,9 @@ public/character-assets/
 # Junction/symlink to ../loot-assets (see scripts/link-loot-assets.ps1, npm run get-assets)
 public/loot-assets/
 
+# Clothing Studio card uploads (images and meshes). Served by the dev server.
+.studio-uploads/
+
 ### Linux ###
 *~
 

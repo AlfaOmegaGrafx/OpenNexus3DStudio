@@ -1,0 +1,38 @@
+---
+description: User-locked policy — see body
+alwaysApply: true
+---
+
+# Blender / generated body underwear policy (HARD)
+
+**User locked 2026-09-21.** When Blender work (or Body+Cloth neck-open Krea→mesh) generates a humanoid **body**, the figure is **not** street-clothed and **not** fully nude.
+
+## Required base undergarments
+
+| Gender | Wear |
+|--------|------|
+| Male | Skin-tight **boxer briefs** only |
+| Female | Skin-tight **women's briefs** + skin-tight **tube bra** |
+| Unspecified | Modest skin-tight briefs only |
+
+## Never on the base body mesh
+
+- Outerwear, shirts, pants, dresses, jackets, shoes, socks, costumes
+- Fully nude / bare genitals (or bare chest without tube bra for female)
+
+Outerwear and slot garments stay in **Appearance** / clothing fan-out (and the separate **Fully Clothed Preview**).
+
+## Code authority
+
+- `src/library/textToImagePromptOptions.js` — `headlessBodyUnderwearFragment`, `buildHeadlessBodySubjectPrompt`, headless body fragment + negative prompt
+- BlenderMCP / agent Blender sessions: apply the same rule when creating or exporting humanoid body meshes
+
+## Unlock
+
+Only if the user says **`Unlock blender-body-underwear`** in this turn.
+
+## Related
+
+- Claim: `lock-blender-body-underwear`
+- Mirror: `~/.cursor/rules/blender-body-underwear-policy.mdc`
+---

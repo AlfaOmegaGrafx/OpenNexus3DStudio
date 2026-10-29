@@ -60,7 +60,8 @@ export class SpacetimeXrModeHud {
     this._mode = '';
     this.root = new THREE.Group();
     this.root.name = 'SpacetimeXrModeHud';
-    this.root.position.set(0, -0.22, -0.62);
+    // Host DrawModeHud quad sits upper-right of center (NDC x≈0.14, y≈0.36).
+    this.root.position.set(0.08, 0.18, -0.72);
 
     this._material = new THREE.MeshBasicMaterial({
       transparent: true,

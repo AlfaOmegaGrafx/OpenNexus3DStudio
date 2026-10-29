@@ -23,6 +23,10 @@ import {
   XR_EXPRESSION_TRACKING_FEATURE
 } from './xrExpressionTrackingDriver.js';
 import {
+  detectPicoWebRuntime,
+  shouldWarnPicoWebAppImmersiveVr,
+} from './picoWebAppRuntime.js';
+import {
   applyExpressionWeightRecordToCreature,
   shouldUseCreatureFaceRetarget,
 } from './creatureFaceRetarget.js';
@@ -62,6 +66,10 @@ import {
   isGaussianSplatExtension,
   loadSplatMesh,
 } from './sparkSplatManager.js';
+import { watchSplatSkin } from './splatSkinDriver.js';
+import { keepVrmEyesMouthVisible } from './vrmGaussianHeadParts.js';
+import { placeGaussianRigVrm, retainPlayerGaussianForVrm } from './gaussianRigVrm.js';
+import { findMorphHead, watchSplatBlend } from './splatBlendDriver.js';
 import {
   clearWorld as clearWorldLayers,
   computeXrFloorAlignmentY,
@@ -99,6 +107,7 @@ import {
   getBoneWorldBounds,
   getMeshLayoutBounds,
   getSkeletonJointSphereRadius,
+  getSkeletonJointSphereRadiusForBone,
   getViewportFloorAnchorBounds,
   getViewportLayoutBounds,
   getPrimarySkeletonBones,
@@ -114,6 +123,7 @@ import {
 import { validateAigcRigContract } from './aigcRigContract.js';
 import {
   applyVrm0SceneForwardFix,
+  faceImportedGlbTowardCamera,
   isBlenderExportedGltf,
   isDgxApiExportedGltf,
   isPreservedOrientationGltf,
@@ -1349,6 +1359,16 @@ export class SceneManager {
    * @param {Object} options - Scene configuration options
    */
   async initialize(container, options = {}) {
+    if (this._initGate) return this._initGate
+    this._initGate = this._doInitialize(container, options)
+    try {
+      return await this._initGate
+    } finally {
+      this._initGate = null
+    }
+  }
+
+  async _doInitialize(container, options = {}) {
     const initId = ++this._initGeneration;
     const stale = () => initId !== this._initGeneration;
 
@@ -1546,7 +1566,10 @@ export class SceneManager {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.0;
 
-      if (stale()) return;
+      if (stale()) {
+        this._dropStaleViewport(renderer);
+        return;
+      }
       if (!this.camera) {
         this.camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
         this.camera.position.set(0, 2.5, 2.5);
@@ -1566,6 +1589,10 @@ export class SceneManager {
       this.controls.minPolarAngle = 0;
       this.controls.maxPolarAngle = Math.PI;
       this.controls.target.set(0, 1, 0); // Look at human height
+      if (!this._viewportOrbitBound) {
+        this._viewportOrbitBound = true
+        this.controls.addEventListener('change', () => this._publishViewportOrbit());
+      }
 
       // Setup lighting (soft preset is the app default; intensity starts at 2.0)
       this.lights = { ambient: [], directional: [], point: [], hemisphere: [] };
@@ -1575,7 +1602,10 @@ export class SceneManager {
 
       // Setup sky background before first frame (no dark → bright flash)
       await this.setupHDREnvironment();
-      if (stale()) return;
+      if (stale()) {
+        this._dropStaleViewport(this.renderer);
+        return;
+      }
 
       // Ground plane removed - user doesn't want it
 
@@ -2221,7 +2251,6 @@ export class SceneManager {
     this.lastLoadedSource = null;
   }
 
-
   /** Pico Web App uses this to place a GLB/VRM in front of the flat window. */
   _publishViewportModelSource(source) {
     if (typeof window === 'undefined') return
@@ -2236,6 +2265,43 @@ export class SceneManager {
         ? { url: source }
         : { file: source }
     window.dispatchEvent(new CustomEvent('opennexus-viewport-model-source', { detail }))
+  }
+
+  /**
+   * A cancelled startup must not leave a second WebGL context alive.
+   * Pico kills the page when two contexts plus a model exceed memory.
+   * @param {import('three').WebGLRenderer|null|undefined} renderer
+   */
+  _dropStaleViewport(renderer) {
+    try {
+      renderer?.dispose?.()
+    } catch {
+      /* already gone */
+    }
+    if (this.renderer === renderer) this.renderer = null
+    if (this.controls) {
+      try { this.controls.dispose() } catch { /* already gone */ }
+      this.controls = null
+    }
+    this._viewportOrbitBound = false
+  }
+
+  /** Shared-space model follows this view. Shared-space controls do not write back. */
+  _publishViewportOrbit() {
+    if (typeof window === 'undefined' || !this.controls || !this.camera) return
+    if (!this._orbitOffset) this._orbitOffset = new THREE.Vector3()
+    this._orbitOffset.subVectors(this.camera.position, this.controls.target)
+    const distance = this._orbitOffset.length()
+    window.dispatchEvent(new CustomEvent('opennexus-viewport-orbit', {
+      detail: {
+        azimuth: this.controls.getAzimuthalAngle(),
+        polar: this.controls.getPolarAngle(),
+        distance,
+        panX: this.controls.target.x,
+        panY: this.controls.target.y,
+        panZ: this.controls.target.z,
+      },
+    }))
   }
 
   async loadModel(source, options = {}) {
@@ -2303,8 +2369,41 @@ export class SceneManager {
         return null;
       }
 
+      const isSplat =
+        Boolean(model?.userData?.isGaussianSplat) || isGaussianSplatExtension(fileExtension);
+      if (
+        isSplat &&
+        targetLayer === 'player' &&
+        this.currentModel &&
+        !this.currentModel.userData?.isGaussianSplat &&
+        modelHasSkinnedMesh(this.currentModel)
+      ) {
+        if (this.currentSplat && this.currentSplat !== this.currentModel) {
+          this.currentSplat.parent?.remove(this.currentSplat);
+          disposeSplatMesh(this.currentSplat);
+        }
+        this.currentSplat = model;
+        model.userData.skinnedToRig = true;
+        this._getPlayerParent().add(model);
+        watchSplatSkin(model, this.currentModel);
+        const morphHead = findMorphHead(this.currentModel);
+        if (morphHead) watchSplatBlend(model, morphHead);
+        keepVrmEyesMouthVisible(this.currentModel);
+        this._logViewportCommit(managedViewport ? 'aigc-model' : 'model');
+        this.emit('modelLoaded', { model: this.currentModel, splat: model });
+        return this.currentModel;
+      }
+
+      // A player gaussian stays when its rig VRM is loaded on top of it.
+      const keptSplat = !isSplat
+        ? retainPlayerGaussianForVrm(
+            this.currentModel,
+            Boolean(model?.userData?.vrm) && modelHasSkinnedMesh(model),
+          )
+        : null;
+
       // Remove existing model / splat
-      if (this.currentModel) {
+      if (this.currentModel && this.currentModel !== keptSplat) {
         await this._disposeSceneLipSync();
         if (this.currentModel.userData?.isGaussianSplat || this.currentSplat) {
           disposeSplatMesh(this.currentSplat || this.currentModel);
@@ -2314,10 +2413,11 @@ export class SceneManager {
         parent.remove(this.currentModel);
         this.currentModel = null;
         this.currentVRM = null; // Clear VRM reference
+      } else if (keptSplat) {
+        this.currentModel = null;
+        this.currentVRM = null;
       }
 
-      const isSplat =
-        Boolean(model?.userData?.isGaussianSplat) || isGaussianSplatExtension(fileExtension);
       if (isSplat && targetLayer !== 'player') {
         return this.loadWorldEnvironment(source, options);
       }
@@ -2359,7 +2459,14 @@ export class SceneManager {
       }
       // Rigged GLB from DGX (template_wrap) often exports scene forward +Z; rotate root
       // once so the viewport camera (+Z) sees the chest, not the back.
-      if (fromAigc && !isVrm && modelHasSkinnedMesh(model)) {
+      // Never when preserveExportedOrientation — anim_safe / Blender gold seats flip
+      // LeftHand world X (−0.34 → +0.34) under a blind π yaw.
+      if (
+        fromAigc &&
+        !isVrm &&
+        modelHasSkinnedMesh(model) &&
+        !model.userData?.preserveExportedOrientation
+      ) {
         applyVrm0SceneForwardFix(model, 'AIGC rigged GLB scene yaw');
       }
       if (options.avatarFromImage) {
@@ -2460,6 +2567,17 @@ export class SceneManager {
       // Update materials based on render mode
       this.updateRenderMode(this.renderMode);
 
+      if (keptSplat && this.currentModel) {
+        this.currentSplat = keptSplat;
+        keptSplat.userData.skinnedToRig = true;
+        const player = this._getPlayerParent();
+        if (keptSplat.parent !== player) player.add(keptSplat);
+        watchSplatSkin(keptSplat, this.currentModel);
+        const morphHead = findMorphHead(this.currentModel);
+        if (morphHead) watchSplatBlend(keptSplat, morphHead);
+        keepVrmEyesMouthVisible(this.currentModel);
+      }
+
       if (isVrm && !this.currentModel?.userData?.vrmBindPassthrough) {
         this.forceMaterialRestoration();
       } else if (!isVrm && !isSplat) {
@@ -2497,6 +2615,26 @@ export class SceneManager {
 
       this._logViewportCommit(managedViewport ? 'aigc-model' : 'model');
       this.emit('modelLoaded', { model: this.currentModel });
+      try {
+        const src = this.lastLoadedSource;
+        if (typeof src === 'string' && src.trim()) {
+          import('./labContinuity.js').then(
+            ({
+              isApplyingLabContinuity,
+              publishLabContinuity,
+              viewportFromLoadedSource,
+            }) => {
+              if (isApplyingLabContinuity()) return;
+              publishLabContinuity({
+                viewport: viewportFromLoadedSource(src),
+                route: typeof window !== 'undefined' ? window.location.pathname : '/',
+              });
+            },
+          );
+        }
+      } catch {
+        /* ignore */
+      }
       return this.currentModel;
     } catch (error) {
       console.error('Failed to load model:', error);
@@ -2609,6 +2747,7 @@ export class SceneManager {
           const rigBones = collectRigBonesFromGltf(gltf.scene, gltf.scenes || []);
           if (gltf.scene) {
             gltf.scene.userData.collectedRigBones = rigBones;
+            gltf.scene.userData.isImportedGlb = true;
             if (rigBones.length > 0) {
               console.log(`🦴 Rig bones in GLTF: ${rigBones.length}`, rigBones.map((b) => b.name));
             }
@@ -3049,6 +3188,7 @@ export class SceneManager {
       // Return the VRM scene with VRM object attached
       const scene = vrm.scene;
       scene.userData.vrm = vrm;
+      placeGaussianRigVrm(scene);
       return scene;
     } catch (error) {
       // Clean up object URL on error
@@ -3786,6 +3926,15 @@ export class SceneManager {
     });
 
     const applyOrientation = () => {
+      if (
+        model.userData?.isImportedGlb &&
+        !options.fromAigc &&
+        !model.userData?.vrm &&
+        !model.userData?.vrmNormalized &&
+        !model.userData?.vrmBindPassthrough
+      ) {
+        faceImportedGlbTowardCamera(model);
+      }
       if (orientationMode === 'none') {
         if (model.userData?.skintokensRig) {
           ensureSkinTokensRootFacesCamera(model);
@@ -4034,6 +4183,13 @@ export class SceneManager {
    */
   ensureModelOrientation(targetModel = this.currentModel) {
     if (!targetModel) return;
+    if (targetModel.userData?.vrm || targetModel.userData?.vrmNormalized || targetModel.userData?.vrmBindPassthrough) {
+      return;
+    }
+    if (targetModel.userData?.isImportedGlb) {
+      faceImportedGlbTowardCamera(targetModel);
+      return;
+    }
     
     try {
       targetModel.updateMatrixWorld(true);
@@ -4130,7 +4286,8 @@ export class SceneManager {
   _createBoneHelperMesh(bone, color = 0xff6600, sphereSize) {
     const boneName = bone.name || 'bone';
     const modelRoot = this.currentModel ?? this._resolveExpressionVRM()?.scene;
-    const radius = sphereSize ?? getSkeletonJointSphereRadius();
+    const radius =
+      sphereSize ?? getSkeletonJointSphereRadiusForBone(boneName);
     const geometry = new THREE.SphereGeometry(radius, 12, 10);
     const material = new THREE.MeshBasicMaterial({
       color,
@@ -4364,9 +4521,13 @@ export class SceneManager {
     const modelRoot = this.currentModel ?? this._resolveExpressionVRM()?.scene;
     const overlay = this._ensureSkeletonOverlayGroup(modelRoot);
     const parent = overlay || this.scene;
+    const defaultRadius = jointRadius ?? getSkeletonJointSphereRadius();
     bones.forEach((bone) => {
       try {
-        const boneHelper = this._createBoneHelperMesh(bone, color, jointRadius);
+        const handRadius = getSkeletonJointSphereRadiusForBone(bone?.name);
+        const useRadius =
+          handRadius < getSkeletonJointSphereRadius() ? handRadius : defaultRadius;
+        const boneHelper = this._createBoneHelperMesh(bone, color, useRadius);
         if (boneHelper && parent) {
           parent.add(boneHelper);
           boneHelpers.push(boneHelper);
@@ -7812,7 +7973,18 @@ export class SceneManager {
     if (vrButton) {
       vrButton.id = 'VRButton';
       vrButton.innerHTML = '🥽';
-      vrButton.title = 'Enter Virtual Reality';
+      try {
+        const picoRt = detectPicoWebRuntime();
+        if (shouldWarnPicoWebAppImmersiveVr(picoRt)) {
+          vrButton.title =
+            'Enter VR (Pico Web App: leaves Shared Space for Full Space immersive shell)';
+          vrButton.dataset.picoWebAppImmersive = '1';
+        } else {
+          vrButton.title = 'Enter Virtual Reality';
+        }
+      } catch {
+        vrButton.title = 'Enter Virtual Reality';
+      }
       vrButton.setAttribute('aria-label', 'Enter Virtual Reality');
       vrButton.style.fontSize = '1.2rem';
       vrButton.style.padding = '4px 8px';
@@ -7849,6 +8021,18 @@ export class SceneManager {
             console.error('❌ WebXR not available');
             return;
           }
+
+          let picoImmersiveCaution = false;
+          try {
+            picoImmersiveCaution = shouldWarnPicoWebAppImmersiveVr(detectPicoWebRuntime());
+          } catch {
+            picoImmersiveCaution = false;
+          }
+          if (picoImmersiveCaution) {
+            console.warn(
+              '[pico-webapp] immersive-vr leaves Shared Space WebAppActivity for XrHostActivityShell (Full Space). Expect a second tray; return to the 2D Web App from the OS library/recents — not an in-page back button.',
+            );
+          }
           
           const isSupported = await navigator.xr.isSessionSupported('immersive-vr');
           if (!isSupported) {
@@ -7873,6 +8057,9 @@ export class SceneManager {
           
           console.log('✅ VR session requested successfully');
           console.log('🥽 Session features:', session.enabledFeatures || 'none');
+          if (picoImmersiveCaution) {
+            console.info('[pico-webapp] immersive session started (XrHost Full Space)');
+          }
 
           await unlockFaceRecordingAudioPlayback();
 

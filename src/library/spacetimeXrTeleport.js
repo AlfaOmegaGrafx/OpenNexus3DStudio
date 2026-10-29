@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import {
-  isThumbstickTeleportAim,
+  applyDeadzone,
   readRightThumbstickAxes,
 } from './sceneManagerXrAxes.js';
 import {
@@ -20,7 +20,15 @@ import { snapSpacetimeWalkerToWalkSurface } from './spacetimeXrWalkerSnap.js';
 const ARC_SEGMENTS = 16;
 const GRAVITY = -0.4;
 const MIN_TELEPORT_DIST = 0.35;
-const MAX_TELEPORT_DIST = 12;
+/** Same reach as Space-Time Pico (`kMaxTp` 64 m). */
+const MAX_TELEPORT_DIST = 64;
+
+/** WebXR +Y is stick down. Pico OpenXR stick-back lands on this same pull. */
+export function isStickDownAim(stickY, stickX = 0) {
+  const y = applyDeadzone(stickY);
+  const x = applyDeadzone(stickX);
+  return y > 0 && y >= Math.abs(x);
+}
 /** Green arc + reticle while teleport aim is active and target is valid. */
 const TELEPORT_COLOR_ACTIVE = 0x22ff66;
 const TELEPORT_COLOR_INVALID = 0xed4337;
@@ -87,7 +95,11 @@ export class SpacetimeXrTeleport {
    * @param {XRFrame|null} [frame]
    * @param {XRReferenceSpace|null} [referenceSpace]
    */
-  update(right, frame = null, referenceSpace = null) {
+  /**
+   * Hand aim: the point ray places the ring. A fist commits. Releasing the point cancels.
+   * @param {{ active?: boolean, commit?: boolean, cancel?: boolean }} hand
+   */
+  update(right, frame = null, referenceSpace = null, hand = null) {
     const rig = this.locomotionRig;
     const camera = this.camera;
     const scene = this.scene;
@@ -97,7 +109,16 @@ export class SpacetimeXrTeleport {
     }
 
     const stick = readRightThumbstickAxes(right);
-    const aimNow = isThumbstickTeleportAim(stick.y, stick.x);
+    const aimNow = hand ? !!hand.active : isStickDownAim(stick.y, stick.x);
+    if (hand?.commit && this._aiming && this._targetValid) {
+      this._commitTeleport(rig, camera, this._target, frame, referenceSpace);
+      this._endAim();
+      return;
+    }
+    if (hand?.cancel && this._aiming) {
+      this._endAim();
+      return;
+    }
 
     if (aimNow) {
       if (!this._aiming) {

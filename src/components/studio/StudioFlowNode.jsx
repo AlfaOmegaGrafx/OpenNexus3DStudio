@@ -1,10 +1,19 @@
 import React, { memo } from 'react';
 import { Handle, Position } from '@xyflow/react';
+import { useTask } from '../../context/TaskContext';
 import TaskMeshPreview from '../TaskMeshPreview.jsx';
 import StudioAuthenticatedThumb from './StudioAuthenticatedThumb.jsx';
 import { clothingCardPromptName, nodeHasStudioArtifact, formatStudioNodeTiming } from '../../library/studioGraph.js';
-import { rigCardPreviewUrl } from '../../library/taskModelUrl.js';
+import {
+  resolveStudioNodePreviewUrl,
+  studioGarmentCardImageUrl,
+  resolveStudioPreviewMeshUrl,
+  listStudioClothingCardItems,
+  studioImageUrlThatLoads,
+} from '../../library/studioCardPreview.js';
 import { buildMainAppLoadMeshHref } from '../../library/studioCombinedOutfit.js';
+import StudioImageCardActions from './StudioImageCardActions.jsx';
+import { studioImageDropHandlers } from '../../library/studioUploadStore.js';
 
 const STATUS_CLASS = {
   idle: 'studio-status-idle',
@@ -26,10 +35,18 @@ function shortenStatusMessage(message) {
 }
 
 function StudioFlowNode({ data }) {
+  const { getAllTasks } = useTask();
+  const tasks = typeof getAllTasks === 'function' ? getAllTasks() : [];
   const status = data?.status || 'idle';
   const displayStatus = data?.displayStatus || status;
   const kind = data?.kind;
   const payload = data?.payload || {};
+  const rawPreviewUrl = resolveStudioNodePreviewUrl({ kind, data: payload });
+  const nodePreviewUrl =
+    kind === 'text_to_image' || kind === 'image_edit'
+      ? studioImageUrlThatLoads(rawPreviewUrl, { tasks })
+      : rawPreviewUrl;
+  const garbedImageUrl = studioImageUrlThatLoads(payload.garbedImageUrl, { tasks });
   const apiEndpoint =
     data?.apiEndpoint || import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy';
   const statusMessage = payload.statusMessage || data?.statusMessage || '';
@@ -107,31 +124,71 @@ function StudioFlowNode({ data }) {
         </div>
       ) : null}
 
-      {kind === 'text_to_image' && payload.imageUrl && showPreview ? (
+      {kind === 'text_to_image' ? (
         <div className="studio-flow-node-preview nodrag nopan" onClick={(e) => e.stopPropagation()}>
-          <StudioAuthenticatedThumb
-            imageUrl={payload.imageUrl}
-            apiEndpoint={apiEndpoint}
-            label=""
+          <StudioImageCardActions
+            running={Boolean(data?.running)}
+            locked={Boolean(payload.locked)}
+            onUpload={data?.onImageUpload}
+            onLockChange={data?.onImageLockChange}
+            onRerun={data?.onRerunImage}
+            rerunTitle="Re-run text-to-image for this stage"
+            uploadTitle="Upload a picture for this card. The next run uses this picture."
           />
+          {nodePreviewUrl ? (
+            <StudioAuthenticatedThumb
+              imageUrl={nodePreviewUrl}
+              apiEndpoint={apiEndpoint}
+              label=""
+            />
+          ) : (
+            <p className="studio-clothing-preview-missing">No image yet</p>
+          )}
+          {typeof data?.onRerunGarbed === 'function' ? (
+            <div
+              className="studio-flow-node-clothing-item"
+              {...studioImageDropHandlers(data?.onGarbedUpload)}
+            >
+              <div className="studio-flow-node-clothing-item-label">
+                Fully clothed preview
+                {payload.garbedLocked ? ' · Locked' : ''}
+              </div>
+              <StudioImageCardActions
+                running={Boolean(data?.running)}
+                locked={Boolean(payload.garbedLocked)}
+                onUpload={data?.onGarbedUpload}
+                onLockChange={data?.onGarbedLockChange}
+                onRerun={data?.onRerunGarbed}
+                rerunTitle="Re-run the fully clothed preview"
+                uploadTitle="Upload a picture for the fully clothed preview. Clothing uses this picture."
+              />
+              {garbedImageUrl ? (
+                <StudioAuthenticatedThumb
+                  imageUrl={garbedImageUrl}
+                  apiEndpoint={apiEndpoint}
+                  label=""
+                />
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
-      {kind === 'image_edit' && payload.imageUrl && showPreview ? (
+      {kind === 'image_edit' && nodePreviewUrl && showPreview ? (
         <div className="studio-flow-node-preview nodrag nopan" onClick={(e) => e.stopPropagation()}>
           <StudioAuthenticatedThumb
-            imageUrl={payload.imageUrl}
+            imageUrl={nodePreviewUrl}
             apiEndpoint={apiEndpoint}
             label={payload.skipped ? 'passthrough' : 'edited'}
           />
         </div>
       ) : null}
 
-      {(kind === 'image_to_3d' || kind === 'auto_rigging') && payload.meshUrl && showPreview ? (
+      {(kind === 'image_to_3d' || kind === 'auto_rigging') && nodePreviewUrl && showPreview ? (
         <div className="studio-flow-node-preview nodrag nopan" onClick={(e) => e.stopPropagation()}>
           <TaskMeshPreview
             className="studio-node-mesh-preview"
-            meshUrl={kind === 'auto_rigging' ? (rigCardPreviewUrl(payload.meshUrl) || payload.meshUrl) : payload.meshUrl}
+            meshUrl={nodePreviewUrl}
             apiEndpoint={apiEndpoint}
             boneToggle={kind === 'auto_rigging'}
             defaultShowBones={kind === 'auto_rigging'}
@@ -142,15 +199,15 @@ function StudioFlowNode({ data }) {
 
       {showClothingCards ? (
         <div className="studio-flow-node-clothing-list nodrag nopan">
-          {(Array.isArray(payload.results) && payload.results.length > 0
-            ? payload.results
-            : clothingAccessories.map((acc) => ({
-                  label: acc.label,
-                  appearance_slot: acc.appearance_slot,
-                  objectName: acc.object_name,
-                }))
+          {listStudioClothingCardItems(
+            Array.isArray(payload.results) ? payload.results : [],
+            clothingAccessories,
           ).map((item, index) => {
-            const url = item.traitUrl || null;
+            const url = resolveStudioPreviewMeshUrl(item);
+            const itemImageUrl = studioImageUrlThatLoads(
+              studioGarmentCardImageUrl(item, payload.garbedImageUrl),
+              { label: item.label, tasks },
+            );
             const accessories = clothingAccessories;
             let accessoryIndex = accessories.findIndex(
               (a) =>
@@ -166,10 +223,11 @@ function StudioFlowNode({ data }) {
             const resolvedIndex = accessoryIndex >= 0 ? accessoryIndex : index;
             const acc = accessories[resolvedIndex] || null;
             const editPrompt = typeof acc?.editPrompt === 'string' ? acc.editPrompt : '';
+            const cardLocked = Boolean(acc?.locked);
             const canRerun =
               typeof data?.onRerunClothing === 'function' &&
               resolvedIndex >= 0 &&
-              Boolean(item.traitUrl || item.meshUrl || item.imageUrl);
+              Boolean(acc);
             const cardName =
               clothingCardPromptName(acc, item) || item.appearance_slot || 'Clothing';
             const viewportHrefForPiece = buildMainAppLoadMeshHref(url);
@@ -180,19 +238,69 @@ function StudioFlowNode({ data }) {
               >
                 <div className="studio-flow-node-clothing-item-label">
                   {cardName}
-                  {canRerun ? (
+                  {cardLocked ? ' · Locked' : ''}
+                  {typeof data?.onClothingImageUpload === 'function' && resolvedIndex >= 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+                        disabled={Boolean(data?.running)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          e.currentTarget.nextElementSibling?.click();
+                        }}
+                        title="Upload a picture for this card. The next run rigs this picture."
+                      >
+                        Upload image
+                      </button>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        style={{ display: 'none' }}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) data.onClothingImageUpload(resolvedIndex, file);
+                        }}
+                      />
+                    </>
+                  ) : null}
+                  {typeof data?.onClothingLockChange === 'function' && resolvedIndex >= 0 ? (
                     <button
                       type="button"
                       className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
                       disabled={Boolean(data?.running)}
+                      aria-pressed={cardLocked}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        data.onClothingLockChange(resolvedIndex, !cardLocked);
+                      }}
+                      title={
+                        cardLocked
+                          ? 'Unlock this card so the next run generates it'
+                          : 'Lock this card. A full run, continue, or re-run skips it.'
+                      }
+                    >
+                      {cardLocked ? 'Locked' : 'Lock'}
+                    </button>
+                  ) : null}
+                  {canRerun ? (
+                    <button
+                      type="button"
+                      className="studio-btn ghost studio-rerun-btn studio-rerun-btn--compact"
+                      disabled={Boolean(data?.running) || cardLocked}
                       onClick={(e) => {
                         e.stopPropagation();
                         data.onRerunClothing(resolvedIndex);
                       }}
                       title={
-                        editPrompt.trim()
-                          ? 'Mage Edit this garment image, then remesh + clothing fit'
-                          : 'Re-generate this garment'
+                        garbedImageUrl
+                          ? 'Split this piece from the fully clothed preview, then mesh and rig'
+                          : editPrompt.trim()
+                            ? 'Mage Edit this garment image, then remesh + clothing fit'
+                            : 'Re-generate this garment'
                       }
                     >
                       Re-run
@@ -230,9 +338,9 @@ function StudioFlowNode({ data }) {
                     />
                   </label>
                 ) : null}
-                {item.imageUrl ? (
+                {itemImageUrl ? (
                   <StudioAuthenticatedThumb
-                    imageUrl={item.imageUrl}
+                    imageUrl={itemImageUrl}
                     apiEndpoint={apiEndpoint}
                     label="Image"
                   />
@@ -248,7 +356,7 @@ function StudioFlowNode({ data }) {
                     boneSlot={item.appearance_slot || acc?.appearance_slot || ''}
                   />
                 ) : null}
-                {!item.imageUrl && !url ? (
+                {!itemImageUrl && !url ? (
                   <div className="studio-flow-node-hint">Pending…</div>
                 ) : null}
               </div>

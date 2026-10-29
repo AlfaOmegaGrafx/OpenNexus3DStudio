@@ -34,6 +34,7 @@ import {
   getAutoRigMetaFromResult,
   getTaskResultFileExtension,
   isQuadRetopoTaskResult,
+  isTemplateWrapTaskResult,
   isTextToImageTaskResult,
   isTextToMotionTaskResult,
   normalizeTaskLoadPayload,
@@ -44,8 +45,12 @@ import { attachSplatPreviewMetadata } from './library/vrmTemplateMetadata.js';
 import {
   parseJobHandoffFromLocation,
   parseLoadMeshFromLocation,
+  resolveLoadMeshFormat,
   clearLoadMeshFromLocation,
 } from './library/jobHandoff.js';
+import {
+  setLabContinuityAdapters,
+} from './library/labContinuity.js';
 import {
   equipAppearanceComponentTrait,
   inferAppearanceSlot,
@@ -57,6 +62,8 @@ import {
   isPublicDemo,
 } from './library/runtimeUi.js';
 import { BODY_CLOTH_STUDIO_PATH } from './library/avatarPipelineCatalog.js';
+import { bodyRecordKind } from './library/avatarWallet.js';
+import AvatarAcceptHost from './components/AvatarAcceptHost.jsx';
 
 // Import OpenNexus3DStudio avatar panels (Appearance, Save, Mint, Load, Tools)
 import AppearanceSimple from './pages/AppearanceSimple';
@@ -332,6 +339,37 @@ function AppContent() {
     return () => window.removeEventListener('message', onMessage);
   }, [isConnected, adoptJobHandoff, forceConnectionCheck]);
 
+  // Lab continuity: Clothing cards / progress still hydrate. Do not auto-load a
+  // mesh into the main viewport — that jammed Clothing auto-rig 5e1f752b onto
+  // Pico/Galaxy/PC on every open. User loads via Load Model / Task Manager / ?loadMesh=.
+  useEffect(() => {
+    setLabContinuityAdapters({
+      applyViewport: async (viewport) => {
+        if (!viewport || typeof window === 'undefined') return;
+        const jobId = typeof viewport.jobId === 'string' ? viewport.jobId.trim() : '';
+        const meshUrl = typeof viewport.meshUrl === 'string' ? viewport.meshUrl.trim() : '';
+        if (!jobId && !meshUrl) return;
+        console.info('[lab-continuity] skip viewport auto-load', {
+          jobId: jobId || null,
+          meshUrl: meshUrl || null,
+        });
+      },
+      applyStudioProgress: async (progress) => {
+        // Keep Task Manager / progress bar in sync while another device runs a job.
+        if (!progress?.running) return;
+        try {
+          if (!isConnected) {
+            await forceConnectionCheck();
+          }
+          // TaskContext exposes sync via window event used by Studio heal path.
+          window.dispatchEvent(new CustomEvent('opennexus.labContinuity.syncTasks'));
+        } catch {
+          /* optional */
+        }
+      },
+    });
+  }, [forceConnectionCheck, isConnected]);
+
   // xr-ai / companion → world nav goals (label/point from zero-shot vision)
   useEffect(() => {
     const onWorldNav = (event) => {
@@ -392,11 +430,24 @@ function AppContent() {
     const resolved = resolveTaskModelUrl(raw, apiEndpoint) || raw;
     clearLoadMeshFromLocation();
     console.log('App: Studio loadMesh handoff', resolved);
-    window.dispatchEvent(
-      new CustomEvent('loadModelFromUrl', {
-        detail: { url: resolved, source: 'studio-loadMesh' },
-      }),
-    );
+    // Dispatch asynchronously: this effect runs before the loadModelFromUrl
+    // listener effect re-subscribes on the same isViewportReady commit, so a
+    // synchronous dispatch was dropped. Also type bare /download URLs (VRM).
+    void (async () => {
+      let url = resolved;
+      try {
+        url = await resolveLoadMeshFormat(resolved);
+      } catch (_) {
+        url = resolved;
+      }
+      await new Promise((r) => setTimeout(r, 0));
+      console.log('App: Studio loadMesh dispatch', url);
+      window.dispatchEvent(
+        new CustomEvent('loadModelFromUrl', {
+          detail: { url, source: 'studio-loadMesh' },
+        }),
+      );
+    })();
     return undefined;
   }, [isViewportReady, apiEndpoint]);
 
@@ -475,7 +526,11 @@ function AppContent() {
 
       const autoRigMeta = getAutoRigMetaFromResult(taskResult);
       const fileExtension = getTaskResultFileExtension(taskResult, { preferMesh: true });
-      const fbxRaw = getTaskResultFbxUrl(taskResult, autoRigMeta.job_id);
+      // template_wrap loads sibling GLB (bot seating); do not overlay a separate FBX armature.
+      const fbxRaw =
+        isTemplateWrapTaskResult(taskResult)
+          ? null
+          : getTaskResultFbxUrl(taskResult, autoRigMeta.job_id);
       const attachRigFbxUrl = fbxRaw ? resolveTaskModelUrl(fbxRaw, apiEndpoint) : null;
       const isAvatarFromImage = task?.type === 'avatar-from-image';
       const isTemplateRig =
@@ -572,12 +627,40 @@ function AppContent() {
                   detail: { jobId, slot: equip.slot, url: resolved },
                 }),
               );
+              window.dispatchEvent(
+                new CustomEvent('opennexus-accept-piece', {
+                  detail: {
+                    slot: equip.slot,
+                    originName: task?.name || task?.prompt || '',
+                    assetUrl: resolved,
+                    previewUrl: taskResult?.image_url || taskResult?.result?.image_url || '',
+                  },
+                }),
+              );
             } else {
               console.warn('App: Appearance equip skipped:', equip.error);
             }
           } catch (equipErr) {
             console.warn('App: Appearance component equip failed:', equipErr);
           }
+        }
+
+        if (!isAppearanceComponentRig && (isTemplateRig || isCreatureTemplateRig)) {
+          window.dispatchEvent(
+            new CustomEvent('opennexus-accept-avatar', {
+              detail: {
+                avatarUrl: resolved,
+                originName: task?.name || task?.prompt || '',
+                bodyKind: bodyRecordKind({
+                  avatarFromImage: isAvatarFromImage,
+                  creature: isCreatureTemplateRig,
+                  gaussian: /gaussian|splat|ply/i.test(
+                    `${fileExtension || ''} ${task?.type || ''} ${task?.name || ''}`,
+                  ),
+                }),
+              },
+            }),
+          );
         }
 
         if (shouldExportVrm && model) {
@@ -1855,6 +1938,11 @@ function AppContent() {
 
           {!sidebarCollapsed && (
             <>
+          <TaskManager 
+            tasks={tasks}
+            onAITask={handleAITask}
+            isApiConnected={isConnected}
+          />
           <BlendShapeController 
             sceneManager={sceneManager}
             characterManager={characterManager}
@@ -1870,11 +1958,6 @@ function AppContent() {
           <ErrorBoundary showDetails={false}>
             <TextureExtractor />
           </ErrorBoundary>
-          <TaskManager 
-            tasks={tasks}
-            onAITask={handleAITask}
-            isApiConnected={isConnected}
-          />
           <WorldLibrary apiEndpoint={apiEndpoint} compact />
           {showXrAiPanel() && (
           <div ref={xrAiPanelRef}>
@@ -1908,12 +1991,24 @@ function AppContent() {
             model={currentModel}
             renderMode={renderMode}
           />
-          <Mesh2MotionControllerOverlay sceneManager={sceneManager} model={currentModel} />
+          <Mesh2MotionControllerOverlay
+            sceneManager={sceneManager}
+            model={currentModel}
+            onRunMeshTool={(spec) => {
+              if (!spec?.taskType || !beginAiTaskOrBrowseCatalog(spec.taskType)) return;
+              const name = String(currentModel?.name || 'viewport-mesh')
+                .replace(/\s+/g, '-')
+                .slice(0, 48);
+              const { taskType, ...options } = spec;
+              void handleAITask(taskType, name, null, { ...options, object_name: name });
+            }}
+          />
           {/* Bottom Animations Panel (overlay-anchored so it isn't clipped by the full-height scene) */}
           <div className="bottom-menu-overlay">
             <BottomDisplayMenu />
           </div>
           <NativeFaceRelayHud />
+          <AvatarAcceptHost />
           {viewportFileDragActive ? (
             <div className="viewport-file-drop-overlay" aria-hidden="true">
               Drop to load in viewport

@@ -297,7 +297,9 @@ export class SpacetimeXrAvatarView {
       this._pullRigSoViewerIsBehindAvatar(THIRD_PERSON_BEHIND_M, frame, referenceSpace);
     }
 
-    snapSpacetimeWalkerToWalkSurface(this.playerRoot, this.camera);
+    snapSpacetimeWalkerToWalkSurface(this.playerRoot, this.camera, null, {
+      preferAvatarFootY: true,
+    });
   }
 
   /** @param {XRFrame|null} [frame] */
@@ -314,7 +316,10 @@ export class SpacetimeXrAvatarView {
       this._finishFollowSnapYawAlign(frame, referenceSpace);
       this._followYawAlignPending = false;
       // Keep hold until left stick walks — standoff must not yank the avatar on entry.
-      snapSpacetimeWalkerToWalkSurface(this.playerRoot, this.camera);
+      // Prefer planted foot Y: camera may still be at local-floor after the pull.
+      snapSpacetimeWalkerToWalkSurface(this.playerRoot, this.camera, null, {
+        preferAvatarFootY: true,
+      });
     }
     return true;
   }
@@ -330,7 +335,9 @@ export class SpacetimeXrAvatarView {
     this._followYawAlignPending = false;
     this._followSnapPreserveWorld = null;
     // Hold stays true until left stick — see refreshThirdPersonFollowOffset.
-    snapSpacetimeWalkerToWalkSurface(this.playerRoot, this.camera);
+    snapSpacetimeWalkerToWalkSurface(this.playerRoot, this.camera, null, {
+      preferAvatarFootY: true,
+    });
     return true;
   }
 

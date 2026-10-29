@@ -1,3 +1,5 @@
+import { inferModelFileExtensionFromSource } from './taskModelUrl.js';
+
 /**
  * Galaxy XR voice job → OpenNexus3DStudio handoff (DGX API is source of truth).
  */
@@ -58,4 +60,49 @@ export function clearLoadMeshFromLocation(locationLike = typeof window !== 'unde
   const next = params.toString();
   const path = locationLike.pathname || '/';
   window.history.replaceState({}, '', next ? `${path}?${next}` : path);
+}
+
+const LOAD_MESH_FORMATS = new Set(['vrm', 'glb', 'fbx']);
+
+/**
+ * `?loadMesh=` URLs are often bare `/jobs/{id}/download` (no suffix), which the
+ * viewport cannot type. Ask the job record for its format and append `asset=`.
+ * Returns the URL unchanged when the format is already inferable or unknown.
+ * @param {string} url resolved (absolute or proxy-relative) download URL
+ * @param {{ fetchImpl?: typeof fetch }} [opts]
+ * @returns {Promise<string>}
+ */
+export async function resolveLoadMeshFormat(url, { fetchImpl } = {}) {
+  if (!url || inferModelFileExtensionFromSource(url)) return url;
+  const base =
+    typeof window !== 'undefined' && window.location?.href ? window.location.href : 'http://localhost/';
+  let parsed;
+  try {
+    parsed = new URL(url, base);
+  } catch {
+    return url;
+  }
+  const m = parsed.pathname.match(/^(.*\/jobs\/([^/]+))\/download$/);
+  if (!m) return url;
+  const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  if (!doFetch) return url;
+  try {
+    const jobUrl = new URL(m[1], parsed);
+    const res = await doFetch(jobUrl.toString(), { headers: { Accept: 'application/json' } });
+    if (!res?.ok) return url;
+    const job = await res.json();
+    const r = job?.result || {};
+    let fmt = String(r.format || r.output_format || '').toLowerCase();
+    if (!LOAD_MESH_FORMATS.has(fmt)) {
+      const path = String(r.output_vrm_path || r.output_mesh_path || '');
+      const dot = path.lastIndexOf('.');
+      fmt = dot > 0 ? path.slice(dot + 1).toLowerCase() : '';
+    }
+    if (!LOAD_MESH_FORMATS.has(fmt)) return url;
+    parsed.searchParams.set('asset', fmt);
+    // Keep proxy-relative URLs relative.
+    return /^https?:\/\//i.test(url) ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return url;
+  }
 }

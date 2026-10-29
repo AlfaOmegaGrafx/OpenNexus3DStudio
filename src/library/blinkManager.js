@@ -86,8 +86,8 @@ export class BlinkManager {
 
   _updateBlinkers(){
     this.vrmBlinkers.forEach(vrm => {
-        vrm.expressionManager.setValue(VRMExpressionPresetName.Blink, 1 - this._eyeOpen)
-        vrm.expressionManager.update()
+        vrm.expressionManager?.setValue(VRMExpressionPresetName.Blink, 1 - this._eyeOpen)
+        vrm.expressionManager?.update()
     });
   }
 }

@@ -27,9 +27,12 @@ import {
   getStudioRefreshBannerMessage,
   getStudioStickyBannerMessage,
   studioBannerByWorkspace,
+  studioStatusClock,
+  studioStatusProgressBoard,
   hydrateStudioImageFromTasks,
   clothingCardPromptName,
   hydrateStudioClothingFromTasks,
+  studioClothingObjectName,
   hydrateStudioProjectFromTasks,
   reconcileStudioChainArtifacts,
   healStudioWorkspaceChain,
@@ -53,9 +56,23 @@ import {
   isStudioNodeSatisfied,
   clearClothingGarmentResult,
   clearStudioStageCardsForNewRun,
+  setClothingLocked,
+  clothingLockedCardSkipsRun,
+  setClothingUploadedImage,
+  setStudioImageLocked,
+  setStudioImageUploaded,
+  setStudioGarbedLocked,
+  setStudioGarbedUploaded,
+  setStudioStageLocked,
+  setStudioMeshUploaded,
+  setStudioRigUploaded,
   findClothingAccessoryIndex,
+  setStudioFreshRunStart,
+  getStudioFreshRunStartMs,
+  filterTasksForStudioFreshRun,
 } from '../library/studioGraph.js';
 import { AUTO_RIG_MODES, TEMPLATE_RIG_MODEL_ID } from '../library/avatarPipelineCatalog.js';
+import { gltfDocumentHasRig } from '../library/studioUploadStore.js';
 
 describe('studioGraph', () => {
   it('creates locked Krea → TRELLIS.2 template with five stages (incl. auto-rig)', () => {
@@ -401,6 +418,28 @@ describe('studioGraph', () => {
     expect(studioBannerByWorkspace({ activeId: 'ws-1', workspaces: [{ id: 'ws-1', project }] })).toEqual({
       'ws-1': 'Image ready — review preview, then Generate mesh',
     });
+  });
+
+  it('shows the clocked job line on the status board', () => {
+    let project = createKreaTrellisTemplate({ prompt: 'cyberpunk' });
+    const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+    project = updateNode(project, mesh.id, {
+      status: 'failed',
+      data: {
+        jobId: 'e531ecae-ace5-4c3c-893c-2f96c4aa3ab3',
+        startedAt: '2026-10-25T04:50:31.000Z',
+        statusMessage: 'Timed out waiting for worker model load',
+      },
+    });
+    const now = new Date('2026-10-25T05:05:48.000Z');
+    expect(studioStatusClock(now)).toMatch(/^\d{1,2}:\d{2}:\d{2} (AM|PM)$/);
+    const board = studioStatusProgressBoard(project, now);
+    const [row, failed] = board.split('\n');
+    expect(board.startsWith(studioStatusClock(now))).toBe(false);
+    expect(row).toContain('Mesh');
+    expect(row).toContain('failed');
+    expect(row).toContain('e531ecae');
+    expect(failed).toBe('  FAILED e531ecae Timed out waiting for worker model load');
   });
 
   it('keeps the status bar up while the fully clothed preview is still owed', () => {
@@ -1184,6 +1223,79 @@ describe('studioGraph', () => {
     expect(nodeHasStudioArtifact(cloth2)).toBe(false);
   });
 
+  it('a locked clothing image is skipped only after its rig exists', () => {
+    const acc = { locked: true, label: 'hoodie' };
+    expect(clothingLockedCardSkipsRun(acc, { imageUrl: '/up.png', traitUrl: '' })).toBe(false);
+    expect(clothingLockedCardSkipsRun(acc, { imageUrl: '/up.png', traitUrl: '/up.vrm' })).toBe(true);
+    expect(clothingLockedCardSkipsRun(acc, { imageUrl: '', traitUrl: '' })).toBe(true);
+    expect(clothingLockedCardSkipsRun({ locked: false }, { imageUrl: '/up.png' })).toBe(false);
+  });
+
+  it('a locked card stays filled and an uploaded picture stays on a full-run clear', () => {
+    let project = createKreaComposableAvatarBodyTemplate({
+      prompt: 'runner',
+      clothingText: 'Chest: hoodie\nLegs: shorts',
+    });
+    project = setClothingLocked(project, 0, true);
+    project = setClothingText(project, 'Chest: hoodie\nLegs: shorts');
+    const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
+    expect(clothing.data.accessories[0].locked).toBe(true);
+    expect(clothing.data.accessories[1].locked).toBe(false);
+    const coat = clothing.data.accessories[0];
+    project = updateNode(project, clothing.id, {
+      data: {
+        results: [
+          {
+            label: coat.label,
+            appearance_slot: coat.appearance_slot,
+            imageUrl: '/coat.png',
+            traitUrl: '/coat.glb',
+            jobId: 'coat-rig',
+          },
+        ],
+      },
+    });
+    project = setClothingUploadedImage(project, 1, { imageUrl: 'blob:shorts' });
+    project = clearStudioStageCardsForNewRun(project);
+    const results = project.nodes.find((n) => n.kind === 'appearance_clothing').data.results;
+    const keptCoat = results.find((r) => r.appearance_slot === coat.appearance_slot && r.jobId === 'coat-rig');
+    const uploaded = results.find((r) => r.imageSource === 'upload');
+    expect(keptCoat?.traitUrl).toBe('/coat.glb');
+    expect(uploaded?.imageUrl).toBe('blob:shorts');
+    expect(uploaded?.traitUrl).toBeNull();
+  });
+
+  it('text-to-image and clothed preview lock and upload survive a full-run clear', () => {
+    let project = createKreaComposableAvatarBodyTemplate({
+      prompt: 'runner',
+      clothingText: 'Chest: hoodie',
+    });
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    project = updateNode(project, image.id, {
+      status: 'completed',
+      data: { imageUrl: '/body.png', jobId: 'body-1', garbedImageUrl: '/clothed.png' },
+    });
+    project = setStudioImageLocked(project, true);
+    project = setStudioGarbedUploaded(project, { imageUrl: '/clothed-upload.png' });
+    project = clearStudioStageCardsForNewRun(project);
+    const kept = project.nodes.find((n) => n.kind === 'text_to_image');
+    expect(kept.data.locked).toBe(true);
+    expect(kept.data.imageUrl).toBe('/body.png');
+    expect(kept.data.garbedImageSource).toBe('upload');
+    expect(kept.data.garbedImageUrl).toBe('/clothed-upload.png');
+    expect(kept.status).toBe('completed');
+
+    project = setStudioImageLocked(project, false);
+    project = setStudioImageUploaded(project, { imageUrl: '/body-upload.png' });
+    project = setStudioGarbedLocked(project, true);
+    project = clearStudioStageCardsForNewRun(project);
+    const uploaded = project.nodes.find((n) => n.kind === 'text_to_image');
+    expect(uploaded.data.imageSource).toBe('upload');
+    expect(uploaded.data.imageUrl).toBe('/body-upload.png');
+    expect(uploaded.data.garbedLocked).toBe(true);
+    expect(uploaded.data.garbedImageUrl).toBe('/clothed-upload.png');
+  });
+
   it('clearStudioStageCardsForNewRun from auto_rigging keeps image + mesh + clothing', () => {
     let project = createKreaComposableAvatarBodyTemplate({
       prompt: 'runner',
@@ -1590,6 +1702,126 @@ describe('studioGraph', () => {
     expect(legs.meshUrl).toContain('legs-mesh');
   });
 
+  it('hydrateStudioClothingFromTasks keeps a finished garment photo when the mesh is not ready', () => {
+    let project = createKreaComposableAvatarBodyTemplate({ prompt: 'body' });
+    project = setClothingText(project, 'Hair: short black locs with cyan tips');
+    project = hydrateStudioClothingFromTasks(project, [
+      {
+        id: 't-hair',
+        type: 'text-to-image',
+        status: 'completed',
+        job_id: 'hair-img',
+        prompt: 'short black locs with cyan tips, Hair slot wearable',
+        options: { clothing_label: 'short black locs with cyan tips', appearance_slot: 'Hair' },
+        result: { feature: 'text_to_image', image_url: '/api/v1/system/jobs/hair-img/download' },
+      },
+    ]);
+    const hair = project.nodes.find((n) => n.kind === 'appearance_clothing').data.results[0];
+    expect(hair.imageUrl).toContain('hair-img');
+    expect(hair.meshUrl).toBeFalsy();
+  });
+
+  it('drops a blob clothed preview so the card does not try to fetch it', () => {
+    let project = createKreaComposableAvatarBodyTemplate({ prompt: 'body' });
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    project = updateNode(project, image.id, {
+      status: 'completed',
+      data: {
+        imageUrl: '/api/v1/system/jobs/body/download',
+        garbedImageUrl: 'blob:https://192.168.1.158:3000/fd5e8e16',
+        garbedImageSource: 'upload',
+      },
+    });
+    const healed = hydrateStudioProjectFromTasks(project, []);
+    const data = healed.nodes.find((n) => n.kind === 'text_to_image').data;
+    expect(data.imageUrl).toContain('body');
+    expect(data.garbedImageUrl).toBeNull();
+    expect(data.garbedStatusMessage || null).toBeNull();
+    expect(studioClothedPreviewOwed(healed)).toBe(false);
+  });
+
+  it('keeps a stored clothed-preview upload and clears the gone message', () => {
+    let project = createKreaComposableAvatarBodyTemplate({ prompt: 'body' });
+    const image = project.nodes.find((n) => n.kind === 'text_to_image');
+    project = updateNode(project, image.id, {
+      status: 'completed',
+      data: {
+        imageUrl: '/api/v1/system/jobs/body/download',
+        garbedImageUrl: '/studio-uploads/clothed.png',
+        garbedImageSource: 'upload',
+        garbedStatusMessage: 'Uploaded clothed preview is gone. Upload it again.',
+      },
+    });
+    const healed = hydrateStudioProjectFromTasks(project, []);
+    const data = healed.nodes.find((n) => n.kind === 'text_to_image').data;
+    expect(data.garbedImageUrl).toBe('/studio-uploads/clothed.png');
+    expect(data.garbedStatusMessage || null).toBeNull();
+  });
+
+  it('puts an uploaded mesh and an uploaded rig on their own cards', () => {
+    let project = createKreaComposableAvatarBodyTemplate({ prompt: 'body' });
+    project = setStudioMeshUploaded(project, { meshUrl: '/studio-uploads/body.glb' });
+    project = setStudioRigUploaded(project, { meshUrl: '/studio-uploads/body.vrm' });
+    project = setStudioStageLocked(project, 'image_to_3d', true);
+    project = setStudioStageLocked(project, 'auto_rigging', true);
+    const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+    const rig = project.nodes.find((n) => n.kind === 'auto_rigging');
+    expect(mesh.data.meshUrl).toBe('/studio-uploads/body.glb');
+    expect(mesh.data.locked).toBe(true);
+    expect(rig.data.meshUrl).toBe('/studio-uploads/body.vrm');
+    expect(rig.data.locked).toBe(true);
+    expect(gltfDocumentHasRig({ meshes: [{}] })).toBe(false);
+    expect(gltfDocumentHasRig({ skins: [{}] })).toBe(true);
+    expect(gltfDocumentHasRig({ extensions: { VRMC_vrm: {} } })).toBe(true);
+  });
+
+  it('hydrateStudioClothingFromTasks does not use the clothed preview as a garment photo', () => {
+    const project = setClothingText(
+      createKreaComposableAvatarBodyTemplate({ prompt: 'body' }),
+      'Neck: chrome acid green circuit trace collar necklace',
+    );
+    const hydrated = hydrateStudioClothingFromTasks(project, [
+      {
+        id: 't-garbed',
+        type: 'text-to-image',
+        status: 'completed',
+        job_id: 'garbed-img',
+        created_at: '2026-10-25T02:52:00.000Z',
+        prompt: 'wearing a complete outfit with all garments fully visible: chrome acid green circuit trace collar necklace (Neck), fully dressed and garbed',
+        options: { studio_preview_role: 'garbed', object_name: 'studio_bc_garbed' },
+        result: { feature: 'text_to_image', image_url: '/api/v1/system/jobs/garbed-img/download' },
+      },
+      {
+        id: 't-collar',
+        type: 'text-to-image',
+        status: 'completed',
+        job_id: 'collar-img',
+        created_at: '2026-10-25T02:40:00.000Z',
+        prompt: 'chrome acid green circuit trace collar necklace, garment only',
+        options: { appearance_slot: 'Neck', clothing_label: 'chrome acid green circuit trace collar necklace' },
+        result: { feature: 'text_to_image', image_url: '/api/v1/system/jobs/collar-img/download' },
+      },
+      {
+        id: 't-collar-mesh',
+        type: 'image-to-3d',
+        status: 'completed',
+        job_id: 'collar-mesh',
+        created_at: '2026-10-25T02:45:00.000Z',
+        options: {
+          appearance_slot: 'Neck',
+          clothing_label: 'chrome acid green circuit trace collar necklace',
+          object_name: 'chrome_acid_green_circuit_trace_collar_necklace',
+        },
+        result: { feature: 'image_to_3d', mesh_url: '/api/v1/system/jobs/collar-mesh/download' },
+      },
+    ]);
+    const collar = hydrated.nodes
+      .find((n) => n.kind === 'appearance_clothing')
+      .data.results.find((r) => r.appearance_slot === 'Neck');
+    expect(collar.imageUrl).toContain('collar-img');
+    expect(collar.imageUrl).not.toContain('garbed-img');
+  });
+
   it('hydrateStudioProjectFromTasks also recovers clothing via heal path', () => {
     let project = createKreaComposableAvatarBodyTemplate({ prompt: 'body' });
     project = { ...project, name: 'MeshMonk' };
@@ -1742,5 +1974,190 @@ describe('studioGraph', () => {
     const meshNode = hydrated.nodes.find((n) => n.kind === 'image_to_3d');
     expect(meshNode.status).not.toBe('completed');
     expect(meshNode.data.meshUrl).toBeFalsy();
+  });
+});
+
+describe('studioGraph fresh-run guard (Run full pipeline)', () => {
+  const RUN_START = '2026-10-23T22:27:00.000Z';
+  const oldMeshTask = (name) => ({
+    id: 't-old-mesh',
+    type: 'image-to-3d',
+    status: 'completed',
+    job_id: 'job-old-mesh',
+    createdAt: '2026-10-23T10:24:00.000Z',
+    completedAt: '2026-10-23T10:30:00.000Z',
+    options: { object_name: name },
+    result: { feature: 'image_to_3d', mesh_url: '/api/v1/system/jobs/job-old-mesh/download' },
+  });
+  const oldRigTask = (name) => ({
+    id: 't-old-rig',
+    type: 'auto-rigging',
+    status: 'completed',
+    job_id: 'job-old-rig',
+    createdAt: '2026-10-23T10:31:00.000Z',
+    completedAt: '2026-10-23T10:35:00.000Z',
+    options: { object_name: name, studio_input_mesh_job_id: 'job-old-mesh' },
+    result: { feature: 'auto_rigging', mesh_url: '/api/v1/system/jobs/job-old-rig/download' },
+  });
+  const freshCleared = () => {
+    const project = clearStudioStageCardsForNewRun(createKreaTrellisTemplate({ prompt: 'body' }));
+    return { project, name: project.name };
+  };
+
+  it('a fresh run does not adopt a mesh or rig made before it started', () => {
+    const { project, name } = freshCleared();
+    const fresh = setStudioFreshRunStart(project, RUN_START);
+    expect(getStudioFreshRunStartMs(fresh)).toBe(Date.parse(RUN_START));
+    const hydrated = hydrateStudioProjectFromTasks(fresh, [oldMeshTask(name), oldRigTask(name)]);
+    const mesh = hydrated.nodes.find((n) => n.kind === 'image_to_3d');
+    const rig = hydrated.nodes.find((n) => n.kind === 'auto_rigging');
+    expect(mesh.data.meshUrl).toBeFalsy();
+    expect(mesh.status).not.toBe('completed');
+    expect(rig.data.meshUrl).toBeFalsy();
+    const exportNode = hydrated.nodes.find((n) => n.kind === 'export_asset');
+    expect(exportNode.data?.meshUrl).toBeFalsy();
+  });
+
+  it('a reload mid-run (mark set, no own mesh yet) keeps the mark', () => {
+    const { project, name } = freshCleared();
+    const reloaded = JSON.parse(JSON.stringify(setStudioFreshRunStart(project, RUN_START)));
+    const hydrated = hydrateStudioProjectFromTasks(reloaded, [oldMeshTask(name)]);
+    expect(getStudioFreshRunStartMs(hydrated)).toBe(Date.parse(RUN_START));
+    expect(hydrated.nodes.find((n) => n.kind === 'image_to_3d').data.meshUrl).toBeFalsy();
+  });
+
+  it('a card keeps the mesh URL it already referenced after a reload with the mark set', () => {
+    const { project, name } = freshCleared();
+    const mesh = project.nodes.find((n) => n.kind === 'image_to_3d');
+    const clothing = project.nodes.find((n) => n.kind === 'appearance_clothing');
+    let p = updateNode(project, mesh.id, { status: 'idle', data: { jobId: 'job-old-mesh' } });
+    if (clothing) {
+      p = updateNode(p, clothing.id, {
+        data: {
+          results: [
+            {
+              label: 'coat',
+              appearance_slot: 'Chest',
+              meshUrl: '/api/v1/system/jobs/job-coat-mesh/download',
+              meshJobId: 'job-coat-mesh',
+              traitUrl: null,
+            },
+          ],
+        },
+      });
+    }
+    const reloaded = JSON.parse(JSON.stringify(setStudioFreshRunStart(p, RUN_START)));
+    expect(filterTasksForStudioFreshRun(reloaded, [oldMeshTask(name)])).toHaveLength(1);
+    const hydrated = hydrateStudioProjectFromTasks(reloaded, [oldMeshTask(name)]);
+    const meshAfter = hydrated.nodes.find((n) => n.kind === 'image_to_3d');
+    expect(meshAfter.status).toBe('completed');
+    expect(meshAfter.data.meshUrl).toContain('job-old-mesh');
+    if (clothing) {
+      const res = hydrated.nodes.find((n) => n.kind === 'appearance_clothing').data.results;
+      expect(res[0].meshUrl).toContain('job-coat-mesh');
+    }
+  });
+
+  it('the mark is cleared once the run own mesh has landed', () => {
+    const { project, name } = freshCleared();
+    const fresh = setStudioFreshRunStart(project, RUN_START);
+    const ownMesh = {
+      ...oldMeshTask(name),
+      id: 't-own-mesh',
+      job_id: 'job-own-mesh',
+      createdAt: '2026-10-23T22:40:00.000Z',
+      completedAt: '2026-10-23T22:45:00.000Z',
+      result: { feature: 'image_to_3d', mesh_url: '/api/v1/system/jobs/job-own-mesh/download' },
+    };
+    const hydrated = hydrateStudioProjectFromTasks(fresh, [oldMeshTask(name), ownMesh]);
+    expect(hydrated.nodes.find((n) => n.kind === 'image_to_3d').data.meshUrl).toContain('job-own-mesh');
+    expect(getStudioFreshRunStartMs(hydrated)).toBe(0);
+    expect(hydrated.data?.freshRunStartedAt).toBeUndefined();
+  });
+
+  it('a fresh run still adopts its own mesh job created after it started', () => {
+    const { project, name } = freshCleared();
+    const fresh = setStudioFreshRunStart(project, RUN_START);
+    const ownMesh = {
+      ...oldMeshTask(name),
+      id: 't-new-mesh',
+      job_id: 'job-new-mesh',
+      createdAt: '2026-10-23T22:40:00.000Z',
+      completedAt: '2026-10-23T22:45:00.000Z',
+      result: { feature: 'image_to_3d', mesh_url: '/api/v1/system/jobs/job-new-mesh/download' },
+    };
+    const hydrated = hydrateStudioProjectFromTasks(fresh, [oldMeshTask(name), ownMesh]);
+    const mesh = hydrated.nodes.find((n) => n.kind === 'image_to_3d');
+    expect(mesh.status).toBe('completed');
+    expect(mesh.data.meshUrl).toContain('job-new-mesh');
+  });
+
+  it('Continue from last run (mark cleared) still reuses the older mesh', () => {
+    const { project, name } = freshCleared();
+    const continued = setStudioFreshRunStart(setStudioFreshRunStart(project, RUN_START), null);
+    expect(getStudioFreshRunStartMs(continued)).toBe(0);
+    expect(continued.data?.freshRunStartedAt).toBeUndefined();
+    const hydrated = hydrateStudioProjectFromTasks(continued, [oldMeshTask(name)]);
+    const mesh = hydrated.nodes.find((n) => n.kind === 'image_to_3d');
+    expect(mesh.status).toBe('completed');
+    expect(mesh.data.meshUrl).toContain('job-old-mesh');
+  });
+
+  it('no mark leaves the task list unchanged; the mark survives a save round-trip', () => {
+    const { project, name } = freshCleared();
+    const tasks = [oldMeshTask(name)];
+    expect(filterTasksForStudioFreshRun(project, tasks)).toBe(tasks);
+    expect(setStudioFreshRunStart(project, null)).toBe(project);
+    const saved = JSON.parse(JSON.stringify(setStudioFreshRunStart(project, RUN_START)));
+    expect(getStudioFreshRunStartMs(saved)).toBe(Date.parse(RUN_START));
+    expect(filterTasksForStudioFreshRun(saved, tasks)).toHaveLength(0);
+  });
+
+  it('keeps the fresh-run mark after the mesh lands while clothing from this run is still missing', () => {
+    const project = clearStudioStageCardsForNewRun(
+      createKreaComposableAvatarBodyTemplate({ prompt: 'body' }),
+    );
+    const body = setClothingText(
+      setStudioFreshRunStart(project, RUN_START),
+      'Shoes: blue high top sneakers',
+    );
+    const ownMesh = {
+      ...oldMeshTask(body.name),
+      id: 't-own-mesh',
+      job_id: 'job-own-mesh',
+      createdAt: '2026-10-23T22:40:00.000Z',
+      completedAt: '2026-10-23T22:45:00.000Z',
+      result: { feature: 'image_to_3d', mesh_url: '/api/v1/system/jobs/job-own-mesh/download' },
+    };
+    const withMesh = hydrateStudioProjectFromTasks(body, [ownMesh]);
+    expect(getStudioFreshRunStartMs(withMesh)).toBe(Date.parse(RUN_START));
+    const shoeName = studioClothingObjectName(
+      body,
+      { label: 'blue high top sneakers', appearance_slot: 'Shoes' },
+      0,
+    );
+    const again = hydrateStudioProjectFromTasks(withMesh, [
+      ownMesh,
+      {
+        id: 't-old-shoes',
+        type: 'auto-rigging',
+        status: 'completed',
+        job_id: 'job-old-shoes',
+        created_at: '2026-10-23T14:00:00.000Z',
+        options: {
+          object_name: shoeName,
+          appearance_slot: 'Shoes',
+          rig_mode: AUTO_RIG_MODES.APPEARANCE_COMPONENT,
+        },
+        result: {
+          feature: 'auto_rig',
+          inputs: { rig_mode: AUTO_RIG_MODES.APPEARANCE_COMPONENT, appearance_slot: 'Shoes' },
+          mesh_url: '/api/v1/system/jobs/job-old-shoes/download',
+        },
+      },
+    ]);
+    const clothing = again.nodes.find((n) => n.kind === 'appearance_clothing');
+    expect(clothing.data.results || []).toHaveLength(0);
+    expect(getStudioFreshRunStartMs(again)).toBe(Date.parse(RUN_START));
   });
 });

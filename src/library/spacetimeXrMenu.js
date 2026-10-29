@@ -83,7 +83,7 @@ function stackY(index, total) {
 
 export class SpacetimeXrMenu {
   /**
-   * @param {{ scene: THREE.Scene, avatarView: import('./spacetimeXrAvatarView.js').SpacetimeXrAvatarView, locomotion: import('./spacetimeXrLocomotion.js').SpacetimeXrLocomotion, onPickAvatar?: () => void, onControlModeChange?: (mode: string, label: string) => void }} ctx
+   * @param {{ scene: THREE.Scene, avatarView: import('./spacetimeXrAvatarView.js').SpacetimeXrAvatarView, locomotion: import('./spacetimeXrLocomotion.js').SpacetimeXrLocomotion, onPickAvatar?: () => void, onControlModeChange?: (mode: string, label: string) => void, shouldIgnoreY?: () => boolean }} ctx
    */
   constructor(ctx) {
     this.scene = ctx.scene;
@@ -91,6 +91,8 @@ export class SpacetimeXrMenu {
     this.locomotion = ctx.locomotion;
     this.onPickAvatar = ctx.onPickAvatar ?? null;
     this.onControlModeChange = ctx.onControlModeChange ?? null;
+    /** Free-flight: Host Y = DropIntoSceneWalk — do not toggle menu. */
+    this.shouldIgnoreY = ctx.shouldIgnoreY ?? null;
     this.open = false;
     this._prevLeftY = false;
     /** @type {THREE.Group|null} */
@@ -111,17 +113,38 @@ export class SpacetimeXrMenu {
     this._destroyPanel();
   }
 
+  /** Left spread, Galaxy Y, or the Pico menu button. */
+  toggle() {
+    this.open = !this.open;
+    if (this.open) this._createPanel();
+    else this._destroyPanel();
+  }
+
+  /**
+   * Right pinch while the menu is open (fist unbound for menu confirm).
+   * @param {import('./sceneManagerXrInput.js').XrPointerState|null} pointer
+   */
+  selectPointer(pointer) {
+    if (!this.open || !pointer) return false;
+    const hit = this._raycast(pointer);
+    if (hit?.action && this._runAction(hit.action)) return true;
+    return false;
+  }
+
   /**
    * @param {import('./sceneManagerXrInput.js').XrPointerState[]} pointers
+   * @param {XRFrame|null} [frame]
+   * @param {XRReferenceSpace|null} [referenceSpace]
    * @returns {boolean} true if a menu action fired this frame
    */
-  update(pointers) {
+  update(pointers, frame = null, referenceSpace = null) {
     const left = pointers.find((p) => p.handedness === 'left');
 
     if (left?.connected && left.inputSource?.gamepad) {
       const buttons = left.inputSource.gamepad.buttons || [];
       const yPressed = !!(buttons[MENU_BUTTON_Y]?.pressed || buttons[MENU_BUTTON_Y]?.value > 0.5);
-      if (yPressed && !this._prevLeftY) {
+      const ignoreY = !!this.shouldIgnoreY?.();
+      if (yPressed && !this._prevLeftY && !ignoreY) {
         this.open = !this.open;
         if (this.open) {
           this._createPanel();
@@ -135,7 +158,7 @@ export class SpacetimeXrMenu {
     if (!this.open) return false;
 
     this._refreshLabels();
-    this._updatePanelPose(left);
+    this._updatePanelPose(left, frame, referenceSpace);
 
     for (const pointer of pointers) {
       if (!pointer?.connected || !pointer.selectStart) continue;
@@ -305,15 +328,95 @@ export class SpacetimeXrMenu {
 
   /**
    * @param {import('./sceneManagerXrInput.js').XrPointerState|undefined} left
+   * @param {XRFrame|null} [frame]
+   * @param {XRReferenceSpace|null} [referenceSpace]
    */
-  _updatePanelPose(left) {
-    if (!this._group || !left?.gripPosition) return;
-    this._group.position.copy(left.gripPosition);
-    if (left.gripQuaternion) {
-      this._group.quaternion.copy(left.gripQuaternion);
+  _updatePanelPose(left, frame = null, referenceSpace = null) {
+    if (!this._group || !left) return;
+    let pos = left.gripPosition || null;
+    let quat = left.gripQuaternion || null;
+    let handUpright = false;
+    // Hands: average of left fingertips, world-upright (yaw toward viewer only).
+    if (left.preferHand && frame && referenceSpace && left.inputSource?.hand) {
+      try {
+        const tipNames = [
+          'thumb-tip',
+          'index-finger-tip',
+          'middle-finger-tip',
+          'ring-finger-tip',
+          'pinky-finger-tip',
+        ];
+        const tipSum = new THREE.Vector3();
+        let tipCount = 0;
+        for (const name of tipNames) {
+          const joint = left.inputSource.hand.get(name);
+          const jp = joint ? frame.getJointPose(joint, referenceSpace) : null;
+          if (!jp?.transform?.position) continue;
+          tipSum.x += jp.transform.position.x;
+          tipSum.y += jp.transform.position.y;
+          tipSum.z += jp.transform.position.z;
+          tipCount += 1;
+        }
+        if (tipCount === 0) {
+          const palm = left.inputSource.hand.get('palm') || left.inputSource.hand.get('wrist');
+          const pose = palm ? frame.getJointPose(palm, referenceSpace) : null;
+          if (pose?.transform?.position) {
+            tipSum.set(
+              pose.transform.position.x,
+              pose.transform.position.y,
+              pose.transform.position.z,
+            );
+            tipCount = 1;
+          }
+        }
+        if (tipCount > 0) {
+          pos = tipSum.multiplyScalar(1 / tipCount);
+          const head = new THREE.Vector3();
+          try {
+            const viewer = frame.getViewerPose?.(referenceSpace);
+            if (viewer?.transform?.position) {
+              head.set(
+                viewer.transform.position.x,
+                viewer.transform.position.y,
+                viewer.transform.position.z,
+              );
+            } else if (left.rayOrigin) {
+              head.copy(left.rayOrigin);
+              head.y += 0.2;
+            } else {
+              head.set(pos.x, pos.y + 0.3, pos.z + 0.4);
+            }
+          } catch {
+            head.set(pos.x, pos.y + 0.3, pos.z + 0.4);
+          }
+          const toward = head.clone().sub(pos);
+          if (toward.lengthSq() > 1e-8) {
+            toward.normalize();
+            pos.addScaledVector(toward, 0.04);
+          }
+          let dx = head.x - pos.x;
+          let dz = head.z - pos.z;
+          const len = Math.hypot(dx, dz) || 1;
+          dx /= len;
+          dz /= len;
+          const yaw = Math.atan2(-dx, -dz);
+          quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+          handUpright = true;
+        }
+      } catch {
+        /* keep grip fallback */
+      }
     }
-    this._group.translateZ(-PANEL_GRIP_FORWARD_M);
-    this._group.translateY(-PANEL_GRIP_DOWN_M);
+    if (!pos) return;
+    this._group.position.copy(pos);
+    if (quat) this._group.quaternion.copy(quat);
+    if (handUpright) {
+      if (this._panelContent) this._panelContent.rotation.x = 0;
+    } else {
+      if (this._panelContent) this._panelContent.rotation.x = PANEL_PITCH_UP;
+      this._group.translateZ(-PANEL_GRIP_FORWARD_M);
+      this._group.translateY(-PANEL_GRIP_DOWN_M);
+    }
     this._group.updateMatrixWorld(true);
   }
 

@@ -12,9 +12,16 @@ const StudioPage = React.lazy(() => import('./pages/StudioPage.jsx'))
 const CompanionPage = React.lazy(() => import('./pages/CompanionPage.jsx'))
 import { initRemoteLogClient } from './library/remoteLogClient.js'
 import { initNativeFaceBridge } from './library/nativeFaceBridge.js'
-import { initNativeFaceRelayFromUrl } from './library/nativeFaceRelay.js'
+import { connectNativeFaceRelay, initNativeFaceRelayFromUrl } from './library/nativeFaceRelay.js'
 import { initNativeFacePlaybackFromUrl } from './library/nativeFacePlayback.js'
 import { setStudioRouteVisible } from './library/studioRouteVisibility.js'
+import { startLabContinuitySync } from './library/labContinuity.js'
+import { bootPicoWebAppChrome } from './library/picoLabWindows.js'
+import { detectPicoWebRuntime, isPicoWebAppRuntime, shouldEnablePicoRemoteLog } from './library/picoWebAppRuntime.js'
+import { installPicoWebAppKeepAlive } from './library/picoWebAppKeepAlive.js'
+import { installImmersiveXrHandoff } from './library/immersiveXrHandoff.js'
+import PicoSpatialRoot from './components/PicoSpatialRoot.jsx'
+import PaymentWalletBridge from './components/PaymentWalletBridge.jsx'
 
 // Remote logging (opt-in):
 // - Set env: VITE_REMOTE_LOG=1
@@ -23,6 +30,9 @@ import { setStudioRouteVisible } from './library/studioRouteVisibility.js'
 try {
   initNativeFaceBridge()
   initNativeFaceRelayFromUrl()
+  if (typeof window !== 'undefined' && isPicoWebAppRuntime(detectPicoWebRuntime())) {
+    connectNativeFaceRelay()
+  }
   initNativeFacePlaybackFromUrl()
 } catch (error) {
   if (typeof console !== 'undefined' && console.warn) {
@@ -41,6 +51,13 @@ try {
       window.location.pathname.startsWith('/spacetime-xr') ||
       nativeFaceRelayOn)
   ) {
+    try {
+      localStorage.setItem('remoteLogEnabled', '1')
+    } catch {
+      /* ignore */
+    }
+  }
+  if (typeof window !== 'undefined' && shouldEnablePicoRemoteLog(detectPicoWebRuntime())) {
     try {
       localStorage.setItem('remoteLogEnabled', '1')
     } catch {
@@ -127,11 +144,29 @@ function StudioAwareMainApp() {
   return <App />
 }
 
+try {
+  if (typeof window !== 'undefined' && !window.__OPENNEXUS_PICO_WEBAPP__) {
+    window.__OPENNEXUS_PICO_WEBAPP__ = bootPicoWebAppChrome()
+  }
+  if (typeof window !== 'undefined' && !window.__OPENNEXUS_PICO_KEEPALIVE__) {
+    window.__OPENNEXUS_PICO_KEEPALIVE__ = installPicoWebAppKeepAlive()
+  }
+  if (typeof window !== 'undefined' && !window.__OPENNEXUS_IMMERSIVE_XR_HANDOFF__) {
+    window.__OPENNEXUS_IMMERSIVE_XR_HANDOFF__ = installImmersiveXrHandoff()
+  }
+} catch (error) {
+  if (typeof console !== 'undefined' && console.warn) {
+    console.warn('Pico Web App boot failed (non-critical):', error?.message || error)
+  }
+}
+
 const rootElement = document.getElementById('root')
 const appTree = (
   <React.StrictMode>
+    <PicoSpatialRoot>
     <ThirdwebProvider>
     <AccountProvider>
+    <PaymentWalletBridge />
     <BrowserRouter>
       <IwsdkAgentRedirect />
       <StudioKeepAlive />
@@ -172,8 +207,20 @@ const appTree = (
     </BrowserRouter>
     </AccountProvider>
     </ThirdwebProvider>
+    </PicoSpatialRoot>
   </React.StrictMode>
 )
+
+// LAN lab continuity: PC ↔ headset share viewport / Clothing / Companion / XR Lab snapshot.
+try {
+  if (typeof window !== 'undefined' && !window.__OPENNEXUS_LAB_CONTINUITY__) {
+    window.__OPENNEXUS_LAB_CONTINUITY__ = startLabContinuitySync()
+  }
+} catch (error) {
+  if (typeof console !== 'undefined' && console.warn) {
+    console.warn('Lab continuity init failed (non-critical):', error?.message || error)
+  }
+}
 
 // Vite HMR re-executes this module; re-createRoot breaks SceneProvider on device.
 if (!window.__CS_REACT_ROOT__) {

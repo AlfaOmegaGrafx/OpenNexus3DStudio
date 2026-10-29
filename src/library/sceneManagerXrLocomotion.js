@@ -4,8 +4,10 @@
 import * as THREE from './three.js';
 import {
   applyDeadzone,
+  readControllerTrigger,
   readLeftThumbstickAxes,
   readRightThumbstickAxes,
+  resolveXrWalkSprintMultiplier,
 } from './sceneManagerXrAxes.js';
 import {
   XR_LOCOMOTION_MODE_AVATAR,
@@ -37,6 +39,46 @@ const _capInv = new THREE.Matrix4();
 const _capTmpPos = new THREE.Vector3();
 const _capScale = new THREE.Vector3();
 const _capEuler = new THREE.Euler();
+const _avatarWorldPos = new THREE.Vector3();
+const _camWorldPos = new THREE.Vector3();
+const _avatarFwdFlat = new THREE.Vector3();
+const _toCamFlat = new THREE.Vector3();
+const _avatarWorldQuat = new THREE.Quaternion();
+
+/**
+ * Legacy screen-stable avatar yaw helper (pre–STXR-parity).
+ * Avatar-move right stick now turns the **viewport** (Space-Time XR parity);
+ * left stick faces the walker via atan2. Kept for unit coverage only.
+ *
+ * @param {THREE.Camera} camera
+ * @param {THREE.Object3D} playerRoot
+ * @param {number} stickRadians positive when stick is to the right
+ * @returns {number} value historically subtracted from playerRoot.rotation.y
+ */
+export function resolveOpenNexusAvatarTurnYawDelta(camera, playerRoot, stickRadians) {
+  if (!camera || !playerRoot || !Number.isFinite(stickRadians)) {
+    return stickRadians;
+  }
+  camera.getWorldPosition(_camWorldPos);
+  playerRoot.getWorldPosition(_avatarWorldPos);
+  playerRoot.getWorldQuaternion(_avatarWorldQuat);
+  _avatarFwdFlat.set(0, 0, -1).applyQuaternion(_avatarWorldQuat);
+  _avatarFwdFlat.y = 0;
+  if (_avatarFwdFlat.lengthSq() < 1e-8) {
+    return stickRadians;
+  }
+  _avatarFwdFlat.normalize();
+
+  _toCamFlat.subVectors(_camWorldPos, _avatarWorldPos);
+  _toCamFlat.y = 0;
+  if (_toCamFlat.lengthSq() < 1e-6) {
+    return stickRadians;
+  }
+  _toCamFlat.normalize();
+
+  const facingCamera = _avatarFwdFlat.dot(_toCamFlat) > 0.15;
+  return facingCamera ? -stickRadians : stickRadians;
+}
 
 /**
  * Snap-turn the locomotion rig around the viewer's floor position (not rig origin).
@@ -70,7 +112,7 @@ export class SceneManagerXrLocomotion {
    */
   constructor(sceneManager) {
     this.sceneManager = sceneManager;
-    /** @type {'avatar'|'viewpoint'} — left stick only; right stick unchanged. */
+    /** @type {'avatar'|'viewpoint'} — left stick move target; right stick turns view. */
     this.mode = XR_LOCOMOTION_MODE_VIEWPOINT;
     this._snapTurnArmed = true;
     this._lastTurnSign = 0;
@@ -127,6 +169,10 @@ export class SceneManagerXrLocomotion {
       const moveAxes = readLeftThumbstickAxes(left);
       const moveX = applyDeadzone(moveAxes.x);
       const moveY = applyDeadzone(moveAxes.y);
+      const sprintMult = resolveXrWalkSprintMultiplier(
+        readControllerTrigger(left),
+        readControllerTrigger(right),
+      );
 
       if (moveX !== 0 || moveY !== 0) {
         this._applyLeftStickMove(
@@ -137,6 +183,7 @@ export class SceneManagerXrLocomotion {
           rig,
           preferAvatarMove,
           firstPersonEmbody,
+          sprintMult,
         );
       }
     }
@@ -151,28 +198,14 @@ export class SceneManagerXrLocomotion {
       const sign = Math.sign(turnAxis);
       if (this._snapTurnArmed || sign !== this._lastTurnSign) {
         const radians = THREE.MathUtils.degToRad(SNAP_TURN_DEG) * sign;
-        const playerRoot = this.sceneManager.playerRoot;
-        // First-person: snap-turn the rig (avatar stays under the headset).
-        // Third-person avatar mode: yaw the avatar only.
-        const turnAvatar =
-          !firstPersonEmbody &&
-          (preferAvatarMove ||
-            (this.mode === XR_LOCOMOTION_MODE_AVATAR && !!playerRoot));
-        if (turnAvatar && playerRoot) {
-          playerRoot.rotation.y -= radians;
-          this.sceneManager.emit?.('xrLocomotion', {
-            type: 'turn',
-            target: 'avatar',
-            radians,
-          });
-        } else {
-          snapTurnLocomotionRigAroundViewer(rig, camera, radians);
-          this.sceneManager.emit?.('xrLocomotion', {
-            type: 'turn',
-            target: firstPersonEmbody ? 'avatar-embody' : 'viewpoint',
-            radians,
-          });
-        }
+        // Space-Time XR avatar-move parity: right stick always turns the viewport
+        // (rig). Walker yaw comes from left-stick face-on-walk, not right stick.
+        snapTurnLocomotionRigAroundViewer(rig, camera, radians);
+        this.sceneManager.emit?.('xrLocomotion', {
+          type: 'turn',
+          target: firstPersonEmbody ? 'avatar-embody' : 'viewpoint',
+          radians,
+        });
         this._snapTurnArmed = false;
         this._lastTurnSign = sign;
       }
@@ -184,9 +217,11 @@ export class SceneManagerXrLocomotion {
 
   /**
    * Left stick — viewpoint / first-person move the rig; third-person avatar mode
-   * moves playerRoot only.
+   * moves playerRoot and faces it along the move (STXR avatar-move parity).
+   * Sprint mult matches SpaceTime Host (L=2× / R=4×).
    * @param {boolean} [preferAvatarMove]
    * @param {boolean} [firstPersonEmbody]
+   * @param {number} [sprintMult=1]
    */
   _applyLeftStickMove(
     camera,
@@ -196,6 +231,7 @@ export class SceneManagerXrLocomotion {
     rig,
     preferAvatarMove = false,
     firstPersonEmbody = false,
+    sprintMult = 1,
   ) {
     camera.getWorldDirection(_forward);
     _forward.y = 0;
@@ -216,8 +252,9 @@ export class SceneManagerXrLocomotion {
     // Viewpoint + first-person use original stick mapping (ff58a784).
     const fwd = avatarControl ? -moveY : moveY;
     const strafe = avatarControl ? moveX : -moveX;
-    _move.addScaledVector(_forward, fwd * MOVE_SPEED * deltaSeconds);
-    _move.addScaledVector(_right, strafe * MOVE_SPEED * deltaSeconds);
+    const speed = MOVE_SPEED * (Number(sprintMult) > 0 ? Number(sprintMult) : 1);
+    _move.addScaledVector(_forward, fwd * speed * deltaSeconds);
+    _move.addScaledVector(_right, strafe * speed * deltaSeconds);
 
     if (avatarControl && playerRoot) {
       const parent = playerRoot.parent;
@@ -227,10 +264,23 @@ export class SceneManagerXrLocomotion {
         parent.updateMatrixWorld(true);
         parent.worldToLocal(_worldPos);
         playerRoot.position.copy(_worldPos);
-        playerRoot.updateMatrixWorld(true);
       } else {
         playerRoot.position.add(_move);
       }
+
+      // Face walker along move (Space-Time XR facesAvatarOnWalk).
+      if (_move.lengthSq() > 1e-8) {
+        _delta.copy(_move);
+        if (parent) {
+          parent.getWorldQuaternion(_parentQuat);
+          _delta.applyQuaternion(_parentQuat.invert());
+          _delta.y = 0;
+        }
+        if (_delta.lengthSq() > 1e-8) {
+          playerRoot.rotation.y = Math.atan2(_delta.x, _delta.z);
+        }
+      }
+      playerRoot.updateMatrixWorld(true);
       this.sceneManager.emit?.('xrLocomotion', { type: 'move', target: 'avatar', delta: _move.clone() });
       return;
     }

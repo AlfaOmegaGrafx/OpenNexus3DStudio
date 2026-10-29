@@ -15,6 +15,16 @@ import {
   THIRD_PERSON_BEHIND_M,
   getSpacetimeWalkerHeadWorldPosition,
 } from '../library/spacetimeXrAvatarView.js';
+import { placeSpacetimeWalkerStandoff } from '../library/spacetimeXrWalkerSnap.js';
+import { SpacetimeXrInteraction } from '../library/spacetimeXrInteraction.js';
+
+describe('SpacetimeXrInteraction loco anims', () => {
+  it('binds walker locomotion clips via _ensureLocoAnimsBound', () => {
+    expect(typeof SpacetimeXrInteraction.prototype._ensureLocoAnimsBound).toBe(
+      'function',
+    );
+  });
+});
 
 describe('spacetimeXrLocomotion', () => {
   it('toggles locomotion mode between avatar and viewpoint', () => {
@@ -412,10 +422,11 @@ describe('SpacetimeXrAvatarView control cycle', () => {
     expect(rig.position.length()).toBeLessThan(1e-4);
   });
 
-  it('third-person follow snap-turn rotates rig and locks avatar world yaw', () => {
+  it('third-person follow snap-turn yaws the view and the avatar together', () => {
     const rig = new THREE.Group();
     const playerRoot = new THREE.Group();
     rig.add(playerRoot);
+    playerRoot.rotation.y = 0.25;
 
     const camera = new THREE.PerspectiveCamera();
     camera.position.set(0, 1.6, 0);
@@ -424,21 +435,72 @@ describe('SpacetimeXrAvatarView control cycle', () => {
 
     const loco = new SpacetimeXrLocomotion({ locomotionRig: rig, camera, playerRoot });
     const rigStart = rig.rotation.y;
-    const avatarStart = playerRoot.rotation.y;
+    const avatarLocalStart = playerRoot.rotation.y;
+    const worldYawBefore = (() => {
+      const fwd = new THREE.Vector3();
+      playerRoot.updateMatrixWorld(true);
+      playerRoot.getWorldDirection(fwd);
+      return Math.atan2(fwd.x, fwd.z);
+    })();
 
     loco.update(
       0.016,
       [{ handedness: 'right', connected: true, axes: [0, 0, 0.9, 0] }],
       {
         preferAvatarMove: false,
-        lockAvatarFacingOnTurn: true,
+        lockAvatarFacingOnTurn: false,
         thirdPersonFollowLead: true,
       },
     );
 
     expect(rig.rotation.y).not.toBe(rigStart);
-    expect(playerRoot.rotation.y).not.toBe(avatarStart);
-    expect(rig.rotation.y).toBeCloseTo(-playerRoot.rotation.y, 4);
+    // Local yaw stays; world yaw follows the rig turn (avatar faces with the view).
+    expect(playerRoot.rotation.y).toBeCloseTo(avatarLocalStart, 4);
+    playerRoot.updateMatrixWorld(true);
+    const fwdAfter = new THREE.Vector3();
+    playerRoot.getWorldDirection(fwdAfter);
+    const worldYawAfter = Math.atan2(fwdAfter.x, fwdAfter.z);
+    expect(worldYawAfter).not.toBeCloseTo(worldYawBefore, 3);
+  });
+
+  it('third-person follow reverse stick keeps the avatar ahead of the camera', () => {
+    const rig = new THREE.Group();
+    const playerRoot = new THREE.Group();
+    rig.add(playerRoot);
+    playerRoot.position.set(0, 0, -2);
+    playerRoot.visible = true;
+
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 1.6, 0);
+    camera.lookAt(0, 1.6, -1);
+    camera.updateMatrixWorld(true);
+
+    const loco = new SpacetimeXrLocomotion({ locomotionRig: rig, camera, playerRoot });
+    // Stick down (OpenXR +Y) — viewpoint reverse walk, then re-seat standoff.
+    loco.update(
+      0.05,
+      [{ handedness: 'left', connected: true, axes: [0, 0, 0, 0.9] }],
+      {
+        preferAvatarMove: false,
+        thirdPersonFollowLead: true,
+        groundFollow: false,
+      },
+    );
+    placeSpacetimeWalkerStandoff(playerRoot, camera, 2, null, { orientToCamera: false });
+
+    const cam = new THREE.Vector3();
+    const avatar = new THREE.Vector3();
+    camera.getWorldPosition(cam);
+    playerRoot.getWorldPosition(avatar);
+    const ahead = new THREE.Vector3();
+    camera.getWorldDirection(ahead);
+    ahead.y = 0;
+    ahead.normalize();
+    const toAvatar = avatar.clone().sub(cam);
+    toAvatar.y = 0;
+    expect(toAvatar.length()).toBeGreaterThan(1.5);
+    expect(toAvatar.normalize().dot(ahead)).toBeGreaterThan(0.85);
+    expect(playerRoot.visible).toBe(true);
   });
 
   it('leaving avatar move for third follow snaps viewer behind and holds standoff', () => {

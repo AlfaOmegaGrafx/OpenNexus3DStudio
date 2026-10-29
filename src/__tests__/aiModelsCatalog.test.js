@@ -71,6 +71,11 @@ describe('aiModelsCatalog auto-rig helpers', () => {
     expect(getModelsForTaskType('mesh-uv-unwrapping').map((m) => m.value)).toContain(
       'xatlas_uv_unwrapping',
     );
+    expect(getModelsForTaskType('mesh-uv-unwrapping').map((m) => m.value)).toContain(
+      'autouv_uv_unwrapping',
+    );
+    expect(getModelsForTaskType('mesh-retopology').find((m) => m.value === 'instant_meshes_retopology')?.label)
+      .toBe('Instant Meshes');
     expect(getModelsForTaskType('mesh-editing-text').map((m) => m.value)).toContain(
       'voxhammer_text_mesh_editing',
     );

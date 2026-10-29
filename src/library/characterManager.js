@@ -18,7 +18,6 @@ import { ManifestDataManager } from "./manifestDataManager";
 import { WalletCollections } from "./walletCollections";
 import { buySolanaPurchasableAssets } from "./mint-utils"
 import { OwnedNFTTraitIDs } from "./ownedNFTTraitIDs";
-
 //import { Connection, PublicKey, Transaction, SystemProgram } from "@solana/web3.js";
 
 
@@ -982,15 +981,16 @@ export class CharacterManager {
      * Loads a custom trait based on group and URL.
      * @param {string} groupTraitID - ID of the trait group
      * @param {string} url - URL of the custom trait
+     * @param {{cullingLayer?: number}} [options] - per-trait overrides (Studio slot culling layer)
      * @returns {Promise<void>} Promise that resolves when trait is loaded
      */
-    loadCustomTrait(groupTraitID, url) {
+    loadCustomTrait(groupTraitID, url, options) {
       return new Promise(async (resolve, reject) => {
         // Check if manifest data is available
         if (this.manifestDataManager.hasExistingManifest()) {
           try {
             // Retrieve the selected custom trait using manifest data
-            const selectedTrait = this.manifestDataManager.getCustomTraitOption(groupTraitID, url);
+            const selectedTrait = this.manifestDataManager.getCustomTraitOption(groupTraitID, url, options);
             console.log(selectedTrait);
             // If the custom trait is found, load it into the avatar using the _loadTraits method
             if (selectedTrait) {
@@ -1557,7 +1557,7 @@ export class CharacterManager {
        * @param {import('@pixiv/three-vrm').VRMSpringBoneColliderGroup[]} colliderGroups
        */
       function addToJoints(colliderGroups) {
-        vrm.springBoneManager.joints.forEach((joint) => {
+        (vrm.springBoneManager?.joints ?? []).forEach((joint) => {
           for (const group of colliderGroups) {
   
             const joinGroup = joint.colliderGroups.find((cg)=>cg.name == group.name) 

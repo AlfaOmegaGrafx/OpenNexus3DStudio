@@ -106,11 +106,17 @@ export function bootPicoWebAppChrome() {
     document.documentElement.dataset.picoWebRuntime = runtime.webRuntime
   }
   if (typeof console !== 'undefined' && console.info) {
+    const iw = typeof window !== 'undefined' ? Number(window.innerWidth) || 0 : 0
+    const ih = typeof window !== 'undefined' ? Number(window.innerHeight) || 0 : 0
     console.info('[pico-webapp]', runtime.webRuntime, {
       picoWebApp: runtime.isPicoWebApp,
       webspatial: runtime.hasWebSpatialUa,
       standalone: runtime.displayModeStandalone,
-      volumeStartScene: true,
+      // Manifest intent (not a live OS probe — Start Scene type is install-time).
+      manifestStartSceneType: 'window',
+      innerWidth: iw,
+      innerHeight: ih,
+      faceAspect: ih > 0 ? Number((iw / ih).toFixed(3)) : null,
     })
   }
   registerPicoWebAppServiceWorker({ runtime })

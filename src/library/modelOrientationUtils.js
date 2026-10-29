@@ -23,9 +23,22 @@ export function isDgxApiExportedGltf(asset) {
   return isBlenderExportedGltf(asset);
 }
 
-/** Viewport re-export or DGX API Blender export — skip autoScale / yaw repair. */
+/**
+ * Coordinator anim_safe remounts (gold seats + identity joint rots).
+ * Must skip autoScale / scene-yaw or LeftHand world X flips −0.34 → +0.34.
+ */
+export function isAnimSafeGoldmeshGltf(asset) {
+  const generator = typeof asset?.generator === 'string' ? asset.generator : '';
+  return /anim_safe_goldmesh|OpenNexus anim_safe/i.test(generator);
+}
+
+/** Viewport re-export, DGX Blender, or anim_safe goldmesh — skip autoScale / yaw repair. */
 export function isPreservedOrientationGltf(asset) {
-  return isViewportExportedGltf(asset) || isBlenderExportedGltf(asset);
+  return (
+    isViewportExportedGltf(asset) ||
+    isBlenderExportedGltf(asset) ||
+    isAnimSafeGoldmeshGltf(asset)
+  );
 }
 
 /**
@@ -60,6 +73,24 @@ export function shouldPreserveExportedOrientation(options = {}, model, asset) {
 /** Uploaded .vrm scene root (not AIGC GLB). */
 export function isUploadedVrmRoot(model) {
   return Boolean(model?.userData?.vrm);
+}
+
+/**
+ * Imported GLB only. The camera sits on +Z, and these files show their back.
+ * One half-turn on Y brings the front around. VRM roots are left untouched.
+ * @param {import('three').Object3D} root
+ * @returns {boolean}
+ */
+export function faceImportedGlbTowardCamera(root) {
+  if (!root?.userData?.isImportedGlb) return false;
+  if (root.userData.vrm || root.userData.vrmNormalized || root.userData.vrmBindPassthrough) {
+    return false;
+  }
+  if (root.userData.glbFacingFixed) return false;
+  root.rotation.y += Math.PI;
+  root.userData.glbFacingFixed = true;
+  root.updateMatrixWorld?.(true);
+  return true;
 }
 
 /**

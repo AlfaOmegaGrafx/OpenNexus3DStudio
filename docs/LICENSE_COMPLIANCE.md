@@ -44,6 +44,15 @@ Attribution inventory (production npm): [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY
 
 ---
 
+## Findings — added (2026-09-20)
+
+| Package | SPDX | Class | Notes |
+|---------|------|-------|-------|
+| `@webspatial/react-sdk` | MIT | **OK** | PICO OS 6 WebSpatial SpatialBoot. Do **not** set `jsxImportSource` (SDK bug vs `styled-components`). |
+| `@webspatial/core-sdk` | MIT | **OK** | Peer of react-sdk. |
+
+---
+
 ## Findings — remaining hygiene
 
 ### P2 — LGPL (usually OK with conditions)
@@ -83,6 +92,19 @@ CONDITIONAL stacks (Hunyuan territory/MAU, TRELLIS aux, Krea revenue cap, Live S
 **Not installed:** Utopia, OKF agent-memory, Warp Skill Doctor, full Osmani pack, HumanLayer pack (including `improve-claude-md`).
 
 ---
+
+## Forks cleared for commercial use
+
+| Repo | SPDX | Verdict | Notes |
+|------|------|---------|-------|
+| [AlfaOmegaGrafx/livekit](https://github.com/AlfaOmegaGrafx/livekit) (canonical [livekit/livekit](https://github.com/livekit/livekit)) | Apache-2.0 | **OK** | DGX clone `~/livekit` @ `39622ccd` (2026-10-20). Not an OpenNexus npm dependency yet. `livekit-client` 2.23.0 is also Apache-2.0; audit again at install time. Self-host only. Do not vendor LiveKit Cloud terms into the product. |
+
+## Findings — added (2026-10-27)
+
+| Package | License | Class | Notes |
+|---------|---------|-------|-------|
+| `@circle-fin/bridge-kit` 1.16.1 | Apache-2.0 | **OK** | LICENSE file in the published tarball. npm `license` field is empty. USDC CCTP bridge. No custom fee is set. |
+| `@circle-fin/adapter-viem-v2` 1.19.3 | Apache-2.0 | **OK** | LICENSE file in the published tarball. Peer `viem` is MIT. |
 
 ## New dependency / repo checklist
 

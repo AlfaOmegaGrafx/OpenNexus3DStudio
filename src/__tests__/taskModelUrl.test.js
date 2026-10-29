@@ -197,6 +197,15 @@ describe('taskModelUrl', () => {
     expect(getTaskResultModelUrl(null)).toBeNull();
   });
 
+  it('keeps a clothing studio upload on the page', () => {
+    expect(resolveTaskModelUrl('/studio-uploads/abc.png', '/__dev_dgx_proxy')).toBe(
+      '/studio-uploads/abc.png',
+    );
+    expect(
+      resolveTaskModelUrl('/__dev_dgx_proxy/studio-uploads/abc.png', 'http://192.168.1.10:7842'),
+    ).toBe('/studio-uploads/abc.png');
+  });
+
   it('prefixes relative paths with api endpoint', () => {
     expect(resolveTaskModelUrl('/outputs/foo.glb', 'http://192.168.1.10:7842')).toBe(
       'http://192.168.1.10:7842/outputs/foo.glb',
@@ -223,6 +232,25 @@ describe('taskModelUrl', () => {
     expect(getTaskResultFbxUrl({ job_id: 'rig-job-1' })).toBe(
       '/api/v1/system/jobs/rig-job-1/download?asset=fbx',
     );
+  });
+
+  it('template_wrap prefers VRM for mesh URL and extension (animations / humanoid)', () => {
+    const wrap = {
+      job_id: 'wrap-1',
+      format: 'vrm',
+      rig_info: { rig_mode: 'template_wrap' },
+      output_mesh_path: '/outputs/rigged/body.vrm',
+      output_mesh_path_glb: '/outputs/rigged/body.glb',
+    };
+    expect(getTaskResultMeshUrl(wrap)).toBe(
+      '/api/v1/system/jobs/wrap-1/download?asset=vrm',
+    );
+    expect(getTaskResultFileExtension(wrap)).toBe('vrm');
+    expect(
+      inferModelFileExtensionFromSource(
+        'http://dgx-spark.local:7842/api/v1/system/jobs/wrap-1/download?asset=vrm',
+      ),
+    ).toBe('vrm');
   });
 
   it('getTaskResultFbxUrl derives path from output_fbx_path or glb sibling', () => {

@@ -18,6 +18,7 @@
  */
 
 import { openxrFloatParametersToWebXRRecord } from './openxrFaceParameterMap.js';
+import { picoFaceWeightsLookLikePico, picoFaceWeightsToWebXr } from './picoFaceShapeMap.js';
 import { resetFaceExpressionNeutralBaseline } from './xrExpressionTrackingDriver.js';
 
 /** Window global injected by `com.opennexus3dstudio.xrfacebridge` WebView evaluateJavascript. */
@@ -157,7 +158,7 @@ export function initNativeFaceBridge() {
         /** @type {Record<string, number>} */
         const rec = {};
         if (typeof obj.source === 'string') {
-          _lastSource = obj.source === 'openxr' || obj.source === 'jetpack' ? obj.source : 'unknown';
+          _lastSource = obj.source === 'openxr' || obj.source === 'jetpack' || obj.source === 'pico' ? obj.source : 'unknown';
         } else if (OPENXR_WEB_ENABLED && Array.isArray(obj.openxrParameters) && obj.openxrParameters.length > 0) {
           _lastSource = 'openxr';
         } else if (obj.weights && typeof obj.weights === 'object') {
@@ -175,6 +176,10 @@ export function initNativeFaceBridge() {
           const v = weights[k];
           const n = typeof v === 'number' ? v : Number(v);
           if (!Number.isNaN(n)) rec[k] = n;
+        }
+        if (picoFaceWeightsLookLikePico(rec)) {
+          Object.assign(rec, picoFaceWeightsToWebXr(rec));
+          _lastSource = 'pico';
         }
         const ts =
           typeof obj.t === 'number'

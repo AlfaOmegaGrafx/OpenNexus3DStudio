@@ -350,32 +350,98 @@ const MOUTH_OPEN_FRAGMENT =
 const MULTIVIEW_CONSISTENCY_FRAGMENT =
   'character turnaround sheet, identical character identity outfit colors and proportions across all views, even studio lighting, no dramatic cinematic shadows';
 
+/**
+ * Skin-tight base undergarments for neck-open / Blender body meshes.
+ * Outerwear stays in Appearance slots; body mesh is never fully bare or street-clothed.
+ * @param {''|'male'|'female'} gender
+ */
+export function headlessBodyUnderwearFragment(gender = '') {
+  const g = normalizeCharacterGender(gender);
+  if (g === 'male') {
+    return (
+      'wearing only skin-tight male boxer briefs (fitted underwear covering hips and groin), ' +
+      'NO shirt NO pants NO shorts over the briefs NO socks NO shoes NO outerwear NO jacket NO costume'
+    );
+  }
+  if (g === 'female') {
+    return (
+      'wearing only a skin-tight tube bra and skin-tight women\'s briefs (fitted underwear), ' +
+      'NO shirt NO pants NO dress NO skirt NO socks NO shoes NO outerwear NO jacket NO costume'
+    );
+  }
+  return (
+    'wearing only modest skin-tight briefs as base underwear, ' +
+    'NO shirt NO pants NO socks NO shoes NO outerwear NO jacket NO costume'
+  );
+}
+
+/**
+ * Relaxed open hand from the eagle, boar, and dragon T-pose references (2026-10-26).
+ * Each digit stays visible so image-to-3D does not fuse the fingers into one shape.
+ */
+const RELAXED_OPEN_HAND_POSE =
+  'relaxed open hands at the ends of the outstretched arms, ' +
+  'each finger separately visible, a clear gap between every finger so no two fingers touch or overlap, ' +
+  'fingers gently curved in a natural rest, thumb held out away from the index finger, ' +
+  'the hand turned so the gaps between the fingers can be seen, ' +
+  'NOT a fist, NOT fingers pressed together, NOT an edge-on hand';
+
+/** That relaxed hand, plus a nail on each digit. Repeated at the end of the neck-open prompt. */
+const HEADLESS_HAND_DETAIL =
+  `${RELAXED_OPEN_HAND_POSE}, ` +
+  'five separate digits on each hand, NOT fused into one shape, ' +
+  'a short human fingernail on the thumb and on every finger of both hands';
+
+/**
+ * Neck-open (underwear) body hand pose. Same wording as the clothed preview.
+ */
+const HEADLESS_BODY_HAND_POSE = HEADLESS_HAND_DETAIL;
+
 /** Neck-down body: leave open collar for head stitch / template_wrap. */
 const HEADLESS_BODY_FRAGMENT =
   'neck-down full body ONLY from collarbones to feet, ' +
   'NO HEAD whatsoever, no skull, no face, no hair, no ears, head completely omitted and cropped away, ' +
   'open neck stump with blank flat collar region for attaching a separate 3D head, ' +
-  'bare skin mannequin body with NO clothing NO fabric NO garments NO outfit NO shoes, ' +
   'humanoid template proportions, clean neck stump ending at the shoulders, ' +
   'strict T-pose: BOTH arms fully extended horizontally straight out to the left and right at shoulder height, ' +
-  'hands far from the torso, palms down, NOT crossed arms, NOT folded arms, NOT arms in front of chest, ' +
+  'hands far from the torso, NOT crossed arms, NOT folded arms, NOT arms in front of chest, ' +
   'NOT arms down, NOT A-pose, NOT hands on hips, ' +
-  'legs in a wide open stance with feet wider than shoulder-width, ' +
-  'clear air gap between the thighs calves and knees, left and right legs must not touch';
+  HEADLESS_BODY_HAND_POSE;
+
+/**
+ * Neck-open body leg stance (2026-10-24, pt190u): match the clothed preview, whose
+ * feet land about shoulder-width apart with a clear gap between the legs. Moderate on
+ * purpose (the 2026-10-23 wide straddle came out too wide); body_composition does not
+ * widen it.
+ * @param {{ body_composition?: string }} [opts]
+ * @returns {string}
+ */
+export function headlessLegStanceFragment(opts = {}) {
+  void opts;
+  return (
+    'legs straight with the feet about shoulder-width apart, ' +
+    'a clear gap between the left and right legs from the thighs down to the ankles, ' +
+    'NOT feet together, NOT legs touching, NOT a wide straddle'
+  );
+}
 
 /** Extra positive cues for models that ignore short bans (also mirrored in negative prompt). */
 const HEADLESS_BODY_ANTI_FRAGMENT =
   'avoid: head, face, hair, crossed arms, folded arms, hugging pose, arms across chest, ' +
-  'A-pose, arms at sides, clothing, outfit, shoes';
+  'A-pose, arms at sides, outerwear, outfit, shirt, pants, dress, skirt, shoes, socks, fully nude, bare genitals';
 
 /** Krea / diffusers negative_prompt for neck-open Body+Cloth bodies. */
 export const HEADLESS_BODY_NEGATIVE_PROMPT =
   'head, face, skull, hair, ears, eyes, nose, mouth, lips, chin, jaw, neck up, portrait, bust, ' +
   'crossed arms, folded arms, arms across chest, hugging pose, hands on hips, A-pose, arms at sides, ' +
-  'clothing, outfit, fabric, garments, shoes, boots, hat, helmet, accessories';
+  'shirt, pants, jeans, dress, skirt, jacket, coat, hoodie, outerwear, outfit, shoes, boots, socks, hat, helmet, ' +
+  'fully nude, naked genitals, bare breasts without tube bra, lingerie lace, lingerie set, bikini, ' +
+  'fused fingers, webbed fingers, fingers stuck together, mitten hands, closed fist, ' +
+  'missing fingernails, nail-less fingertips';
 
 /**
  * Body+Cloth Krea subject: physique comes from the character concept; clothing is fan-out only.
+ * Base mesh wears gender-specific skin-tight underwear only (not street clothes, not fully nude).
  * @param {string} characterConcept
  * @param {''|'male'|'female'} [gender]
  */
@@ -386,14 +452,15 @@ export function buildHeadlessBodySubjectPrompt(characterConcept, gender = '') {
       ? 'adult male neck-open humanoid mannequin body'
       : g === 'female'
         ? 'adult female neck-open humanoid mannequin body'
-        : 'bare neck-open humanoid mannequin body';
+        : 'neck-open humanoid mannequin body';
+  const underwear = headlessBodyUnderwearFragment(g);
   const concept = String(characterConcept || '').trim();
   if (!concept) {
-    return `${genderLead} for compositing`;
+    return `${genderLead} for compositing, ${underwear}`;
   }
   return (
     `${genderLead} for compositing, physique and proportions inspired by: ${concept}, ` +
-    'render NO clothing NO fabric NO garments NO outfit NO shoes on the body — all garments are added separately in Appearance slots'
+    `${underwear} — all outerwear and Appearance-slot garments are added separately`
   );
 }
 
@@ -402,31 +469,283 @@ const ISOLATED_GARMENT_FRAGMENT =
   'single isolated garment or accessory only, product shot on plain background, ' +
   'no person wearing it, no full human body, no head, no face';
 
+/** Hair is its own head accessory. The product shot is the hairstyle, not a portrait. */
+const HAIR_ISOLATED_FRAGMENT =
+  'isolated hairstyle only, sized to sit on one humanoid head, ' +
+  'hair volume with a clear opening where the head attaches, ' +
+  'no face, no eyes, no body, no clothing, plain studio backdrop, NOT a full person';
+
 /**
- * Worn clothing on a T-pose mannequin — required for Chest/Legs/Hands/Shoes/Waist
- * so appearance_component can align mesh pose to appearance_base bones.
- * Stance is deliberately wider than a closed T-pose so left/right limbs do not weld
- * (critical for boots, greaves, and thick body compositions).
+ * Clothing-only "ghost mannequin" product shot for Chest/Legs/Hands/Shoes/Waist/Body.
+ * The clothing keeps the shape and T-pose of the run's body (base.vrm bone fit in
+ * appearance_component) but NO body is drawn: image→3D must rebuild only the
+ * clothing piece, never skin, head, hands or feet (2026-10-23: the old
+ * "worn on a mannequin" wording made Krea draw whole bodies, which became
+ * whole-body slot pieces).
  */
 const WORN_TPOSE_GARMENT_FRAGMENT =
-  'garment worn on a featureless T-pose mannequin, arms extended horizontally to the sides, ' +
-  'legs straight in a wide open stance with feet planted wider than the hips and wider than shoulder-width, ' +
-  'large clear air gap between the thighs calves and knees, left and right legs must not touch at any point, ' +
-  'feet not touching, mannequin facing camera, garment correctly fitted and sized to the mannequin, ' +
-  'no face details, no hair, neutral grey mannequin';
+  'clothing-only ghost mannequin product shot, the clothing piece alone with an invisible body, ' +
+  'hollow clothing shaped as if worn by an invisible humanoid body standing in a T-pose, ' +
+  'empty openings at the neck, cuffs and hems with nothing inside, ' +
+  'NO visible body, NO skin, NO mannequin, NO person, NO head, NO face, NO neck, NO hands, NO feet, ' +
+  'clothing correctly sized for the body, neutral background';
+
+/** Per-slot clothing-only cues (T-pose fit per docs Pages/appearance.md). */
+const CLOTHING_ONLY_SLOT_FRAGMENTS = Object.freeze({
+  Chest:
+    'top or jacket only, sleeves extended straight out horizontally to the sides as in a T-pose, ' +
+    'sleeve ends open and empty, no pants, no shoes',
+  Body:
+    'full-body clothing only from the neck to the wrists and ankles, sleeves extended horizontally as in a T-pose, ' +
+    'legs of the clothing straight and only slightly apart, open empty neck, cuffs and ankle hems, ' +
+    'NO shoes, NO boots, NO footwear, NO gloves',
+  Legs:
+    'legwear only from the waist to the ankles, legs of the clothing straight and only slightly apart, ' +
+    'open empty waist and ankle hems, NO shoes, NO boots, NO footwear, NO top',
+  Waist:
+    'waist piece only (belt, sash or hip piece), shaped around an invisible waist, no pants, no top',
+  Shoes:
+    'a pair of footwear only, empty, side by side about hip-width apart as if worn by invisible feet, ' +
+    'toes pointing toward the camera, NO legs, NO feet, NO socks, NO skin',
+  Hands:
+    'a pair of empty gloves only, shaped as if worn on invisible hands of a T-pose body, ' +
+    `${RELAXED_OPEN_HAND_POSE}, ` +
+    'open empty wrist cuffs, NO hands, NO skin',
+});
+
+/**
+ * Words that name a garment class for one bone slot. A word that belongs to
+ * another slot is named in the Mage prompt so that piece is left out.
+ */
+const SLOT_GARMENT_WORDS = Object.freeze({
+  Chest: ['coat', 'jacket', 'vest', 'shirt', 'hoodie', 'cloak', 'cape', 'blazer', 'cardigan', 'overcoat', 'duster', 'tunic'],
+  Body: ['bodysuit', 'jumpsuit', 'leotard', 'catsuit', 'unitard', 'onesie'],
+  Legs: ['pants', 'trousers', 'shorts', 'leggings', 'shin', 'greave', 'greaves', 'knee', 'skirt', 'chaps', 'guard', 'guards'],
+  Waist: ['belt', 'sash', 'buckle', 'pouch', 'pouches', 'harness'],
+  Shoes: ['shoe', 'shoes', 'sneaker', 'sneakers', 'boot', 'boots', 'footwear', 'high-top', 'hightop'],
+  Hands: ['glove', 'gloves', 'gauntlet', 'gauntlets', 'mitt', 'mitts'],
+  Head: ['visor', 'cap', 'hat', 'helmet', 'mask', 'crown', 'headwear', 'goggles', 'hood'],
+  Hair: ['hair', 'locs', 'locks', 'braids', 'ponytail', 'bun', 'dread', 'dreads'],
+  Neck: ['necklace', 'choker', 'pendant', 'chain', 'scarf'],
+});
+
+/** Standalone words that name leftover clothing, not a color or a material. */
+const LABEL_JUNK_WORDS = new Set(['wear', 'outfit', 'clothing', 'apparel', 'costume']);
+
+/**
+ * Bone-sized pose for the garment that stays. The wording is the same for
+ * every avatar. The clothing name supplies the colors. 2026-10-25: naming
+ * this outfit's coat, visor, and belt inside the cue kept the neighboring pieces.
+ */
+const PREVIEW_SPLIT_SLOT_CUE = Object.freeze({
+  Chest:
+    'Keep only the coat or jacket: its collar, the open front, and both sleeves stretched straight out to the wrists. The inside of the coat is empty.',
+  Body:
+    'Keep the one-piece body garment only, in a T-pose. The arms stay straight out to the wrists. ' +
+    'The legs stay straight and shoulder-width apart, down to the ankles. The neck, wrist, and ankle openings stay empty. ' +
+    'It stays as tall as the body from the neck to the ankles.',
+  Legs:
+    'Keep the leg garment only. Both legs stay straight and shoulder-width apart, from the hips to just above the ankles. ' +
+    'Nothing is on the feet. Nothing is above the hips. It stays as long as the leg bones.',
+  LegsPlates:
+    'Keep only the two lower-leg plates, one on each shin. Each plate runs from just below the knee to just above the ankle and stays that size. ' +
+    'The legs stay straight and shoulder-width apart. Nothing covers the thighs, the hips, or the feet.',
+  Waist:
+    'Keep the hip band only. It stays a horizontal band around the hips, only as tall as a belt and no wider than the hips. ' +
+    'Nothing hangs onto the legs or the chest.',
+  Shoes:
+    'Keep the pair of shoes only. They stay side by side, hip-width apart, toes pointing forward, empty inside. ' +
+    'Each shoe stays as long as a foot. A high collar stops at the lower shin. No leg continues above that.',
+  Hands:
+    'Keep the pair of gloves only, in a T-pose. They stay apart. Each hand stays relaxed and open. ' +
+    'Each finger stays separately visible, with a clear gap so no two fingers touch or overlap. ' +
+    'The fingers stay gently curved. The thumb stays out away from the index finger. ' +
+    'Each glove is only a hand plus a short forearm cuff. No sleeve continues above the cuff.',
+  Head:
+    'Keep the head accessory only. It stays no bigger than the skull and sits where the head was. ' +
+    'No face, no hair, no neck, and no shoulders remain.',
+  Hair:
+    'Keep the hair only. It stays the same size and shape it already has on the skull. No face, no hat, and no body remain.',
+  Neck:
+    'Keep the neck band only. It stays one thin ring, only as tall as the neck bone, empty in the middle. ' +
+    'It does not cover the head or the chest.',
+});
+
+function tokenOwnsSlot(token, slot) {
+  const words = SLOT_GARMENT_WORDS[slot] || [];
+  return words.some((word) => token === word || token.includes(word));
+}
+
+/** Words in this piece's own name that belong to a different slot, or that just mean "clothing". */
+export function clothingLabelOmitWords(label, slot) {
+  const slotName = String(slot || '').trim();
+  const tokens = String(label || '').split(/[^a-z0-9+-]+/i).filter(Boolean);
+  const omit = [];
+  tokens.forEach((token) => {
+    const low = token.toLowerCase();
+    if (LABEL_JUNK_WORDS.has(low)) {
+      omit.push(low);
+      return;
+    }
+    if (tokenOwnsSlot(low, slotName)) return;
+    const foreign = Object.keys(SLOT_GARMENT_WORDS).some(
+      (other) => other !== slotName && tokenOwnsSlot(low, other),
+    );
+    if (foreign) omit.push(low);
+  });
+  return [...new Set(omit)];
+}
+
+function garmentWordsInLabel(label) {
+  const tokens = String(label || '')
+    .toLowerCase()
+    .split(/[^a-z0-9+-]+/i)
+    .filter(Boolean);
+  const allWords = Object.values(SLOT_GARMENT_WORDS).flat();
+  const found = [];
+  tokens.forEach((token) => {
+    const match = allWords
+      .filter((word) => token === word || token.includes(word))
+      .sort((a, b) => b.length - a.length)[0];
+    if (match && !found.includes(match)) found.push(match);
+  });
+  return found;
+}
+
+/** Short garment classes named by the other pieces, in the order the user wrote them. */
+export function siblingGarmentClasses(siblings) {
+  const classes = [];
+  (Array.isArray(siblings) ? siblings : []).forEach((label) => {
+    const words = garmentWordsInLabel(label);
+    const phrase = words.join(' ').trim();
+    if (phrase && !classes.includes(phrase)) classes.push(phrase);
+  });
+  return classes;
+}
+
+function keptMaterialPhrase(label, slot) {
+  const omit = new Set(clothingLabelOmitWords(label, slot));
+  const kept = String(label || '')
+    .trim()
+    .split(/\s+/)
+    .filter((word) => {
+      const low = word.toLowerCase().replace(/[^a-z0-9+-]/gi, '');
+      return low && !omit.has(low);
+    });
+  return kept.join(' ').trim() || 'this garment';
+}
+
+const PREVIEW_SPLIT_SLOT_BONES = Object.freeze({
+  Chest: 'the chest, spine, shoulder, and upper-arm bones only',
+  Body: 'the hips, spine, shoulder, and upper-arm bones only',
+  Legs: 'the hip, upper-leg, lower-leg, and foot bones only',
+  LegsPlates: 'the lower-leg bones only',
+  Waist: 'the hip bones and the top of the thigh bones only',
+  Shoes: 'the foot and toe bones only',
+  Hands: 'the hand and forearm bones only',
+  Head: 'the head bone only',
+  Hair: 'the head bone only',
+  Neck: 'the neck bone only',
+});
+
+function previewSplitCueKey(label, slot) {
+  const slotName = String(slot || '').trim();
+  if (slotName === 'Legs' && /\b(shin|greave|greaves|knee)\b/i.test(String(label || ''))) {
+    return 'LegsPlates';
+  }
+  return slotName;
+}
+
+/**
+ * Mage Edit instruction that lifts one garment off the Krea fully clothed preview.
+ * The pose and the size match that slot's bones. Other pieces are omitted by the
+ * names the user gave them.
+ * @param {string} label
+ * @param {string} slot
+ * @param {string} [extra] typed Mage Edit note
+ * @param {string[]} [siblings] the other clothing names in this outfit
+ * @param {{ slotView?: boolean }} [options] true when the picture is already the bone-slot cut
+ */
+export function clothedPreviewGarmentIsolationPrompt(label, slot, extra = '', siblings = [], options = {}) {
+  const piece = String(label || '').trim() || 'this garment';
+  const slotName = String(slot || '').trim();
+  const cueKey = previewSplitCueKey(piece, slotName);
+  const cue = PREVIEW_SPLIT_SLOT_CUE[cueKey];
+  const material = keptMaterialPhrase(piece, slotName);
+  const omitWords = clothingLabelOmitWords(piece, slotName);
+  const otherLabels = (Array.isArray(siblings) ? siblings : [])
+    .map((name) => String(name || '').trim())
+    .filter((name) => name && name.toLowerCase() !== piece.toLowerCase());
+  const otherClasses = siblingGarmentClasses(otherLabels);
+  const eraseList = otherClasses.length ? `the ${otherClasses.join(', the ')}, and the person` : 'the person';
+  const pantsNote = omitWords.includes('wear') ? ' Erase the pants. The pants are not this piece.' : '';
+  const bones = PREVIEW_SPLIT_SLOT_BONES[cueKey];
+  if (options?.slotView) {
+    const parts = [
+      `This picture is already the ${slotName || 'clothing'} piece, cut from the clothed preview, in its pose and at its real size.`,
+      'Keep those pixels.',
+      `Keep the colors, materials, prints, and seams from "${material}".`,
+      'Erase a leftover edge of any other garment. Do not draw clothing that is not already in this cut.',
+    ];
+    if (slotName === 'Waist') {
+      parts.push('The body showing through the belt is not part of the belt. Erase it and continue the belt across that gap.');
+    }
+    if (cueKey === 'LegsPlates') {
+      parts.push('Erase any fabric along the top edge that is not the plate.');
+    }
+    parts.push('Do not draw a person. Leave the plain white background.');
+    if (bones) parts.push(`This piece is weighted to ${bones}.`);
+    const note = String(extra || '').trim();
+    if (note) parts.push(note);
+    return parts.join(' ');
+  }
+  const parts = [
+    `Edit this photo so it shows only one clothing piece: ${material} (${slotName || 'clothing'}).`,
+    'Keep that piece visible, with its exact colors, materials, prints, seams, and details.',
+    'Erase every garment that is not this piece.',
+    'The picture must not contain any other clothing part.',
+    'Leave a plain white background.',
+    'Do not draw a person, a mannequin, or an empty white frame with no garment.',
+  ];
+  if (cue) parts.push(cue);
+  parts.push(`Erase ${eraseList}.${pantsNote}`);
+  if (bones) parts.push(`This piece is weighted to ${bones}.`);
+  const note = String(extra || '').trim();
+  if (note) parts.push(note);
+  return parts.join(' ');
+}
+
+/** Krea negative_prompt for clothing-only pieces (worn + isolated product shots). */
+export const CLOTHING_ONLY_NEGATIVE_PROMPT =
+  'person, human, model, body, mannequin, dress form, torso, skin, bare skin, nude, naked, ' +
+  'head, face, hair, neck, arms, legs, bare hands, fingers, bare feet, toes, portrait, full body shot';
+
+/** Per-slot additions to the clothing-only negative prompt. */
+const CLOTHING_ONLY_NEGATIVE_EXTRA = Object.freeze({
+  Legs: 'shoes, boots, sneakers, footwear, socks, shirt, jacket',
+  Body: 'shoes, boots, sneakers, footwear, gloves',
+  Chest: 'pants, trousers, shoes',
+  Waist: 'pants, trousers, shirt, shoes',
+});
+
+/** Hands and Hair keep their own part wording out of the negative. */
+function clothingOnlyNegativePrompt(slot) {
+  let neg = CLOTHING_ONLY_NEGATIVE_PROMPT;
+  if (slot === 'Hands') neg = neg.replace(', fingers', '');
+  if (slot === 'Hair') neg = neg.replace(', hair', '');
+  const extra = CLOTHING_ONLY_NEGATIVE_EXTRA[slot];
+  return extra ? `${neg}, ${extra}` : neg;
+}
 
 /** Extra worn-mannequin cues when Hands need finger topology for TRELLIS. */
-export const TPOSE_HAND_ORIENTATION_FRAGMENT =
-  'standard T-pose hand orientation matching humanoid bone bind: ' +
-  'palms facing straight down toward the floor, thumbs pointing forward toward the camera, ' +
-  'NOT palms facing forward, NOT palms facing the camera, NOT thumbs pointing up, NOT a thumbs-up pose';
+export const TPOSE_HAND_ORIENTATION_FRAGMENT = RELAXED_OPEN_HAND_POSE;
 
 const WORN_HANDS_FINGER_FRAGMENT =
   `${TPOSE_HAND_ORIENTATION_FRAGMENT}, ` +
   'hands with fingers clearly separated, visible gaps between thumb index and middle fingers, ' +
   'distinct individual fingers not a fused blob; for mittens a separate thumb pouch with fused finger shell is OK';
 
-/** Body compositions that need an extra-wide stance for skin-weight separation. */
+/** Body compositions kept for callers/tests; they no longer widen any stance (2026-10-23). */
 export const WIDE_LEG_STANCE_BODY_COMPOSITIONS = Object.freeze(
   new Set(['fat', 'chubby', 'plus_size', 'stocky', 'curvy', 'muscular']),
 );
@@ -446,6 +765,23 @@ const HEADLESS_MANNEQUIN_GENDER_FRAGMENTS = Object.freeze({
     'NOT male, NOT masculine, NOT man',
 });
 
+/** Clothing-only: gender sets the cut, never a drawn body. */
+const CLOTHING_GENDER_FIT_FRAGMENTS = Object.freeze({
+  male: 'menswear cut for an adult male body',
+  female: 'womenswear cut for an adult female body',
+});
+
+/**
+ * Body composition as clothing sizing ("sized for a muscular body"), so the piece
+ * still fits the run's body without drawing it.
+ * @param {{ body_composition?: string }} opts
+ */
+function clothingBodyFitFragment(opts = {}) {
+  const c = normalizeBodyComposition(opts.body_composition);
+  if (!c || c === 'average') return '';
+  return `clothing sized and cut to fit a ${c.replace(/_/g, '-')} body`;
+}
+
 const MANNEQUIN_GENDER_FRAGMENTS = Object.freeze({
   male: 'male mannequin proportions',
   female: 'female mannequin proportions',
@@ -457,6 +793,84 @@ const ETHNICITY_FRAGMENTS = Object.freeze({
   white: 'European facial features',
   middle_eastern: 'Middle Eastern facial features',
 });
+
+/** Neck-open body has no face. Ethnicity has to land on the skin. */
+const ETHNICITY_BODY_SKIN_FRAGMENTS = Object.freeze({
+  asian: 'light to medium warm beige human skin on the chest, stomach, arms, hands, and legs',
+  black:
+    'dark brown African human skin on the chest, stomach, arms, hands, and legs, deep brown complexion, not pale, not grey, not light tan plastic',
+  white: 'light European human skin on the chest, stomach, arms, hands, and legs',
+  middle_eastern:
+    'olive to medium tan Middle Eastern human skin on the chest, stomach, arms, hands, and legs',
+});
+
+/**
+ * Body skin follows the complexion swatch when one was sampled.
+ * @param {unknown} phrase
+ * @param {unknown} hex
+ * @returns {string}
+ */
+export function bodyComplexionFromSwatch(phrase, hex) {
+  const tone = String(phrase || '').trim();
+  const color = String(hex || '').trim();
+  if (!tone && !color) return '';
+  const swatch = [tone, color && !tone.toLowerCase().includes(color.toLowerCase()) ? color : '']
+    .filter(Boolean)
+    .join(', ');
+  return (
+    `body skin matches the complexion swatch exactly: ${swatch}, ` +
+    'the same complexion on the chest, stomach, arms, hands, and legs'
+  );
+}
+
+/**
+ * Clothed preview head. The face is the ICT head from the rig, not a new portrait.
+ * Skin follows the complexion swatch. Ethnicity is only the fallback when no swatch exists.
+ * @param {unknown} ethnicity
+ * @param {{ skin_tone_phrase?: string, skin_tone_hex?: string }} [swatch]
+ * @returns {string}
+ */
+export function garbedPreviewIctHeadFragment(ethnicity, swatch = {}) {
+  const id = normalizeCharacterEthnicity(ethnicity);
+  const skin =
+    bodyComplexionFromSwatch(swatch.skin_tone_phrase, swatch.skin_tone_hex) ||
+    ETHNICITY_BODY_SKIN_FRAGMENTS[id] ||
+    '';
+  return [
+    'the head and face are the ICT humanoid template head from the face rig',
+    'simple rigged template face, not a unique photoreal portrait',
+    skin,
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/**
+ * Fully clothed preview prompt. Face is the ICT head. Hands stay spread with nails.
+ * Ethnicity colors the skin and does not add a photoreal facial-features line.
+ * @param {string} subject
+ * @param {object} [opts]
+ * @returns {{ prompt: string, promptOptions: object }}
+ */
+export function composeGarbedBodyPreviewPrompt(subject, opts = {}) {
+  const promptOptions = normalizeTextToImagePromptOptions({
+    ...STUDIO_GARBED_BODY_TEXT_TO_IMAGE_OPTIONS,
+    character_gender: opts.character_gender || '',
+    body_composition: opts.body_composition || '',
+    stature_cm: opts.stature_cm,
+    skin_tone_phrase: opts.skin_tone_phrase || '',
+    skin_tone_hex: opts.skin_tone_hex || '',
+  });
+  const base = buildTextToImagePrompt(String(subject || '').trim(), promptOptions);
+  const prompt = [
+    base,
+    garbedPreviewIctHeadFragment(opts.character_ethnicity, opts),
+    HEADLESS_HAND_DETAIL,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return { prompt, promptOptions };
+}
 
 const BODY_COMPOSITION_FRAGMENTS = Object.freeze({
   skinny: 'skinny body composition, very thin frame, low body fat, narrow waist and limbs',
@@ -566,46 +980,18 @@ export function normalizeBodyComposition(value) {
  * @returns {string}
  */
 export function wornLegStanceFragment(opts = {}) {
-  const composition = normalizeBodyComposition(opts.body_composition);
-  const wide = WIDE_LEG_STANCE_BODY_COMPOSITIONS.has(composition);
+  // 2026-10-23 clothing-only: no wide stance (legs came out too wide and did not fit
+  // the body); the clothing keeps the body's own stance. body_composition is ignored.
   const slot = String(opts.appearance_slot || '').trim();
-  const footwearSlot = slot === 'Shoes';
-
-  if (footwearSlot) {
-    if (wide) {
+  if (slot === 'Shoes') {
       return (
-        'extra-wide straddle stance for a thick heavyset body, ' +
-        'feet planted about 1.5 to 2× shoulder-width apart, ' +
-        'very large clear air gap between the thighs calves knees and any boots or greaves, ' +
-        'left and right footwear plates must not touch or overlap at the knees or ankles, ' +
-        'NOT a narrow stance, NOT feet together, NOT knees touching'
+      'footwear side by side about hip-width apart, left and right footwear must not touch, ' +
+      'NOT merged into one block'
       );
     }
     return (
-      'wide footwear stance for clean left/right mesh separation, ' +
-      'feet planted about 1.25 to 1.5× shoulder-width apart, ' +
-      'clear visible air gap between the thighs calves and knees, ' +
-      'left and right shoes or boots must not touch or overlap at the knees shins or ankles, ' +
-      'each boot independently readable for 3D skin-weight segmentation, ' +
-      'NOT feet together, NOT a closed narrow stance, NOT knees touching'
-    );
-  }
-
-  if (wide) {
-    return (
-      'extra-wide straddle stance for a thick heavyset body, ' +
-      'bare mannequin feet planted about 1.5 to 2× shoulder-width apart, ' +
-      'very large clear air gap between the thighs calves and knees, ' +
-      'NO shoes, NO boots, NO sneakers, NO footwear attached to the garment, ' +
-      'NOT a narrow stance, NOT feet together, NOT knees touching'
-    );
-  }
-  return (
-    'wide open stance for clean left/right mesh separation, ' +
-    'bare mannequin feet planted about 1.25 to 1.5× shoulder-width apart, ' +
-    'clear visible air gap between the thighs calves and knees, ' +
-    'NO shoes, NO boots, NO sneakers, NO footwear — garment ends at the hem with bare ankles, ' +
-    'NOT feet together, NOT a closed narrow stance, NOT knees touching'
+    'legs of the clothing straight and only slightly apart, ' +
+    'NO shoes, NO boots, NO sneakers, NO footwear attached to the clothing'
   );
 }
 
@@ -634,6 +1020,19 @@ export function cmToFeetInches(cm) {
     inches = 0;
   }
   return { feet, inches };
+}
+
+/**
+ * Inches box text. A converted 0 is left blank so a click does not insert 0
+ * before the number the user types.
+ * @param {number|string|null|undefined} inches
+ * @returns {string}
+ */
+export function heightInchesFieldText(inches) {
+  if (inches == null || inches === '') return '';
+  const text = String(inches).trim();
+  if (!text || Number(text) === 0) return '';
+  return text;
 }
 
 /** @param {number} feet @param {number} inches */
@@ -839,7 +1238,7 @@ export function buildTextToImagePrompt(basePrompt, options, extra = {}) {
     if (opts.headless_body) {
       parts.push(HEADLESS_MANNEQUIN_GENDER_FRAGMENTS[opts.character_gender]);
     } else if (opts.worn_tpose_garment) {
-      parts.push(MANNEQUIN_GENDER_FRAGMENTS[opts.character_gender]);
+      parts.push(CLOTHING_GENDER_FIT_FRAGMENTS[opts.character_gender]);
     } else if (!opts.isolated_garment) {
       parts.push(GENDER_FRAGMENTS[opts.character_gender]);
     }
@@ -847,6 +1246,7 @@ export function buildTextToImagePrompt(basePrompt, options, extra = {}) {
   if (
     opts.character_ethnicity &&
     ETHNICITY_FRAGMENTS[opts.character_ethnicity] &&
+    !opts.headless_body &&
     !opts.isolated_garment &&
     !opts.worn_tpose_garment
   ) {
@@ -860,35 +1260,35 @@ export function buildTextToImagePrompt(basePrompt, options, extra = {}) {
     parts.push(opts.skin_tone_phrase);
   }
   // Physique (composition / height / weight) — body + neck-open + worn mannequin; not isolated garments.
-  if (!opts.isolated_garment && !opts.creature_rig_ready) {
+  if (!opts.isolated_garment && !opts.creature_rig_ready && !opts.worn_tpose_garment) {
     parts.push(...buildBodyPhysiquePromptParts(opts));
   }
 
   if (opts.worn_tpose_garment) {
+    // Clothing-only: the body's physique only sizes the clothing (no body drawn).
+    const fit = clothingBodyFitFragment(opts);
+    if (fit) parts.push(fit);
     parts.push(WORN_TPOSE_GARMENT_FRAGMENT);
-    const slot = String(opts.appearance_slot || '');
-    if (slot === 'Hands') {
-      parts.push(WORN_HANDS_FINGER_FRAGMENT);
-    } else if (slot === 'Shoes' || slot === 'Legs' || slot === 'Body') {
-      parts.push(
-        wornLegStanceFragment({
-          ...opts,
-          appearance_slot: slot || opts.appearance_slot,
-        }),
-      );
-    }
+    const slotFrag = CLOTHING_ONLY_SLOT_FRAGMENTS[String(opts.appearance_slot || '')];
+    if (slotFrag) parts.push(slotFrag);
   } else if (opts.headless_body) {
     parts.push(HEADLESS_BODY_FRAGMENT);
+    parts.push(headlessBodyUnderwearFragment(opts.character_gender));
     parts.push(HEADLESS_BODY_ANTI_FRAGMENT);
-    parts.push(TPOSE_HAND_ORIENTATION_FRAGMENT);
-    parts.push(
-      wornLegStanceFragment({
-        ...opts,
-        appearance_slot: opts.appearance_slot || 'Body',
-      }),
-    );
+    // Relaxed open hand: each finger stays visible. An edge-on hand stacks the digits.
+    const swatchSkin = bodyComplexionFromSwatch(opts.skin_tone_phrase, opts.skin_tone_hex);
+    if (swatchSkin) {
+      parts.push(swatchSkin);
+    } else {
+      const bodySkin = ETHNICITY_BODY_SKIN_FRAGMENTS[opts.character_ethnicity];
+      if (bodySkin) parts.push(bodySkin);
+    }
+    parts.push(HEADLESS_BODY_HAND_POSE);
+    parts.push(headlessLegStanceFragment(opts));
   } else if (opts.isolated_garment) {
-    parts.push(ISOLATED_GARMENT_FRAGMENT);
+    parts.push(
+      opts.appearance_slot === 'Hair' ? HAIR_ISOLATED_FRAGMENT : ISOLATED_GARMENT_FRAGMENT,
+    );
   } else if (opts.full_body) {
     parts.push('full body shot, head to toe visible');
   }
@@ -942,6 +1342,9 @@ export function buildTextToImageNegativePrompt(options) {
   const opts = normalizeTextToImagePromptOptions(options);
   if (opts.headless_body) {
     return HEADLESS_BODY_NEGATIVE_PROMPT;
+  }
+  if (opts.worn_tpose_garment || opts.isolated_garment) {
+    return clothingOnlyNegativePrompt(String(opts.appearance_slot || ''));
   }
   return '';
 }

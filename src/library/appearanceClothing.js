@@ -19,6 +19,7 @@ import { wornLegStanceFragment, TPOSE_HAND_ORIENTATION_FRAGMENT } from './textTo
 export const APPEARANCE_SLOTS = [
   'Body',
   'Head',
+  'Hair',
   'Hands',
   'Shoes',
   'Chest',
@@ -53,6 +54,7 @@ export const APPEARANCE_SLOT_CULLING_LAYER = Object.freeze({
   Shoes: APPEARANCE_TRAIT_CULLING_LAYER.CLOTHING,
   Hands: APPEARANCE_TRAIT_CULLING_LAYER.ACCESSORY,
   Head: APPEARANCE_TRAIT_CULLING_LAYER.ACCESSORY,
+  Hair: APPEARANCE_TRAIT_CULLING_LAYER.NO_CULL, // docs Pages/appearance.md: −1 hair
   Neck: APPEARANCE_TRAIT_CULLING_LAYER.ACCESSORY,
 });
 
@@ -85,6 +87,10 @@ const NAME_TO_SLOT = [
     'Hands',
   ],
   [
+    /\b(hairstyles?|haircuts?|hair|wigs?|ponytails?|pigtails?|braids?|dreadlocks?|dreadlock\s+ponytail|locs|afro|mohawk|buzz\s*cut|bangs|cornrows?|caesar(?:\s+cut)?|bob\s+cut|side\s+bob|pixie\s+cut|undercut|man\s+bun|space\s+buns?)\b/i,
+    'Hair',
+  ],
+  [
     /\b((?:eye)?glass(?:es)?|sunglass(?:es)?|spectacles?|earring|earrings|hat|cap|helmet|hood|crown|headwear|mask|beanie|visor)\b/i,
     'Head',
   ],
@@ -109,7 +115,9 @@ const SLOT_ALIASES = {
   pyjamas: 'Body',
   onesie: 'Body',
   jumpsuit: 'Body',
-  hair: 'Head',
+  hair: 'Hair',
+  hairstyle: 'Hair',
+  wig: 'Hair',
   face: 'Head',
   eyewear: 'Head',
   glasses: 'Head',
@@ -222,6 +230,44 @@ export const ACCESSORY_SEGMENT = Object.freeze({
 
 /** Slots that support multiple segmented accessories. */
 export const MULTI_ACCESSORY_SLOTS = Object.freeze(new Set(['Head', 'Hands', 'Neck']));
+/**
+ * Slots whose rigged pieces stack when equipped (2nd+ piece goes into an overlay
+ * trait group `<Slot>_<n>` instead of replacing the first). Waist holds pants +
+ * shin guards together (legwear maps to Waist; the pack has no Legs group).
+ */
+export const STACKABLE_EQUIP_SLOTS = Object.freeze(new Set(['Waist']));
+
+/**
+ * Register (once) a hidden overlay trait group `<slot>_<index>` cloned from the
+ * base pack group so a second piece can be equipped beside the first. Not added
+ * to manifest.modelTraits, so it never shows as a tile group or in randomize.
+ * @returns {string|null} overlay group id, or null when it can't be created
+ */
+export function ensureStackedTraitGroup(characterManager, slot, index) {
+  const md = characterManager?.manifestDataManager?.mainManifestData;
+  const map = md?.modelTraitsMap;
+  if (!map || !(index >= 2)) return null;
+  const id = `${slot}_${index}`;
+  if (map.has(id)) return id;
+  const base = map.get(slot);
+  if (!base || typeof base.constructor !== 'function') return null;
+  try {
+    const overlay = new base.constructor(md, {
+      trait: id,
+      name: `${base.name || slot} (layer ${index})`,
+      iconSvg: base.iconSvg,
+      cameraTarget: base.cameraTarget,
+      cullingDistance: base.cullingDistance,
+      cullingLayer: base.cullingLayer,
+      collection: [],
+    });
+    map.set(id, overlay);
+    return id;
+  } catch (err) {
+    console.warn('[Appearance] could not create stacked group', id, err?.message || err);
+    return null;
+  }
+}
 
 /**
  * Incompatible segments at the same attachment point.
@@ -539,19 +585,29 @@ export function pickCompatibleAccessoryItems(slot, pool, rng = Math.random) {
 
 /**
  * Build auto-rig request fields for Appearance clothing fit.
- * @param {{ appearance_slot?: string, objectName?: string }} [options]
+ * @param {{
+ *   appearance_slot?: string,
+ *   objectName?: string,
+ *   fit_body_job_id?: string|null,
+ *   fit_body_vrm?: string|null,
+ * }} [options]
  */
 export function buildAppearanceComponentAutoRigOptions(options = {}) {
   const slot =
     normalizeAppearanceSlot(options.appearance_slot) ||
     inferAppearanceSlot({ objectName: options.objectName }) ||
     'Legs';
-  return {
+  const out = {
     rig_mode: AUTO_RIG_MODES.APPEARANCE_COMPONENT,
     appearance_slot: slot,
     output_format: 'vrm',
     model_preference: APPEARANCE_COMPONENT_RIG_MODEL_ID,
   };
+  const fitJob = String(options.fit_body_job_id || '').trim();
+  const fitVrm = String(options.fit_body_vrm || '').trim();
+  if (fitJob) out.fit_body_job_id = fitJob;
+  if (fitVrm) out.fit_body_vrm = fitVrm;
+  return out;
 }
 
 /**
@@ -895,25 +951,25 @@ const CUT_PROMPT_FRAGMENTS = Object.freeze({
 /** Slot-specific mesh-ready framing (Krea → TRELLIS). */
 const SLOT_MESH_READY_FRAGMENTS = Object.freeze({
   Body:
-    'full-body one-piece garment on a T-pose mannequin from shoulders to ankles, ' +
+    'full-body one-piece clothing only from the neck to the wrists and ankles, shaped as if worn by an invisible body, ' +
     'single continuous outfit covering torso and legs, NOT separate top and pants, ' +
-    'arms and legs clearly separated, bare feet wider than shoulder-width with a clear air gap between the knees, ' +
-    'NO shoes, NO boots, NO sneakers attached',
+    'sleeves and legs of the clothing clearly separated, ' +
+    'NO shoes, NO boots, NO sneakers attached, NO feet, NO hands, NO head',
   Hands:
-    'hands accessory on a T-pose mannequin; ' +
+    'hands clothing shaped as if worn on invisible T-pose hands, no hands or skin shown; ' +
     'for bracelets or wristbands show jewelry on the named wrist only (left, right, or both) at true wrist scale; ' +
     'for wristwatches show a readable watch face on the named wrist only; ' +
     'for boxing gloves show a matched pair of padded gloves, one on each hand, covering the wrists (no separate bracelets)',
   Legs:
-    'legs garment only on a T-pose mannequin in a wide open stance with clear air gap between the thighs calves and knees, ' +
-    'bare mannequin feet planted wider than shoulder-width apart, left and right legs must not touch, ' +
-    'NO shoes, NO boots, NO sneakers, NO footwear — pants or shorts end at the hem with bare ankles visible, ' +
-    'NOT feet together, NOT crossed legs, NOT knees touching, inner leg seams visible for 3D skin-weight segmentation',
+    'legwear only from the waist to the ankles, shaped as if worn by an invisible body, ' +
+    'legs of the clothing straight and only slightly apart, ' +
+    'NO shoes, NO boots, NO sneakers, NO footwear, NO feet — pants or shorts end at an open empty hem, ' +
+    'NOT crossed legs, inner leg seams visible for 3D skin-weight segmentation',
   Shoes:
-    'boots or shoes on a T-pose mannequin with feet wider than shoulder-width apart, ' +
-    'large clear air gap between left and right footwear at the ankles shins and knees, ' +
-    'boot plates and kneecaps must not touch or overlap, ' +
-    'NOT feet together, NOT merged into one block, each boot independently readable for 3D skin-weight segmentation',
+    'a pair of empty boots or shoes only, side by side about hip-width apart as if worn by invisible feet, ' +
+    'left and right footwear must not touch or overlap, ' +
+    'NOT merged into one block, each boot independently readable for 3D skin-weight segmentation, ' +
+    'NO legs, NO feet, NO skin',
   Neck:
     'tiny neck jewelry only, pendant or choker that fits a human neck collar, ' +
     'product scale about 3 to 8 centimeters, plain studio backdrop, ' +
@@ -922,10 +978,14 @@ const SLOT_MESH_READY_FRAGMENTS = Object.freeze({
     'single head accessory sized for one human head — hat, glasses, sunglasses, or earrings as specified, ' +
     'head-only product shot, wearable human scale, NOT oversized, NOT full body, NOT torso scale; ' +
     'for earrings show left ear, right ear, or both ears as named; for glasses show a clear frame and lenses',
+  Hair:
+    'isolated hairstyle only, sized to sit on one humanoid head, ' +
+    'hair volume with a clear opening where the head attaches, ' +
+    'no face, no eyes, no body, no clothing, plain studio backdrop, NOT a full person',
 });
 
 /**
- * Hands mesh-ready framing: always T-pose palm-down bind; mittens keep thumb-pouch topology.
+ * Hands mesh-ready framing: relaxed open hand, each finger visible; mittens keep thumb-pouch topology.
  * @param {string} [label]
  * @returns {string}
  */
@@ -964,7 +1024,7 @@ export function buildAppearanceGarmentSubjectPrompt(opts = {}) {
   if (style) {
     parts.push(`matching style: ${style}`);
   }
-  parts.push('fitted for appearance_base.vrm proportions');
+  parts.push('fitted to the humanoid base body proportions');
   const frag = cutInfo.cut && CUT_PROMPT_FRAGMENTS[slot]?.[cutInfo.cut];
   if (frag) {
     parts.push(frag);
@@ -1029,6 +1089,7 @@ export function buildGarbedBodySubjectPrompt(opts = {}) {
 
 /** Default Studio Body+Cloth clothing lines (promptable slots + Head segments). */
 export const DEFAULT_STUDIO_CLOTHING_LINES = Object.freeze([
+  'Hair: short hair',
   'Head: baseball cap',
   'Head: aviator sunglasses',
   'Head: stud earrings on both ears',
@@ -1062,6 +1123,12 @@ export const ACCESSORY_SEGMENT_LABELS = Object.freeze({
  * Head is three rows so hat + eyewear + earrings can coexist.
  */
 export const CLOTHING_EDITOR_BLUEPRINT = Object.freeze([
+  {
+    key: 'hair',
+    slot: 'Hair',
+    segment: null,
+    labelPlaceholder: 'Caesar, dreadlocks, ponytail, bob, pigtails',
+  },
   {
     key: 'head_hat',
     slot: 'Head',
@@ -1281,8 +1348,10 @@ export function mergeAccessoriesIntoClothingEditorRows(accessories = []) {
   });
 
   // Extra accessories that did not map onto the blueprint.
+  // Hair is one row. A second hair line is not another slot.
   pool.forEach((acc, i) => {
     const slot = normalizeAppearanceSlot(acc?.appearance_slot) || 'Chest';
+    if (slot === 'Hair') return;
     rows.push({
       key: `extra_${i}_${acc?.object_name || 'item'}`,
       slot,
@@ -1306,10 +1375,15 @@ export function mergeAccessoriesIntoClothingEditorRows(accessories = []) {
  */
 export function clothingEditorRowsToText(rows = []) {
   const lines = [];
+  let hairWritten = false;
   for (const row of rows) {
     const label = String(row?.label || '').trim();
     if (!label) continue;
     const slot = normalizeAppearanceSlot(row?.slot) || 'Chest';
+    if (slot === 'Hair') {
+      if (hairWritten) continue;
+      hairWritten = true;
+    }
     const cut = normalizeGarmentCutToken(row?.cut);
     const cutSuffix =
       cut && (slot === 'Legs' || slot === 'Chest') ? ` (${cut})` : '';
@@ -1317,6 +1391,90 @@ export function clothingEditorRowsToText(rows = []) {
   }
   return lines.join('\n');
 }
+/**
+ * Hairstyles for the Hair slot. `both` is worn by men and women.
+ * `male` / `female` are used when the subject names that gender.
+ * @type {ReadonlyArray<readonly [string, 'male'|'female'|'both']>}
+ */
+const STUDIO_HAIR_STYLES = Object.freeze([
+  ['Caesar cut', 'male'],
+  ['crew cut', 'male'],
+  ['buzz cut', 'male'],
+  ['high fade', 'male'],
+  ['low fade', 'male'],
+  ['taper fade', 'male'],
+  ['slicked-back hair', 'male'],
+  ['quiff', 'male'],
+  ['pompadour', 'male'],
+  ['man bun', 'male'],
+  ['mullet', 'male'],
+  ['tapered afro', 'male'],
+  ['bob cut', 'female'],
+  ['side bob', 'female'],
+  ['lob', 'female'],
+  ['pigtails', 'female'],
+  ['high ponytail', 'female'],
+  ['low ponytail', 'female'],
+  ['space buns', 'female'],
+  ['pixie cut', 'female'],
+  ['shag', 'female'],
+  ['curtain bangs', 'female'],
+  ['long straight hair', 'female'],
+  ['long wavy hair', 'female'],
+  ['shoulder-length waves', 'female'],
+  ['knotless braids', 'female'],
+  ['afro puffs', 'female'],
+  ['french braid', 'female'],
+  ['high bun', 'female'],
+  ['half-up half-down', 'female'],
+  ['bangs', 'female'],
+  ['dreadlocks', 'both'],
+  ['short dreadlocks', 'both'],
+  ['dreadlock ponytail', 'both'],
+  ['ponytail', 'both'],
+  ['braided ponytail', 'both'],
+  ['undercut', 'both'],
+  ['mohawk', 'both'],
+  ['box braids', 'both'],
+  ['cornrows', 'both'],
+  ['twists', 'both'],
+  ['afro', 'both'],
+  ['crown braid', 'both'],
+  ['bun', 'both'],
+  ['side part', 'both'],
+]);
+
+/** Every hairstyle name, men and women together. */
+export const STUDIO_HAIR_STYLE_NAMES = Object.freeze(
+  STUDIO_HAIR_STYLES.map(([name]) => name),
+);
+
+/**
+ * Hair picks for a subject. Unspecified gender keeps the full range.
+ * @param {string} [gender] `male`, `female`, or empty
+ * @returns {string[]}
+ */
+export function studioHairStyleNames(gender = '') {
+  const g = String(gender || '').trim().toLowerCase();
+  const want = g === 'male' || g === 'female' ? g : '';
+  return STUDIO_HAIR_STYLES.filter(([, who]) => !want || who === 'both' || who === want).map(
+    ([name]) => name,
+  );
+}
+
+/**
+ * @param {string} [text]
+ * @returns {'male'|'female'|''}
+ */
+function inferHairGender(text = '') {
+  const lower = String(text || '').toLowerCase();
+  const female = /\b(woman|women|female|girl|girls)\b/.test(lower);
+  const male = /\b(man|men|male|boy|boys)\b/.test(lower);
+  if (female && !male) return 'female';
+  if (male && !female) return 'male';
+  return '';
+}
+
 /** Default / cross-style fallbacks when a style pool omits a slot. */
 export const STUDIO_CLOTHING_ITEM_POOL = Object.freeze({
   Body: [
@@ -1465,6 +1623,7 @@ export const STUDIO_CLOTHING_ITEM_POOL = Object.freeze({
     'metal-band watch on right wrist',
     'friendship bracelets on both wrists',
   ],
+  Hair: STUDIO_HAIR_STYLE_NAMES,
   Head: [
     'beanie cap',
     'knit cap',
@@ -2292,10 +2451,15 @@ export function randomizeStudioClothingText(opts = {}) {
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
   const fullBodyChance =
     typeof opts.fullBodyChance === 'number' ? opts.fullBodyChance : 0.22;
-  const requestedSlots =
+  const requestedSlots = (
     Array.isArray(opts.slots) && opts.slots.length
-      ? opts.slots
-      : ['Chest', 'Legs', 'Shoes', 'Waist', 'Neck', 'Hands', 'Head'];
+      ? [...opts.slots]
+      : ['Chest', 'Legs', 'Shoes', 'Waist', 'Neck', 'Hands', 'Hair', 'Head']
+  );
+  if (requestedSlots.includes('Head') && !requestedSlots.includes('Hair')) {
+    requestedSlots.splice(requestedSlots.indexOf('Head'), 0, 'Hair');
+  }
+  const hairGender = inferHairGender(stylePrompt);
 
   const bodyPool = clothingItemPoolForStyle(styleKey, 'Body');
   const useFullBody = bodyPool.length > 0 && rng() < fullBodyChance;
@@ -2314,6 +2478,10 @@ export function randomizeStudioClothingText(opts = {}) {
   const lines = [];
   for (const slot of slots) {
     let pool = clothingItemPoolForStyle(styleKey, slot);
+    if (slot === 'Hair') {
+      const named = studioHairStyleNames(hairGender);
+      if (named.length) pool = named;
+    }
     if (!pool?.length) continue;
     // Optional accessory slots: still skip sometimes, but when kept may emit multiple segments.
     if (slot === 'Hands' && rng() < 0.2) continue;
@@ -2355,7 +2523,9 @@ export function randomizeStudioClothingText(opts = {}) {
  * @param {object} characterManager
  * @param {string} url - Absolute VRM (or GLB) URL
  * @param {string} appearanceSlot
- * @param {{ accessorySegment?: string|null }} [opts]
+ * @param {{ accessorySegment?: string|null, stackIndex?: number }} [opts]
+ *   stackIndex >= 2 on a STACKABLE_EQUIP_SLOTS slot equips into `<Slot>_<n>`
+ *   so the earlier piece in that slot stays on (Waist: pants + shin guards).
  * @returns {Promise<{ slot: string, equipped: boolean, error?: string }>}
  */
 export async function equipAppearanceComponentTrait(
@@ -2372,12 +2542,21 @@ export async function equipAppearanceComponentTrait(
     opts.accessorySegment ||
     null;
   const candidates = equipTraitCandidatesForAccessory(preferred, segment);
+  const stackIndex = Number(opts.stackIndex) || 1;
+  const stackBase = equipSlotForAppearance(preferred); // Legs -> Waist
+  if (STACKABLE_EQUIP_SLOTS.has(stackBase) && stackIndex >= 2) {
+    const overlay = ensureStackedTraitGroup(characterManager, stackBase, stackIndex);
+    if (overlay) candidates.unshift(overlay);
+  }
+  // Culling per docs Pages/appearance.md (APPEARANCE_SLOT_CULLING_LAYER): 1 clothing, 2 accessories, −1 hair.
+  const cullingLayer = opts.cullingLayer ?? cullingLayerForAppearanceSlot(preferred);
   let lastError = null;
   for (const slot of candidates) {
     try {
-      await characterManager.loadCustomTrait(slot, url);
-      console.log(`[Appearance] Equipped custom clothing into ${slot}:`, url);
-      return { slot, equipped: true };
+      await characterManager.loadCustomTrait(slot, url,
+        typeof cullingLayer === 'number' ? { cullingLayer } : undefined);
+      console.log(`[Appearance] Equipped custom clothing into ${slot}:`, url, { cullingLayer });
+      return { slot, equipped: true, cullingLayer };
     } catch (err) {
       lastError = err?.message || String(err);
       console.warn(`[Appearance] loadCustomTrait(${slot}) failed:`, lastError);

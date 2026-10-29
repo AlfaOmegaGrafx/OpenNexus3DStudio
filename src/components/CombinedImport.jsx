@@ -60,7 +60,7 @@ const CombinedImport = forwardRef(({ onFileLoad }, ref) => {
   }, [onFileLoad]);
 
   const validateFile = (file) => {
-    const validExtensions = ['.glb', '.gltf', '.obj', '.fbx', '.vrm', '.jpg', '.jpeg', '.png', '.bmp', '.tga'];
+    const validExtensions = ['.glb', '.gltf', '.obj', '.fbx', '.vrm', '.ply', '.splat', '.spz', '.ksplat', '.sog', '.jpg', '.jpeg', '.png', '.bmp', '.tga'];
     const extension = '.' + file.name.split('.').pop().toLowerCase();
     
     if (!validExtensions.includes(extension)) {
@@ -129,6 +129,8 @@ const CombinedImport = forwardRef(({ onFileLoad }, ref) => {
       'model/obj': ['.obj'],
       'model/fbx': ['.fbx'],
       'model/vrm': ['.vrm'],
+      'model/ply': ['.ply'],
+      'application/octet-stream': ['.splat', '.spz', '.ksplat', '.sog'],
       'image/*': ['.jpg', '.jpeg', '.png', '.bmp', '.tga']
     },
     multiple: false,
@@ -188,7 +190,13 @@ const CombinedImport = forwardRef(({ onFileLoad }, ref) => {
             background: isDragActive ? '#3a3a3a' : 'transparent'
           }}
         >
-          <input {...getInputProps()} />
+          <input
+            {...getInputProps({
+              // Extension-only. A MIME filter on Windows hides files created today
+              // and still lists older GLB files in the same folder.
+              accept: '.glb,.gltf,.obj,.fbx,.vrm,.ply,.splat,.spz,.ksplat,.sog,.jpg,.jpeg,.png,.bmp,.tga',
+            })}
+          />
           
           <div className="upload-content">
             <div className="upload-icon" style={{ fontSize: '1.8rem', marginBottom: '0.3rem' }}>
@@ -201,7 +209,7 @@ const CombinedImport = forwardRef(({ onFileLoad }, ref) => {
               <div>
                 <p style={{ fontSize: '0.8rem', margin: '0.2rem 0' }}>Drag & drop a file here, or click to select</p>
                 <p className="text-sm text-gray-400" style={{ fontSize: '0.75rem', margin: '0.15rem 0' }}>
-                  Supports: GLB, GLTF, OBJ, FBX, Avatar, JPG, PNG
+                  Supports: GLB, GLTF, OBJ, FBX, Avatar, PLY, JPG, PNG
                 </p>
               </div>
             )}
@@ -212,7 +220,7 @@ const CombinedImport = forwardRef(({ onFileLoad }, ref) => {
           <h4 className="text-sm font-semibold" style={{ fontSize: '0.75rem', marginBottom: '0.3rem' }}>Supported Formats:</h4>
           <div className="format-list">
             <div className="format-item">
-              <strong>3D Models:</strong> GLB, GLTF, OBJ, FBX, Avatar, DAE, STL
+              <strong>3D Models:</strong> GLB, GLTF, OBJ, FBX, Avatar, PLY, DAE, STL
             </div>
             <div className="format-item">
               <strong>Images:</strong> JPG, PNG, BMP, TGA

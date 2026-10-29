@@ -1,11 +1,12 @@
 ---
-description: HARD — OpenNexus avatar-move right-stick direction
+description: HARD — OpenNexus avatar-move sticks (STXR parity)
 alwaysApply: true
 ---
 
-# OpenNexus avatar stick — user-locked (2026-09-26)
+# OpenNexus avatar stick — user-locked (2026-09-26; re-locked STXR parity 2026-10-07)
 
 **User:** Lock the controller sticks. Main OpenNexus Enter VR (`/` SceneManager).
+**2026-10-07:** Unlocked then re-locked after adopting Space-Time XR avatar-move stick bindings.
 
 Unlock only if the user says **`Unlock opennexus-avatar-stick-20260926`** in this turn.
 
@@ -13,15 +14,16 @@ Unlock only if the user says **`Unlock opennexus-avatar-stick-20260926`** in thi
 
 | Slice | Paths | Invariant |
 |-------|-------|-----------|
-| Avatar yaw | `src/library/sceneManagerXrLocomotion.js` | Third-person **Locomotion: avatar** (and `preferAvatarMove`) yaws with `playerRoot.rotation.y -= radians`. |
-| View turn | `sceneManagerXrLocomotion.js` `snapTurnLocomotionRigAroundViewer` | Viewpoint and first-person snap-turn stay `rig.rotation.y += radians`. |
+| Avatar-move right stick | `src/library/sceneManagerXrLocomotion.js` | Third-person **Move: Avatar** (and `preferAvatarMove`) snap-turns the **viewport** via `snapTurnLocomotionRigAroundViewer` — does **not** yaw `playerRoot` on right stick. |
+| Avatar-move left stick | `sceneManagerXrLocomotion.js` `_applyLeftStickMove` | Moves `playerRoot` and faces it along the move (`rotation.y = atan2(localMove.x, localMove.z)`). |
+| View turn sign | `snapTurnLocomotionRigAroundViewer` | Viewpoint / first-person / avatar-move snap-turn stay `rig.rotation.y += radians`. |
 | Space-Time view | `spacetimeXrAvatarView.js`, `spacetimeXrInteraction.js` | Avatar-move mode still turns the **view** (`turnsViewportOnRightStick` returns `isAvatarLocomotion()`). |
 | No 2D reroute | `spacetimeViewportControls.js`, `SpaceTimeImmersive.jsx` | No `collectDesktopAvatarStickPointers`. Flat pages do not steal the sticks for the avatar. |
 
 ## Do not
 
-- Change the avatar yaw back to `playerRoot.rotation.y += radians`
-- Flip the viewpoint snap-turn sign
+- Revert avatar-move right stick to yawing `playerRoot` (old OpenNexus-only behavior)
+- Flip the viewpoint snap-turn sign (`rig.rotation.y += radians`)
 - Make Space-Time avatar-move yaw the walker instead of the view
 - Route desktop or 2D gamepads into avatar-only locomotion
 

@@ -5,6 +5,7 @@ import {
   getTaskResultMotionUrl,
   getTaskResultFileExtension,
   getTaskResultFbxUrl,
+  getTaskResultGlbUrl,
   getAutoRigMetaFromResult,
   resolveTaskModelUrl,
   inferModelFileExtensionFromSource,
@@ -13,9 +14,10 @@ import {
   maybeProxyApiAssetUrl,
   enrichCompletedJobPayload,
   normalizeTaskLoadPayload,
-  getTaskResultMotionUrl,
   isTextToMotionTaskResult,
-} from '../library/taskModelUrl.js';
+  isTemplateWrapTaskResult,
+  rigCardPreviewUrl,
+} from './taskModelUrl.js';
 
 describe('taskModelUrl', () => {
   it('getTaskResultMeshUrl prefers mesh paths over splat sidecars', () => {
@@ -100,6 +102,30 @@ describe('taskModelUrl', () => {
     expect(getTaskResultFbxUrl({ job_id: 'rig-job-1' })).toBe(
       '/api/v1/system/jobs/rig-job-1/download?asset=fbx',
     );
+  });
+
+  it('template_wrap prefers VRM download for mesh + extension (animations)', () => {
+    const wrap = {
+      job_id: 'wrap-1',
+      format: 'vrm',
+      rig_info: { rig_mode: 'template_wrap' },
+      output_mesh_path: '/outputs/rigged/body.vrm',
+      output_mesh_path_glb: '/outputs/rigged/body.glb',
+      download_urls: { vrm: '/outputs/rigged/body.vrm', glb: '/outputs/rigged/body.glb' },
+    };
+    expect(isTemplateWrapTaskResult(wrap)).toBe(true);
+    expect(getTaskResultGlbUrl(wrap)).toBe('/api/v1/system/jobs/wrap-1/download?asset=glb');
+    expect(getTaskResultMeshUrl(wrap)).toBe('/api/v1/system/jobs/wrap-1/download?asset=vrm');
+    expect(rigCardPreviewUrl(getTaskResultMeshUrl(wrap))).toBe(
+      '/api/v1/system/jobs/wrap-1/download?asset=glb&preview=1',
+    );
+    expect(getTaskResultFileExtension(wrap)).toBe('vrm');
+  });
+
+  it('detects glb for job download with asset=glb query', () => {
+    const url =
+      'http://dgx-spark.local:7842/api/v1/system/jobs/abc/download?asset=glb';
+    expect(inferModelFileExtensionFromSource(url)).toBe('glb');
   });
 
   it('getTaskResultFbxUrl derives path from output_fbx_path or glb sibling', () => {

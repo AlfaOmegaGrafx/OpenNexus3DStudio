@@ -12,17 +12,25 @@ import {
   buildOrthographicMultiviewPrompts,
   buildTextToImageNegativePrompt,
   buildTextToImagePrompt,
+  clothedPreviewGarmentIsolationPrompt,
+  composeGarbedBodyPreviewPrompt,
   createMultiviewSeed,
   normalizeTextToImagePromptOptions,
-  STUDIO_GARBED_BODY_TEXT_TO_IMAGE_OPTIONS,
 } from './textToImagePromptOptions.js';
 import { cropHeadlessBodyReferenceImage } from './headlessBodyImageCrop.js';
+import {
+  clothingImageContentArea,
+  clothingPieceUsesMageSplit,
+  forwardClothingPieceImage,
+  maskClothingSlotView,
+} from './clothingSlotView.js';
 import { sampleFaceSkinSwatch } from './sampleFaceSkinSwatch.js';
 import {
   getPromptText,
   getRunnablePipelineOrder,
   getStudioTemplate,
   getTextToImagePromptOptions,
+  setTextToImagePromptOptions,
   getClothingText,
   updateNode,
   studioTaskScopeOptions,
@@ -31,8 +39,18 @@ import {
   setHeadSplatUrl,
   jobIdFromArtifactUrl,
   nodeHasStudioArtifact,
+  clothingAccessoryIsLocked,
+  clothingLockedCardSkipsRun,
 } from './studioGraph.js';
 import { get3daigcAuthHeaders } from './taskManager.js';
+import { resolveStudioUploadUrl } from './studioUploadStore.js';
+import {
+  collectCombinedOutfitPieces,
+  combinedOutfitSignature,
+  requestCombinedOutfit,
+} from './studioCombinedOutfit.js';
+import { beginMeshChargeSession, endMeshChargeSession, setPendingMeshCharge } from './paidApiClient.js';
+import { isClothingAccessoryChargeSelected } from './studioClothingChargeSelection.js';
 import { buildStudioObjectName } from './studioOutputId.js';
 import {
   getDefaultAutoRigOutputFormat,
@@ -55,7 +73,10 @@ import {
   buildGarbedBodySubjectPrompt,
   DEFAULT_STUDIO_CLOTHING_TEXT,
   equipAppearanceComponentTrait,
+  equipSlotForAppearance,
+  normalizeAppearanceSlot,
   parseClothingAccessoryLines,
+  STACKABLE_EQUIP_SLOTS,
 } from './appearanceClothing.js';
 import {
   studioGarmentTextToImageOptionsForSlot,
@@ -154,17 +175,32 @@ async function hydrateClothingImageFromTasks(deps, objectName, apiEndpoint) {
  * @returns {Promise<File>}
  */
 export async function fetchImageAsFile(relativeOrAbsoluteUrl, apiEndpoint, filename = 'studio.png') {
-  const absolute = resolveTaskModelUrl(relativeOrAbsoluteUrl, apiEndpoint);
+  const stored = await resolveStudioUploadUrl(relativeOrAbsoluteUrl);
+  const absolute = resolveTaskModelUrl(stored || '', apiEndpoint);
   if (!absolute) {
-    throw new Error('No image URL to fetch for Image to 3D Mesh');
+    throw new Error(
+      'Uploaded image is no longer on this browser. Upload it again.',
+    );
   }
-  const response = await fetch(absolute, { headers: get3daigcAuthHeaders() });
-  if (!response.ok) {
-    throw new Error(`Failed to download image (${response.status})`);
+  const headers =
+    absolute.startsWith('blob:') || absolute.startsWith('data:')
+      ? {}
+      : get3daigcAuthHeaders();
+  const createdUploadUrl =
+    typeof stored === 'string' &&
+    stored.startsWith('blob:') &&
+    stored !== relativeOrAbsoluteUrl;
+  try {
+    const response = await fetch(absolute, { headers });
+    if (!response.ok) {
+      throw new Error(`Failed to download image (${response.status})`);
+    }
+    const blob = await response.blob();
+    const type = blob.type || 'image/png';
+    return new File([blob], filename, { type });
+  } finally {
+    if (createdUploadUrl) URL.revokeObjectURL(stored);
   }
-  const blob = await response.blob();
-  const type = blob.type || 'image/png';
-  return new File([blob], filename, { type });
 }
 
 /**
@@ -344,26 +380,32 @@ async function ensureGarbedBodyPreview(project, node, ctx) {
   };
   const promptOptions = getTextToImagePromptOptions(next);
   if (!template?.includeClothing || !promptOptions.headless_body) return next;
+  if (node?.data?.garbedLocked) {
+    onStatus?.('Fully clothed preview is locked, skipping');
+    return next;
+  }
   if (node?.data?.garbedImageUrl) return next;
 
   const { createAndStartTask } = deps;
   const prompt = getPromptText(next).trim();
   try {
-    const accessories = parseClothingAccessoryLines(getClothingText(next));
+    // Same list as the clothing cards / fan-out (stored accessories first), so the
+    // clothed preview shows exactly the pieces that get rigged (pt191u 2026-10-24).
+    const storedAccessories = next.nodes?.find((x) => x.kind === 'appearance_clothing')?.data
+      ?.accessories;
+    const accessories =
+      Array.isArray(storedAccessories) && storedAccessories.length
+        ? storedAccessories
+        : parseClothingAccessoryLines(getClothingText(next));
     const bodyOpts = getTextToImagePromptOptions(next);
-    const garbedOpts = normalizeTextToImagePromptOptions({
-      ...STUDIO_GARBED_BODY_TEXT_TO_IMAGE_OPTIONS,
-      character_gender: bodyOpts.character_gender,
-      body_composition: bodyOpts.body_composition,
-      stature_cm: bodyOpts.stature_cm,
-      skin_tone_phrase: bodyOpts.skin_tone_phrase,
-      skin_tone_hex: bodyOpts.skin_tone_hex,
-    });
     const garbedSubject = buildGarbedBodySubjectPrompt({
       subjectPrompt: prompt,
       accessories,
     });
-    const garbedComposed = buildTextToImagePrompt(garbedSubject, garbedOpts);
+    const { prompt: garbedComposed, promptOptions: garbedOpts } = composeGarbedBodyPreviewPrompt(
+      garbedSubject,
+      bodyOpts,
+    );
     onStatus?.('Generating fully clothed preview image…');
     const garbedStartedAt = new Date().toISOString();
     const garbed = await runSingleTextToImageView(createAndStartTask, deps, {
@@ -446,6 +488,66 @@ export async function resumeGarbedBodyPreview(project, deps) {
   });
 }
 
+function upcomingMeshChargePlan(project, opts = {}) {
+  const until = opts.until || 'appearance_clothing';
+  const empty = { left: 0, selectedClothingLeft: 0 };
+  if (until === 'text_to_image' || until === 'image_edit') return empty;
+  const skipKinds = new Set(opts.skipKinds || []);
+  const forceKinds = new Set(opts.forceKinds || []);
+  let left = 0;
+  let selectedClothingLeft = 0;
+  if (!skipKinds.has('image_to_3d')) {
+    const mesh = project.nodes?.find((n) => n.kind === 'image_to_3d');
+    const skipped =
+      mesh &&
+      mesh.status === 'completed' &&
+      nodeHasStudioArtifact(mesh) &&
+      !forceKinds.has('image_to_3d');
+    if (mesh && !skipped) left += 1;
+  }
+  if (until === 'image_to_3d' || until === 'auto_rigging' || skipKinds.has('appearance_clothing')) {
+    return { left, selectedClothingLeft };
+  }
+  const template = getStudioTemplate(project.templateId);
+  const clothing = project.nodes?.find((n) => n.kind === 'appearance_clothing');
+  if (!clothing) return { left, selectedClothingLeft };
+  let accessories =
+    Array.isArray(clothing.data?.accessories) && clothing.data.accessories.length
+      ? clothing.data.accessories
+      : parseClothingAccessoryLines(getClothingText(project));
+  if (!accessories.length && template?.includeClothing) {
+    const fallback = getClothingText(project).trim() || DEFAULT_STUDIO_CLOTHING_TEXT;
+    accessories = parseClothingAccessoryLines(fallback);
+  }
+  const filter = Array.isArray(opts.clothingIndexes)
+    ? new Set(opts.clothingIndexes.map((n) => Number(n)).filter((n) => Number.isFinite(n)))
+    : null;
+  const forceIndexes = new Set(
+    [...(opts.forceClothingIndexes || []), ...(opts.clothingIndexes || [])]
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n)),
+  );
+  const results = Array.isArray(clothing.data?.results) ? clothing.data.results : [];
+  const garbedPreview = String(
+    project.nodes?.find((n) => n.kind === 'text_to_image')?.data?.garbedImageUrl || '',
+  ).trim();
+  accessories.forEach((acc, i) => {
+    if (filter && !filter.has(i)) return;
+    const objectName = studioClothingObjectName(project, acc, i);
+    const existing = findClothingResultEntry(results, acc, objectName);
+    const force = forceIndexes.has(i);
+    if (clothingLockedCardSkipsRun(acc, existing)) return;
+    const lockedNeedsRig = clothingAccessoryIsLocked(acc);
+    if (existing?.traitUrl && !force && !garbedPreview) return;
+    const meshUrl = force || (garbedPreview && !lockedNeedsRig) ? null : existing?.meshUrl || null;
+    if (!meshUrl) {
+      left += 1;
+      if (isClothingAccessoryChargeSelected(acc)) selectedClothingLeft += 1;
+    }
+  });
+  return { left, selectedClothingLeft };
+}
+
 function throwIfStudioPipelineAborted(opts) {
   const aborted =
     typeof opts?.isAborted === 'function'
@@ -522,7 +624,17 @@ export async function runStudioPipeline(project, deps, opts = {}) {
 
   const runnable = getRunnablePipelineOrder(current).filter((n) => !skipKinds.has(n.kind));
   const forceKinds = new Set(opts.forceKinds || []);
+  beginMeshChargeSession(
+    upcomingMeshChargePlan(current, {
+      until,
+      skipKinds: opts.skipKinds,
+      forceKinds: opts.forceKinds,
+      clothingIndexes: opts.clothingIndexes,
+      forceClothingIndexes: opts.forceClothingIndexes,
+    }),
+  );
 
+  try {
   if (opts.ensureGarbedPreview) {
     const finishedImage = current.nodes.find((n) => n.kind === 'text_to_image');
     if (
@@ -610,6 +722,33 @@ export async function runStudioPipeline(project, deps, opts = {}) {
       break;
     }
 
+    if (node.kind === 'text_to_image') {
+      const imageLive = current.nodes.find((n) => n.id === node.id) || node;
+      const keepUploaded =
+        imageLive.data?.imageSource === 'upload' && Boolean(imageLive.data?.imageUrl);
+      if (imageLive.data?.locked || keepUploaded) {
+        onStatus?.(
+          imageLive.data?.locked
+            ? 'Text to image is locked, skipping'
+            : 'Using the uploaded image',
+        );
+        if (imageLive.data?.imageUrl && imageLive.status !== 'completed') {
+          emit(updateNode(current, node.id, { status: 'completed' }));
+        }
+        const fresh = current.nodes.find((n) => n.id === node.id) || imageLive;
+        current = await ensureGarbedBodyPreview(current, fresh, {
+          deps,
+          emit,
+          onStatus,
+          template,
+          modelPreference: fresh.data?.modelPreference || 'krea2_turbo_text_to_image',
+          studioScope,
+        });
+        if (until === 'text_to_image') break;
+        continue;
+      }
+    }
+
     emit(updateNode(current, node.id, { status: 'running' }));
 
     if (node.kind === 'text_to_image') {
@@ -617,38 +756,30 @@ export async function runStudioPipeline(project, deps, opts = {}) {
       const modelPreference = node.data?.modelPreference || 'krea2_turbo_text_to_image';
       const objectName = studioObjectNameFor(current, { role: 'img' });
 
-      // Body+Cloth: bias neck-open Krea body toward selfie face skin tone.
-      if (
-        faceSelfieFile &&
-        promptOptions.headless_body &&
-        !promptOptions.skin_tone_phrase
-      ) {
-        try {
-          const swatch =
-            opts.skinToneSwatch || (await sampleFaceSkinSwatch(faceSelfieFile));
-          if (swatch?.phrase) {
-            promptOptions = normalizeTextToImagePromptOptions({
-              ...promptOptions,
-              skin_tone_phrase: swatch.phrase,
-              skin_tone_hex: swatch.hex || '',
-            });
-            onStatus?.(
-              `Body skin tone from selfie ${swatch.hex || ''}`.trim(),
-            );
+      // Body+Cloth: the selfie upload samples the complexion. A new photo replaces the last swatch.
+      if (promptOptions.headless_body && (faceSelfieFile || opts.skinToneSwatch?.phrase)) {
+        let swatch = opts.skinToneSwatch?.phrase ? opts.skinToneSwatch : null;
+        if (!swatch && faceSelfieFile) {
+          try {
+            swatch = await sampleFaceSkinSwatch(faceSelfieFile);
+          } catch (swatchErr) {
+            console.warn('Face skin swatch skipped', swatchErr);
           }
-        } catch (swatchErr) {
-          console.warn('Face skin swatch skipped', swatchErr);
         }
-      } else if (
-        opts.skinToneSwatch?.phrase &&
-        promptOptions.headless_body &&
-        !promptOptions.skin_tone_phrase
-      ) {
-        promptOptions = normalizeTextToImagePromptOptions({
-          ...promptOptions,
-          skin_tone_phrase: opts.skinToneSwatch.phrase,
-          skin_tone_hex: opts.skinToneSwatch.hex || '',
-        });
+        if (
+          swatch?.phrase &&
+          (promptOptions.skin_tone_phrase !== swatch.phrase ||
+            (promptOptions.skin_tone_hex || '') !== (swatch.hex || ''))
+        ) {
+          promptOptions = normalizeTextToImagePromptOptions({
+            ...promptOptions,
+            skin_tone_phrase: swatch.phrase,
+            skin_tone_hex: swatch.hex || '',
+          });
+          current = setTextToImagePromptOptions(current, promptOptions);
+          emit(current);
+          onStatus?.(`Body skin tone from selfie ${swatch.hex || ''}`.trim());
+        }
       }
 
       try {
@@ -839,6 +970,10 @@ export async function runStudioPipeline(project, deps, opts = {}) {
     }
 
     if (node.kind === 'image_to_3d') {
+      if (node.data?.locked && node.data?.meshUrl) {
+        onStatus?.('Image to 3D Mesh is locked, skipping');
+        continue;
+      }
       // Prefer Mage-edited image when present; else Krea (and its multiview set).
       const editNode = current.nodes.find((n) => n.kind === 'image_edit');
       const imageNode = current.nodes.find((n) => n.kind === 'text_to_image');
@@ -929,6 +1064,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
           role: 'body',
         });
         onStatus?.(`Submitting ${objectName} to mesh API…`);
+        setPendingMeshCharge({ kind: 'body', selected: false });
         const apiResult = await createAndStartTask(
           {
             type: 'image-to-3d',
@@ -991,6 +1127,10 @@ export async function runStudioPipeline(project, deps, opts = {}) {
     }
 
     if (node.kind === 'auto_rigging') {
+      if (node.data?.locked && node.data?.meshUrl) {
+        onStatus?.('Auto-rig is locked, skipping');
+        continue;
+      }
       const meshNode = current.nodes.find((n) => n.kind === 'image_to_3d');
       const meshUrl = meshNode?.data?.meshUrl;
       if (!meshUrl) {
@@ -1268,15 +1408,37 @@ export async function runStudioPipeline(project, deps, opts = {}) {
           throwIfStudioPipelineAborted(opts);
           const objectName = studioClothingObjectName(current, acc, i);
           let existing = findClothingResultEntry(results, acc, objectName);
+          const priorGarment = existing;
           const force = forceClothingIndexes.has(i);
           const editPrompt = String(acc?.editPrompt || '').trim();
-          const keepImageForMage = Boolean(force && editPrompt && existing?.imageUrl);
+          const garbedImageUrl = String(
+            current.nodes.find((n) => n.kind === 'text_to_image')?.data?.garbedImageUrl || '',
+          ).trim();
+          const replaceFromPreview = Boolean(garbedImageUrl);
+          const keepUploaded = Boolean(
+            existing?.imageSource === 'upload' && existing?.imageUrl,
+          );
+          const lockedNeedsRig =
+            clothingAccessoryIsLocked(acc) &&
+            Boolean(String(existing?.imageUrl || '').trim()) &&
+            !String(existing?.traitUrl || '').trim();
+          if (clothingLockedCardSkipsRun(acc, existing)) {
+            onStatus?.(
+              `Clothing ${i + 1}/${accessories.length}: ${acc.label} — locked, skipping`,
+            );
+            continue;
+          }
+          const keepImageForMage = Boolean(
+            force && editPrompt && existing?.imageUrl && !replaceFromPreview && !keepUploaded && !lockedNeedsRig,
+          );
           if (force && existing) {
-            // Drop prior mesh/trait; keep image when Mage Edit will refine it.
+            // Drop prior mesh/trait. Keep an uploaded picture, or a Mage Edit source.
+            const keepThisImage = keepImageForMage || keepUploaded || lockedNeedsRig;
             results = upsertClothingResultEntry(results, {
               ...existing,
-              imageUrl: keepImageForMage ? existing.imageUrl : null,
-              imageJobId: keepImageForMage ? existing.imageJobId : null,
+              imageUrl: keepThisImage ? existing.imageUrl : null,
+              imageJobId: keepThisImage ? existing.imageJobId : null,
+              imageSource: keepUploaded ? 'upload' : keepThisImage ? existing.imageSource : null,
               meshUrl: null,
               meshJobId: null,
               traitUrl: null,
@@ -1285,11 +1447,21 @@ export async function runStudioPipeline(project, deps, opts = {}) {
             });
             existing = findClothingResultEntry(results, acc, objectName);
           }
-          if (existing?.traitUrl && !force) {
+          if (existing?.traitUrl && !force && !replaceFromPreview) {
             onStatus?.(
               `Clothing ${i + 1}/${accessories.length}: ${acc.label} — already rigged, skipping`,
             );
             continue;
+          }
+          if (replaceFromPreview && existing && !lockedNeedsRig) {
+            existing = {
+              ...existing,
+              meshUrl: null,
+              meshJobId: null,
+              traitUrl: null,
+              jobId: null,
+              equipped: false,
+            };
           }
 
           try {
@@ -1311,7 +1483,99 @@ export async function runStudioPipeline(project, deps, opts = {}) {
           );
 
           let imageResult = null;
-          if (existing?.imageUrl && !force) {
+          if ((lockedNeedsRig || existing?.imageSource === 'upload') && existing?.imageUrl) {
+            onStatus?.(
+              lockedNeedsRig
+                ? `Clothing ${i + 1}/${accessories.length}: locked image, generating its rig — ${acc.label}…`
+                : `Clothing ${i + 1}/${accessories.length}: uploaded image — ${acc.label}…`,
+            );
+            imageResult = {
+              imageUrl: existing.imageUrl,
+              jobId: existing.imageJobId || null,
+              imageSource: existing.imageSource || null,
+            };
+          } else if (garbedImageUrl && clothingPieceUsesMageSplit(acc.appearance_slot) && !lockedNeedsRig) {
+            onStatus?.(
+              `Clothing ${i + 1}/${accessories.length}: splitting ${acc.label} from the fully clothed preview…`,
+            );
+            const sourceFile = await fetchImageAsFile(
+              garbedImageUrl,
+              apiEndpoint,
+              `${objectName}_preview.png`,
+            );
+            const slotViewFile = await maskClothingSlotView(
+              sourceFile,
+              acc.appearance_slot,
+              acc.label,
+            );
+            const usedSlotView = slotViewFile !== sourceFile;
+            const siblingLabels = accessories
+              .filter((other) => other !== acc)
+              .map((other) => other?.label);
+            const mageApi = await createAndStartTask({
+              type: 'image-edit',
+              prompt: clothedPreviewGarmentIsolationPrompt(
+                acc.label,
+                acc.appearance_slot,
+                editPrompt,
+                siblingLabels,
+                { slotView: usedSlotView },
+              ),
+              imageFile: slotViewFile,
+              options: {
+                model_preference: 'mage_flow_edit_turbo',
+                object_name: `${objectName}_edit`,
+                clothing_label: acc.label,
+                appearance_slot: acc.appearance_slot,
+                model_parameters: {
+                  num_inference_steps: 4,
+                  guidance_scale: 1.0,
+                  max_size: 1024,
+                },
+                ...studioScope,
+              },
+            });
+            const mageJobId = mageApi?.job_id || null;
+            const mageRow = resolveImageTaskRow(
+              { ...mageApi, feature: 'image_edit', type: 'image-edit' },
+              deps,
+              mageJobId,
+            );
+            mageRow.type = 'image-edit';
+            const mageUrl =
+              (mageJobId ? `/api/v1/system/jobs/${mageJobId}/download` : null) ||
+              resolveTextToImageDownloadUrl(mageRow);
+            if (!mageUrl) {
+              throw new Error(`Clothed preview split completed but no image URL for ${acc.label}`);
+            }
+            imageResult = {
+              imageUrl: mageUrl,
+              jobId: mageJobId,
+              taskId: mageRow?.id || null,
+              imageSource: 'clothed-preview',
+            };
+            if (usedSlotView) {
+              const editedFile = await fetchImageAsFile(
+                mageUrl,
+                apiEndpoint,
+                `${objectName}_edit.png`,
+              );
+              const editBounds = await clothingImageContentArea(editedFile);
+              const cutBounds = await clothingImageContentArea(slotViewFile);
+              // Cut and edit both stay. Mesh receives the file just chosen, not a later card reload.
+              imageResult = {
+                ...imageResult,
+                ...forwardClothingPieceImage({
+                  slotViewFile,
+                  editFile: editedFile,
+                  editBounds,
+                  cutBounds,
+                  editUrl: mageUrl,
+                  editJobId: mageJobId,
+                }),
+              };
+            }
+          } else if (existing?.imageUrl && !force) {
             onStatus?.(
               `Clothing ${i + 1}/${accessories.length}: reusing Krea image — ${acc.label}…`,
             );
@@ -1398,6 +1662,9 @@ export async function runStudioPipeline(project, deps, opts = {}) {
             objectName,
             imageUrl: imageResult.imageUrl,
             imageJobId: imageResult.jobId || existing?.imageJobId || null,
+            imageSource: imageResult.imageSource || null,
+            rejectedEditJobId: imageResult.rejectedEditJobId || null,
+            imageVersions: imageResult.imageVersions || null,
             meshUrl: force ? null : existing?.meshUrl || null,
             meshJobId: force ? null : existing?.meshJobId || null,
             traitUrl: force ? null : existing?.traitUrl || null,
@@ -1431,11 +1698,15 @@ export async function runStudioPipeline(project, deps, opts = {}) {
             onStatus?.(
               `Clothing ${i + 1}/${accessories.length}: ${clothingMeshLabel} mesh…`,
             );
-            const imageFile = await fetchImageAsFile(
+            const imageFile = imageResult.imageFile || await fetchImageAsFile(
               imageResult.imageUrl,
               apiEndpoint,
               `${objectName}.png`,
             );
+            setPendingMeshCharge({
+              kind: 'clothing',
+              selected: isClothingAccessoryChargeSelected(acc),
+            });
             meshApi = await createAndStartTask(
               {
                 type: 'image-to-3d',
@@ -1503,8 +1774,9 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               `Clothing ${i + 1}/${accessories.length}: fit_body ← body auto-rig ${fitBodyJobId}`,
             );
           } else {
-            onStatus?.(
-              `Clothing ${i + 1}/${accessories.length}: no body auto-rig jobId — appearance_base fallback`,
+            // Lite template is the only fit body: no appearance_base fallback.
+            throw new Error(
+              'No fitted body: run Auto Rig (body) first — garments are fitted to the body auto-rig job',
             );
           }
 
@@ -1543,15 +1815,57 @@ export async function runStudioPipeline(project, deps, opts = {}) {
                 : null);
           }
 
+          const fullBody =
+            rigApi?.result?.rig_info?.full_body_garment ||
+            rigApi?.rig_info?.full_body_garment ||
+            existing?.fullBody ||
+            null;
+          if (fullBody?.full_body) {
+            // Server flagged a whole garbed body (not a slot garment): never equip
+            // or combine it; surface it on the card instead.
+            onStatus?.(`Clothing ${i + 1}/${accessories.length}: ${acc.label} is a whole garbed body — not saved as a piece`);
+            results = upsertClothingResultEntry(results, {
+              label: acc.label,
+              appearance_slot: rigOpts.appearance_slot,
+              objectName,
+              imageUrl: imageResult.imageUrl,
+              imageJobId: imageResult.jobId || existing?.imageJobId || null,
+              meshUrl,
+              meshJobId: meshApi?.job_id || existing?.meshJobId || meshJobId,
+              traitUrl,
+              jobId: rigApi?.job_id || existing?.jobId || null,
+              equipped: false,
+              fullBody,
+              error: `Whole garbed body, not a ${rigOpts.appearance_slot} garment — regenerate a garment-only mesh`,
+              startedAt: existing?.startedAt || new Date().toISOString(),
+              completedAt: new Date().toISOString(),
+            });
+            emit(updateNode(current, node.id, { status: 'running', data: { accessories, results } }));
+            continue;
+          }
+
           let equip = { equipped: false };
           if (characterManager && traitUrl) {
             const absolute =
               resolveTaskModelUrl(traitUrl, apiEndpoint) || traitUrl;
+            // Waist stacks (pants + shin guards): 2nd piece -> Waist_2 overlay group.
+            const equipBase = equipSlotForAppearance(
+              normalizeAppearanceSlot(rigOpts.appearance_slot) || rigOpts.appearance_slot,
+            );
+            const stackIndex = STACKABLE_EQUIP_SLOTS.has(equipBase)
+              ? 1 +
+                (results || []).filter(
+                  (r) =>
+                    r?.equipped &&
+                    r.objectName !== objectName &&
+                    String(r.equipSlot || '').replace(/_\d+$/, '') === equipBase,
+                ).length
+              : 1;
             equip = await equipAppearanceComponentTrait(
               characterManager,
               absolute,
               rigOpts.appearance_slot,
-              { accessorySegment: acc.accessory_segment || null },
+              { accessorySegment: acc.accessory_segment || null, stackIndex },
             );
           }
 
@@ -1580,6 +1894,7 @@ export async function runStudioPipeline(project, deps, opts = {}) {
             }),
           );
           } catch (itemErr) {
+            if (itemErr?.code === 'charge_declined') throw itemErr
             const message = itemErr?.message || String(itemErr);
             onStatus?.(
               `Clothing ${i + 1}/${accessories.length} failed — ${acc.label}: ${message}`,
@@ -1588,12 +1903,13 @@ export async function runStudioPipeline(project, deps, opts = {}) {
               label: acc.label,
               appearance_slot: acc.appearance_slot,
               objectName,
-              imageUrl: existing?.imageUrl || null,
-              imageJobId: existing?.imageJobId || null,
-              meshUrl: existing?.meshUrl || null,
-              meshJobId: existing?.meshJobId || null,
-              traitUrl: null,
-              jobId: null,
+              imageUrl: priorGarment?.imageUrl || null,
+              imageJobId: priorGarment?.imageJobId || null,
+              imageSource: priorGarment?.imageSource || null,
+              meshUrl: priorGarment?.meshUrl || null,
+              meshJobId: priorGarment?.meshJobId || null,
+              traitUrl: priorGarment?.traitUrl || null,
+              jobId: priorGarment?.jobId || null,
               equipped: false,
               error: message,
               avatarSessionId: current.data?.avatarSessionId || null,
@@ -1616,14 +1932,52 @@ export async function runStudioPipeline(project, deps, opts = {}) {
 
         const exportNode = current.nodes.find((n) => n.kind === 'export_asset');
         const rigNode = current.nodes.find((n) => n.kind === 'auto_rigging');
+        // End of run: one combined VRM (body + head + every rigged piece) for the main app.
+        const bodyJobIdForOutfit =
+          rigNode?.data?.jobId || jobIdFromArtifactUrl(rigNode?.data?.meshUrl || '') || null;
+        const outfitPieces = collectCombinedOutfitPieces(results);
+        let combinedOutfit = exportNode?.data?.combinedOutfit || node.data?.combinedOutfit || null;
+        let combinedOutfitError = null;
+        if (bodyJobIdForOutfit && outfitPieces.length && !opts.skipCombinedOutfit) {
+          const signature = combinedOutfitSignature(bodyJobIdForOutfit, outfitPieces);
+          if (combinedOutfit?.signature === signature && combinedOutfit?.url) {
+            onStatus?.(`Combined outfit unchanged — reusing ${combinedOutfit.jobId}`);
+          } else {
+            try {
+              combinedOutfit = await requestCombinedOutfit({
+                apiEndpoint,
+                bodyJobId: bodyJobIdForOutfit,
+                pieces: outfitPieces,
+                objectName: studioObjectNameFor(current, { role: 'outfit' }),
+                onStatus,
+                fetchImpl: deps.fetchImpl,
+                pollMs: opts.combinePollMs,
+              });
+              onStatus?.(
+                `Combined outfit ready (${combinedOutfit.jobId}) — Open outfit in viewport`,
+              );
+            } catch (combineErr) {
+              combinedOutfitError = combineErr?.message || String(combineErr);
+              combinedOutfit = null;
+              onStatus?.(`Combined outfit failed: ${combinedOutfitError}`);
+            }
+          }
+        }
+        if (combinedOutfit) {
+          emit(updateNode(current, node.id, { data: { combinedOutfit } }));
+        }
         if (exportNode) {
           emit(
             updateNode(current, exportNode.id, {
-              status: 'completed',
+              status: combinedOutfitError ? 'failed' : 'completed',
               data: {
                 meshUrl: rigNode?.data?.meshUrl || exportNode.data?.meshUrl,
+                combinedOutfit,
+                combinedOutfitUrl: combinedOutfit?.url || null,
+                combinedOutfitError,
                 clothingResults: results,
                 avatarSessionId: current.data?.avatarSessionId || null,
+                ...(combinedOutfitError ? { statusMessage: combinedOutfitError } : {}),
               },
             }),
           );
@@ -1638,6 +1992,9 @@ export async function runStudioPipeline(project, deps, opts = {}) {
         throw err;
       }
     }
+  }
+  } finally {
+    endMeshChargeSession();
   }
 
   return current;

@@ -30,11 +30,12 @@ describe('spacetimeXrFallRespawn', () => {
     resetSpacetimeGroundFollowState(0);
   });
 
-  it('builds corridor desktop view matching default spawn', () => {
+  it('builds corridor desktop view matching stadium-facing spawn', () => {
     const view = buildSpacetimeDefaultSpawnDesktopView(FABRIC_BOUNDS);
     expect(view).not.toBeNull();
-    expect(view.position.z).toBeLessThan(0);
-    expect(view.target.z).toBeGreaterThan(view.position.z);
+    // Stadium = look −X, camera behind on +X (not corridor entrance).
+    expect(view.target.x).toBeLessThan(view.position.x);
+    expect(view.position.x).toBeGreaterThan(0);
   });
 
   it('detects void fall below deck and marks re-enter flag', () => {

@@ -87,15 +87,29 @@ export function emptyLabContinuitySnapshot() {
   };
 }
 
-/** Keep only HTTP(S) or absolute app paths — never blob/file. */
+/** Keep only HTTP(S), absolute app paths, or a stored upload id — never blob/file. */
 export function sanitizeContinuityUrl(url) {
   if (typeof url !== 'string') return null;
   let trimmed = url.trim();
   if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('file:')) return null;
+  if (trimmed.startsWith('studio-upload:')) return trimmed;
   // Both PC + headset resolve via their own Vite proxy — drop Surface-only prefix.
   trimmed = trimmed.replace(/^\/__dev_dgx_proxy(?=\/)/, '');
   if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) return trimmed;
   return null;
+}
+
+/**
+ * URL safe to save with the studio snapshot.
+ * A blob: link dies on refresh and the card then says "Failed to fetch".
+ * @param {unknown} url
+ * @returns {string|null}
+ */
+function continuityAssetUrl(url) {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('file:')) return null;
+  return sanitizeContinuityUrl(trimmed) || trimmed;
 }
 
 /**
@@ -161,7 +175,7 @@ export function stripClothingWorkspacesForContinuity(store) {
       : [];
     const projectData = project.data && typeof project.data === 'object' ? project.data : {};
     const data = {};
-    for (const key of ['clothingText', 'headJobId', 'headSplatUrl', 'faceSelfieName']) {
+    for (const key of ['clothingText', 'headJobId', 'headSplatUrl', 'faceSelfieName', 'freshRunStartedAt']) {
       if (projectData[key] != null && projectData[key] !== '') data[key] = projectData[key];
     }
     return {
@@ -185,7 +199,13 @@ export function stripClothingWorkspacesForContinuity(store) {
 }
 
 const CLOTHING_SETTINGS_NODE_KEYS = ['promptOptions', 'clothingText', 'modelPreference', 'editPrompt'];
-const CLOTHING_SETTINGS_PROJECT_KEYS = ['clothingText', 'headJobId', 'headSplatUrl', 'faceSelfieName'];
+const CLOTHING_SETTINGS_PROJECT_KEYS = [
+  'clothingText',
+  'headJobId',
+  'headSplatUrl',
+  'faceSelfieName',
+  'freshRunStartedAt',
+];
 
 /**
  * A refresh pulls the last cross-device snapshot. Older snapshots omitted
@@ -205,13 +225,14 @@ export function keepLocalClothingSettings(remoteClothing, localStore) {
       if (!localProject) return ws;
       const data = { ...(remoteProject.data || {}) };
       const localData = localProject.data || {};
+      const remoteFresh = data.freshRunStartedAt || '';
       for (const key of CLOTHING_SETTINGS_PROJECT_KEYS) {
         if ((data[key] == null || data[key] === '') && localData[key]) {
           data[key] = localData[key];
         }
       }
       const localNodes = Array.isArray(localProject.nodes) ? localProject.nodes : [];
-      const nodes = (remoteProject.nodes || []).map((node) => {
+      let nodes = (remoteProject.nodes || []).map((node) => {
         const localNode =
           localNodes.find((n) => n.id === node.id) ||
           localNodes.find((n) => n.kind && n.kind === node.kind);
@@ -224,6 +245,23 @@ export function keepLocalClothingSettings(remoteClothing, localStore) {
         }
         return { ...node, data: nextData };
       });
+      // A torn-off window can reload a snapshot that lost this run's mark, or
+      // that still has the morning jobs. Keep the local cards in that case.
+      // A newer mark is a cleared run: take those empty cards.
+      const remoteFreshMs = Date.parse(remoteFresh || '');
+      const localFreshMs = Date.parse(localData.freshRunStartedAt || '');
+      const remoteRunIsNewer =
+        Number.isFinite(remoteFreshMs) &&
+        Number.isFinite(localFreshMs) &&
+        remoteFreshMs > localFreshMs;
+      if (
+        localData.freshRunStartedAt &&
+        remoteFresh !== localData.freshRunStartedAt &&
+        !remoteRunIsNewer
+      ) {
+        data.freshRunStartedAt = localData.freshRunStartedAt;
+        if (localNodes.length) nodes = localNodes;
+      }
       return { ...ws, project: { ...remoteProject, data, nodes } };
     }),
   };
@@ -246,7 +284,11 @@ function stripStudioNode(node) {
     'startedAt',
     'completedAt',
     'imageUrl',
+    'imageSource',
+    'locked',
     'garbedImageUrl',
+    'garbedImageSource',
+    'garbedLocked',
     'garbedJobId',
     'garbedTaskId',
     'garbedStatusMessage',
@@ -274,7 +316,7 @@ function stripStudioNode(node) {
       continue;
     }
     if ((key === 'imageUrl' || key === 'garbedImageUrl' || key === 'meshUrl' || key === 'inputMeshUrl') && typeof data[key] === 'string') {
-      slim[key] = sanitizeContinuityUrl(data[key]) || data[key];
+      slim[key] = continuityAssetUrl(data[key]);
       continue;
     }
     if (typeof data[key] === 'string' && data[key].length > 8000) {
@@ -301,11 +343,12 @@ function stripResultEntry(r) {
     meshJobId: r.meshJobId || null,
     label: r.label || null,
     objectName: r.objectName || null,
-    imageUrl: sanitizeContinuityUrl(r.imageUrl) || r.imageUrl || null,
-    meshUrl: sanitizeContinuityUrl(r.meshUrl) || r.meshUrl || null,
-    traitUrl: sanitizeContinuityUrl(r.traitUrl) || r.traitUrl || null,
+    imageUrl: continuityAssetUrl(r.imageUrl),
+    meshUrl: continuityAssetUrl(r.meshUrl),
+    traitUrl: continuityAssetUrl(r.traitUrl),
     clothing_label: r.clothing_label || null,
     appearance_slot: r.appearance_slot || null,
+    imageSource: r.imageSource || null,
     status: r.status || null,
     statusMessage: r.statusMessage || null,
     startedAt: r.startedAt || null,

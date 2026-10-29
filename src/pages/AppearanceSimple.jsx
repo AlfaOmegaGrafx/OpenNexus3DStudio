@@ -6,7 +6,6 @@ import { TokenBox } from '../components/token-box/TokenBox';
 import {
   bootstrapLootCharacter,
   normalizeLootAssetUrl,
-  resolveLootModelsManifestUrl,
 } from '../library/lootAssetsConfig';
 import colorPickerIcon from '../images/color-palette.png';
 import randomizeIcon from '../images/randomize.png';
@@ -14,6 +13,12 @@ import cancelIcon from '../images/cancel.png';
 import checkIcon from '../images/tick.svg';
 import backButtonIcon from '/ui/backButton_white.png';
 import styles from './Appearance.module.css';
+import { syncUserAppearancePieces, isUserPieceTraitId } from '../library/userAppearancePieces.js';
+import {
+  equipAppearanceComponentTrait,
+  equipSlotForAppearance,
+  STACKABLE_EQUIP_SLOTS,
+} from '../library/appearanceClothing.js';
 
 const SubTraitRemoveBadge = ({ active, onRemove, label }) => (
   <button
@@ -98,18 +103,11 @@ const AppearanceSimple = ({ onNavigate }) => {
         }))
       : [];
 
-    const hasLoot = fromManifest.some(
-      (p) => p.manifestRef?.includes('models/manifest.json') || p.manifest.includes('models/manifest.json'),
+    return fromManifest.filter(
+      (p) =>
+        !String(p.manifestRef || '').includes('models/manifest.json') &&
+        !String(p.manifest || '').includes('models/manifest.json'),
     );
-    if (!hasLoot) {
-      fromManifest.unshift({
-        id: 'Loot',
-        name: 'Loot (modular)',
-        manifest: resolveLootModelsManifestUrl(),
-        manifestRef: './loot-assets/models/manifest.json',
-      });
-    }
-    return fromManifest;
   }, [manifest]);
 
   const refreshTraitGroups = useCallback(() => {
@@ -216,14 +214,27 @@ const AppearanceSimple = ({ onNavigate }) => {
     if (!managersReady || !lootBootstrapDone || !characterManager) return;
     if (!characterManager.manifestDataManager?.hasExistingManifest?.()) return;
 
-    const defaultPack =
-      characterPacks.find((p) => p.manifest.includes('/models/manifest.json')) ||
-      characterPacks[0];
+    const defaultPack = characterPacks[0];
 
     if (defaultPack && !activePackId) {
       setActivePackId(defaultPack.id);
     }
     refreshTraitGroups();
+    // Persisted Clothing Studio pieces -> Choose appearance slots (survive reload).
+    let cancelled = false;
+    void syncUserAppearancePieces(characterManager, {
+      apiEndpoint: import.meta.env.VITE_API_ENDPOINT || '/__dev_dgx_proxy',
+    }).then((res) => {
+      // The effect re-runs when it sets activePackId, cancelling the first sync;
+      // the re-run then finds the traits already injected (added 0), so key the
+      // log + refresh on `present`, not only on newly added pieces.
+      if (cancelled || !res?.present) return;
+      console.log('[Appearance] user pieces', { added: res.added, present: res.present, bySlot: res.bySlot });
+      refreshTraitGroups();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [managersReady, lootBootstrapDone, characterManager, characterPacks, activePackId, refreshTraitGroups]);
 
   const closeTraitGroupPanel = useCallback(() => {
@@ -297,6 +308,32 @@ const AppearanceSimple = ({ onNavigate }) => {
     }
 
     setIsPickingColor(false);
+    if (isUserPieceTraitId(trait.id)) {
+      // Saved Clothing Studio piece: same path as a custom VRM drop (docs Pages/appearance.md),
+      // keyed by slot, with the slot culling layer. Waist stacks 2 (pants + shin guards).
+      const slot = trait.appearanceSlot || groupName;
+      const base = equipSlotForAppearance(slot);
+      const worn = characterManager.getCurrentTraitData(base);
+      const stackIndex = STACKABLE_EQUIP_SLOTS.has(base) && worn?.fullDirectory &&
+        worn.fullDirectory !== trait.fullDirectory ? 2 : 1;
+      setIsLoading(true);
+      preserveOptionsScroll(() =>
+        equipAppearanceComponentTrait(characterManager, trait.fullDirectory, slot, {
+          cullingLayer: trait.cullingLayer,
+          stackIndex,
+        }).then((r) => {
+          console.log('[Appearance] user piece equip', { id: trait.id, slot, stackIndex, ...r });
+          if (!r.equipped) throw new Error(r.error || 'equip failed');
+          characterManager.setCharacterVisible(true);
+          setSelectedTrait(trait);
+          setTraitView(TraitPage.TRAIT);
+        }).catch((err) => {
+          console.error('[Appearance] user piece equip failed:', err);
+          setLoadError(err?.message || 'Failed to equip piece');
+        }),
+      ).finally(() => setIsLoading(false));
+      return;
+    }
     console.log('[Appearance] loadTrait:', trait.traitGroup?.trait, trait.id, trait.collectionID);
     setIsLoading(true);
     preserveOptionsScroll(() =>

@@ -146,10 +146,8 @@ export default function WorldLibrary({ apiEndpoint = '', compact = false }) {
   const handleOpenSpaceTimeImmersive = () => {
     try {
       setError(null);
-      const result = openSpaceTimeImmersive();
-      alert(
-        `Space-Time XR URL copied for Galaxy XR.\n\nPaste on headset Chrome with ?nativeFaceRelay=1 or use Copy Galaxy URL on the page.\n\n${result.url}`,
-      );
+      // Own window (Pico Web App spatial container / desktop tab) — not same-shell navigate.
+      openSpaceTimeImmersive();
     } catch (err) {
       console.error('[SpatialFabric] Space-Time XR failed', err);
       setError(err?.message || String(err));

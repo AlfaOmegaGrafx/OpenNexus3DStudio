@@ -100,8 +100,9 @@ export const ALL_MODELS = [
   },
   { value: 'trimesh_decimate', label: '3D Mesh Decimate', feature: 'mesh_retopology' },
   { value: 'autoremesher_retopology', label: 'Quad Retopology', feature: 'mesh_retopology' },
-  { value: 'instant_meshes_retopology', label: 'Hard Surface Retopo', feature: 'mesh_retopology' },
+  { value: 'instant_meshes_retopology', label: 'Instant Meshes', feature: 'mesh_retopology' },
   { value: 'xatlas_uv_unwrapping', label: 'UV Unwrapping', feature: 'uv_unwrapping' },
+  { value: 'autouv_uv_unwrapping', label: 'AutoUV', feature: 'uv_unwrapping' },
   { value: 'voxhammer_text_mesh_editing', label: 'Text 3D Mesh Edit', feature: 'text_mesh_editing' },
   { value: 'voxhammer_image_mesh_editing', label: 'Image 3D Mesh Edit', feature: 'image_mesh_editing' },
   {

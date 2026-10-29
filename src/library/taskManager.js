@@ -64,6 +64,7 @@ import {
   isTaskStale,
   loadPersistedTasks,
   mapApiJobStatusToTaskStatus,
+  TASK_STORAGE_KEY,
   markJobDeletedLocally,
   partitionStaleTasks,
   partitionTasksMissingFromApiHistory,
@@ -237,6 +238,8 @@ export class TaskManager {
     /** @type {Set<string>} job ids the user asked to stop (aborts poll loops) */
     this._cancelledJobIds = new Set();
     this._hydrateFromStorage();
+    this._listenForTaskSnapshot();
+    this._watchActiveTasks();
     
     // Supported task types
     this.supportedTypes = [
@@ -1247,26 +1250,27 @@ export class TaskManager {
         };
 
     try {
-      const usePaid = Boolean(options?.requirePayment || options?.payBeforeGenerate || options?.pipeline === 'avatar-from-image');
-      let response;
-      if (usePaid) {
-        if (!getPaymentWallet()) {
-          throw new Error('Connect a wallet (header Connect button) before paid avatar-from-image generate.');
-        }
-        response = await paidPostJson(endpoint, payload, {
-          headers: {
-            "Content-Type": "application/json",
-            ...get3daigcAuthHeaders(),
-            ...(options?.headers || {}),
-          },
-        });
-      } else {
-        response = await axios.post(endpoint, payload, {
-          headers: { 'Content-Type': 'application/json', ...get3daigcAuthHeaders() },
-          timeout: 300000,
-          onUploadProgress: () => this.emitTaskProgress({ progress: imageFileId ? 55 : 10 }),
-        });
+      // This endpoint is x402-gated on the API when X402_ENABLED=1. Always use
+      // paidPostJson (wrapFetchWithPayment when a wallet is connected; plain fetch otherwise).
+      const requireWallet = Boolean(
+        options?.requirePayment ||
+          options?.payBeforeGenerate ||
+          options?.pipeline === 'avatar-from-image' ||
+          String(import.meta.env.VITE_X402_TESTNET || '').toLowerCase() === '1' ||
+          String(import.meta.env.VITE_X402_REQUIRE_WALLET || '').toLowerCase() === '1',
+      );
+      if (requireWallet && !getPaymentWallet()) {
+        throw new Error(
+          'Clothing Studio uses the wallet already connected on OpenNexus 3D. Connect it there, then generate again.',
+        );
       }
+      const response = await paidPostJson(endpoint, payload, {
+        headers: {
+          'Content-Type': 'application/json',
+          ...get3daigcAuthHeaders(),
+          ...(options?.headers || {}),
+        },
+      });
       const data = response.data;
       if (data?.job_id) {
         return { job_id: data.job_id, status: 'queued', message: 'Job queued. Processing...', ...data };
@@ -1796,6 +1800,20 @@ export class TaskManager {
         null;
       if (slot) {
         rigBody.appearance_slot = slot;
+      }
+      const fitBodyJobId =
+        options?.fit_body_job_id ||
+        options?.model_parameters?.fit_body_job_id ||
+        null;
+      const fitBodyVrm =
+        options?.fit_body_vrm ||
+        options?.model_parameters?.fit_body_vrm ||
+        null;
+      if (fitBodyJobId) {
+        rigBody.fit_body_job_id = String(fitBodyJobId).trim();
+      }
+      if (fitBodyVrm) {
+        rigBody.fit_body_vrm = String(fitBodyVrm).trim();
       }
       if (modelPreference !== APPEARANCE_COMPONENT_RIG_MODEL_ID) {
         logger.warn('Appearance component rig requires appearance_component_auto_rig; overriding', {
@@ -2402,7 +2420,6 @@ export class TaskManager {
             task.statusMessage = statusLabel;
             task.error = null;
           }
-          this.updateTaskStatus(taskId, 'running', 100);
           return result;
         }
         if (status === 'failed' || status === 'error' || status === 'failure') {
@@ -3369,10 +3386,97 @@ export class TaskManager {
   /**
    * Cleanup
    */
+  _listenForTaskSnapshot() {
+    if (typeof window === 'undefined') return;
+    this._onTaskStorage = (event) => {
+      if (event.key !== TASK_STORAGE_KEY) return;
+      this.applyExternalTaskSnapshot();
+    };
+    window.addEventListener('storage', this._onTaskStorage);
+  }
+
+  _watchActiveTasks() {
+    if (typeof window === 'undefined') return;
+    this._activeWatchTimer = window.setInterval(() => {
+      const active = this.getAllTasks().some((task) =>
+        task?.status === 'running' || task?.status === 'pending' || task?.status === 'queued',
+      );
+      if (!active || !this.isConnected || this._activeWatchBusy) return;
+      this._activeWatchBusy = true;
+      this.syncTasksWithApiHistory()
+        .catch(() => {})
+        .finally(() => {
+          this._activeWatchBusy = false;
+        });
+    }, 8000);
+  }
+
+  /**
+   * Another window (OpenNexus 3D or Clothing Studio) finished the same jobs.
+   * A terminal row replaces a local running row with the same id or job id.
+   */
+  applyExternalTaskSnapshot() {
+    const restored = loadPersistedTasks(this.apiEndpoint);
+    if (!restored.length) return false;
+    const terminal = new Set(['completed', 'failed', 'cancelled', 'canceled']);
+    const byJob = new Map();
+    for (const incoming of restored) {
+      const jobId = resolveTaskJobId(incoming);
+      if (jobId && terminal.has(incoming.status)) byJob.set(jobId, incoming);
+    }
+    let changed = false;
+    for (const incoming of restored) {
+      if (!incoming?.id) continue;
+      const local = this.tasks.get(incoming.id);
+      if (!local) {
+        this.tasks.set(incoming.id, incoming);
+        changed = true;
+        continue;
+      }
+      const localActive =
+        local.status === 'running' || local.status === 'pending' || local.status === 'queued';
+      if (localActive && terminal.has(incoming.status)) {
+        this.tasks.set(incoming.id, { ...local, ...incoming });
+        changed = true;
+      }
+    }
+    for (const local of this.getAllTasks()) {
+      const localActive =
+        local.status === 'running' || local.status === 'pending' || local.status === 'queued';
+      if (!localActive) continue;
+      const jobId = resolveTaskJobId(local);
+      const incoming = jobId ? byJob.get(jobId) : null;
+      if (!incoming || local.status === incoming.status) continue;
+      this.tasks.set(local.id, {
+        ...local,
+        status: incoming.status,
+        progress: incoming.progress ?? 100,
+        result: incoming.result || local.result,
+        error: incoming.error || null,
+        completedAt: incoming.completedAt || new Date(),
+        updatedAt: incoming.updatedAt || new Date(),
+        statusMessage: incoming.statusMessage || local.statusMessage,
+      });
+      changed = true;
+    }
+    if (!changed) return false;
+    this.emit('tasksSynced', { tasks: sortTasksForDisplay(this.getAllTasks()) });
+    this.schedulePersist();
+    return true;
+  }
+
   dispose() {
     if (this._persistTimer) {
       clearTimeout(this._persistTimer);
       this._persistTimer = null;
+    }
+    if (this._activeWatchTimer) {
+      window.clearInterval(this._activeWatchTimer);
+      this._activeWatchTimer = null;
+    }
+    if (this._onTaskStorage && typeof window !== 'undefined') {
+      window.removeEventListener('storage', this._onTaskStorage);
+      this._onTaskStorage = null;
     }
     this.persistTasks();
     this.eventListeners.clear();

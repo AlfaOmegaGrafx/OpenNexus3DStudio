@@ -20,6 +20,7 @@ import {
   SPACETIME_PRESENCE_DEFAULT_PORT,
   makePresenceMessage,
   parsePresenceMessage,
+  sanitizePresenceWear,
 } from '../src/library/spacetimePresenceProtocol.js';
 
 const PORT = Number(process.env.PRESENCE_PORT || SPACETIME_PRESENCE_DEFAULT_PORT);
@@ -36,6 +37,7 @@ const AVATAR_DIR =
 const rooms = new Map();
 /** @type {Map<string, { buf: Buffer, mime: string, updatedAt: number }>} */
 const avatars = new Map();
+let walletAvatars = [];
 
 fs.mkdirSync(AVATAR_DIR, { recursive: true });
 
@@ -90,11 +92,13 @@ function loadAvatarsFromDisk() {
 loadAvatarsFromDisk();
 
 function peerPublic(peer) {
+  const worn = peer.worn && Object.keys(peer.worn).length ? peer.worn : undefined;
   return {
     id: peer.id,
     displayName: peer.displayName,
     avatarUrl: peer.avatarUrl,
     pose: peer.pose,
+    worn,
   };
 }
 
@@ -123,6 +127,7 @@ function rememberResting(roomKey, peer) {
     avatarUrl:
       peer.avatarUrl || (avatars.has(peer.id) ? `/presence/avatar/${peer.id}` : ''),
     pose: peer.pose,
+    worn: peer.worn && Object.keys(peer.worn).length ? peer.worn : undefined,
     leftAt: Date.now(),
     room: roomKey,
   };
@@ -280,11 +285,27 @@ function roomPeers(room, roomKey) {
  * @param {string} exceptId
  * @param {object} msg
  */
+/** A client that stops reading must drop so its page can reconnect and publish again. */
+const MAX_SEND_BUFFER = 256 * 1024;
+
+function sendLive(sock, raw) {
+  if (!sock || sock.readyState !== 1) return;
+  if (sock.bufferedAmount > MAX_SEND_BUFFER) {
+    try {
+      sock.terminate();
+    } catch {
+      /* already gone */
+    }
+    return;
+  }
+  sock.send(raw);
+}
+
 function broadcast(room, exceptId, msg) {
   const raw = JSON.stringify(msg);
   for (const [id, peer] of room) {
     if (id === exceptId) continue;
-    if (peer.ws.readyState === 1) peer.ws.send(raw);
+    sendLive(peer.ws, raw);
   }
 }
 
@@ -341,6 +362,36 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('spacetime-presence ok\n');
     return;
+  }
+
+  if (reqPath === '/presence/wallet') {
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ avatars: walletAvatars }));
+      return;
+    }
+    if (req.method === 'POST') {
+      try {
+        const raw = await readBody(req, 256 * 1024);
+        const parsed = JSON.parse(raw.toString('utf8') || '{}');
+        const rows = Array.isArray(parsed.avatars) ? parsed.avatars : [];
+        walletAvatars = rows
+          .filter((row) => row && typeof row.avatarUrl === 'string' && /^https?:\/\//i.test(row.avatarUrl))
+          .slice(0, 24)
+          .map((row) => ({
+            id: String(row.id || '').slice(0, 80),
+            name: String(row.name || 'Avatar').slice(0, 80),
+            avatarUrl: String(row.avatarUrl).slice(0, 2048),
+            active: row.active === true,
+          }));
+        res.writeHead(204);
+        res.end();
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end('bad wallet list');
+      }
+      return;
+    }
   }
 
   const avatarMatch = reqPath.match(/^\/presence\/avatar\/([A-Za-z0-9_-]+)$/);
@@ -570,6 +621,23 @@ wss.on('connection', (ws) => {
           ...peer.pose,
           avatarUrl: peer.avatarUrl || undefined,
         }),
+      );
+      return;
+    }
+
+    if (msg.type === 'wear') {
+      const wear = sanitizePresenceWear(msg);
+      if (!wear) return;
+      if (!peer.worn) peer.worn = {};
+      const prev = peer.worn[wear.slot];
+      if (prev && prev.seq > wear.seq) return;
+      if (wear.assetUrl || wear.label) peer.worn[wear.slot] = wear;
+      else delete peer.worn[wear.slot];
+      if (roomKey) rememberResting(roomKey, peer);
+      broadcast(
+        map,
+        peer.id,
+        makePresenceMessage('wear', { clientId: peer.id, ...wear }),
       );
       return;
     }

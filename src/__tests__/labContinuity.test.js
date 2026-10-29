@@ -143,6 +143,53 @@ describe('labContinuity', () => {
     expect(stripped.workspaces[0].project.nodes[0].data.prompt).toBe('hero');
   });
 
+  it('does not save a blob clothed preview that would fail to fetch after refresh', () => {
+    const stripped = stripClothingWorkspacesForContinuity({
+      activeId: 'ws_1',
+      workspaces: [
+        {
+          id: 'ws_1',
+          project: {
+            id: 'p1',
+            nodes: [
+              {
+                id: 'img',
+                kind: 'text_to_image',
+                data: {
+                  imageUrl: '/api/v1/system/jobs/body/download',
+                  garbedImageUrl: 'blob:https://192.168.1.158:3000/fd5e8e16',
+                  garbedImageSource: 'upload',
+                },
+              },
+              {
+                id: 'cloth',
+                kind: 'appearance_clothing',
+                data: {
+                  results: [
+                    {
+                      label: 'coat',
+                      imageUrl: 'blob:https://192.168.1.158:3000/coat',
+                      meshUrl: '/api/v1/system/jobs/coat/download',
+                      traitUrl: 'file:///tmp/coat.vrm',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const image = stripped.workspaces[0].project.nodes[0].data;
+    const coat = stripped.workspaces[0].project.nodes[1].data.results[0];
+    expect(image.imageUrl).toContain('/jobs/body/download');
+    expect(image.garbedImageUrl).toBeNull();
+    expect(coat.imageUrl).toBeNull();
+    expect(coat.traitUrl).toBeNull();
+    expect(coat.meshUrl).toContain('/jobs/coat/download');
+    expect(sanitizeContinuityUrl('studio-upload:abc')).toBe('studio-upload:abc');
+  });
+
   it('keeps image options and the clothing list across a refresh snapshot', () => {
     const stripped = stripClothingWorkspacesForContinuity({
       activeId: 'ws_1',
@@ -278,5 +325,107 @@ describe('labContinuity', () => {
       clientId: 'other',
     };
     expect(shouldApplyRemoteSnapshot(newer, local)).toBe(true);
+  });
+
+  it('keeps this run when a torn-off window reloads an older snapshot', () => {
+    const stripped = stripClothingWorkspacesForContinuity({
+      activeId: 'ws',
+      workspaces: [
+        {
+          id: 'ws',
+          project: {
+            data: { freshRunStartedAt: '2026-10-25T04:37:00.000Z', clothingText: 'coat' },
+            nodes: [],
+          },
+        },
+      ],
+    });
+    expect(stripped.workspaces[0].project.data.freshRunStartedAt).toBe('2026-10-25T04:37:00.000Z');
+
+    const kept = keepLocalClothingSettings(
+      {
+        activeId: 'ws',
+        workspaces: [
+          {
+            id: 'ws',
+            project: {
+              data: {},
+              nodes: [{ id: 'mesh', kind: 'image_to_3d', data: { jobId: '9fba8e7e-old' } }],
+            },
+          },
+        ],
+      },
+      {
+        workspaces: [
+          {
+            id: 'ws',
+            project: {
+              data: { freshRunStartedAt: '2026-10-25T04:37:00.000Z' },
+              nodes: [
+                {
+                  id: 'mesh',
+                  kind: 'image_to_3d',
+                  status: 'running',
+                  data: { jobId: 'e531ecae-new' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    );
+    expect(kept.workspaces[0].project.data.freshRunStartedAt).toBe('2026-10-25T04:37:00.000Z');
+    expect(kept.workspaces[0].project.nodes[0].data.jobId).toBe('e531ecae-new');
+  });
+
+  it('takes empty cards when a newer run mark clears the previous job', () => {
+    const kept = keepLocalClothingSettings(
+      {
+        activeId: 'ws',
+        workspaces: [
+          {
+            id: 'ws',
+            project: {
+              data: {
+                freshRunStartedAt: '2026-10-25T22:40:00.000Z',
+                clothingText: 'coat',
+              },
+              nodes: [
+                { id: 'img', kind: 'text_to_image', status: 'idle', data: { jobId: null, imageUrl: null } },
+                { id: 'mesh', kind: 'image_to_3d', status: 'idle', data: { jobId: null, meshUrl: null } },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        workspaces: [
+          {
+            id: 'ws',
+            project: {
+              data: { freshRunStartedAt: '2026-10-25T20:11:09.100Z', clothingText: 'coat' },
+              nodes: [
+                {
+                  id: 'img',
+                  kind: 'text_to_image',
+                  status: 'completed',
+                  data: { jobId: 'a548268e', imageUrl: '/old.png' },
+                },
+                {
+                  id: 'mesh',
+                  kind: 'image_to_3d',
+                  status: 'failed',
+                  data: { jobId: 'acfed62a' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    );
+    expect(kept.workspaces[0].project.data.freshRunStartedAt).toBe('2026-10-25T22:40:00.000Z');
+    expect(kept.workspaces[0].project.data.clothingText).toBe('coat');
+    expect(kept.workspaces[0].project.nodes[0].status).toBe('idle');
+    expect(kept.workspaces[0].project.nodes[1].data.jobId).toBeNull();
   });
 });
