@@ -563,6 +563,7 @@ native/android-xr-face-bridge/.jdk/
 .agent/scratch/*
 !.agent/scratch/.gitkeep
 .agent/EDIT_SCOPE.json
+.agent/archive-*/
 
 # Creature / appearance pipeline modules are REQUIRED by App.jsx / catalogs on main
 # (were briefly ignored; that broke Vercel). Keep them tracked.
