@@ -10,6 +10,8 @@ Re-locked **2026-10-03** after 2D↔shared orbit/pan sync + forward **360**.
 Re-locked **2026-10-04** after idle motion + ground cue + richer lighting (items 1/2/4).
 Re-locked **2026-10-04** again: ground removed; lighting restored as **strong key** emissive (0.9× slider; dark solids skipped).
 **USER-LOCKED 2026-10-06** — confirm goodstate; do not drive-by edit.
+**Extended 2026-10-06** (user ask): Shared Space also on Space-Time XR (walker load), Clothing Studio **cards on interact only**, Companion 3D viewport (pointer / iframe postMessage). Pose/lighting invariants unchanged.
+**Re-locked 2026-10-29:** Enter VR Formal fallback — `requestSpacetimeSharedSpaceImmerse` → `SpaceTimeImmersive` listens and publishes **walker only** (fabric stays in WebGL).
 
 Unlock only if the user says **`Unlock pico-shared-space-model-20260929`** in this turn.
 
@@ -18,6 +20,7 @@ Unlock only if the user says **`Unlock pico-shared-space-model-20260929`** in th
 | Slice | Paths | Invariant |
 |----|----|-----|
 | Pose | `src/library/picoViewportPopOut.js` | Yaw **180**. Feet drop **0**. Forward **360** px. Floor box is **64%** of the viewport width and **105%** of its height. |
+| STXR Formal immerse | `spacetimeFabricSharedSpace.js`, `spacetimeVrButton.js`, `SpaceTimeImmersive.jsx` | Enter VR fallback dispatches `SPACETIME_SHARED_SPACE_IMMERSE_EVENT`. Immersive page **listens** and `publishPicoSharedSpaceModel` for the walker. No full-fabric GLTF export. |
 | Light | `vite.config.js` cache plugin, `PicoViewportPopOut.jsx` | Uploads **and job downloads** bake through `/__pico_spatial_model` with `X-Viewport-Light`. **Strong** key emissive (`0.9 *` slider). **No** ambient fill and **no** CSS brightness boost. Dark solid materials (`picoSpatialIsDarkBaseColor`) get **no** emissive. Light slider re-bakes Shared Space. |
 | Untethered model | `picoViewportPopOut.js`, `vite.config.js`, Surface `pico-model-forward.js` | Formal LAN app (`192.168.1.32`) loads models from `http://192.168.1.32:7842` (forwarder binds `0.0.0.0`). Loopback `127.0.0.1:7842` stays for USB/wireless-adb reverse. |
 | Idle motion | `picoViewportPopOut.js`, `PicoViewportPopOut.jsx` | `<Model autoPlay loop>` for embedded clips only. **No** transform Y-bob (looked like hovering). |

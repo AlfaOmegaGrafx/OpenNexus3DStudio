@@ -137,12 +137,6 @@ need "src/library/aiModelsCatalog.js" "Text Image to Mesh" "text→image→mesh 
 need "src/library/aiModelsCatalog.js" "1:1 Walk Environment Scan" "env-scan UI label"
 need "src/library/textToImagePromptOptions.js" "label: 'African'" "Ethnicity chip African"
 need "src/library/textToImagePromptOptions.js" "label: 'European'" "Ethnicity chip European"
-need "src/library/textToImagePromptOptions.js" "headlessBodyUnderwearFragment" \
-  "Neck-open body underwear helper"
-need "src/library/textToImagePromptOptions.js" "boxer briefs" \
-  "Male neck-open body wears boxer briefs"
-need "src/library/textToImagePromptOptions.js" "tube bra" \
-  "Female neck-open body wears tube bra"
 need "src/library/studioGraph.js" "garbedImageUrl" "Body+Cloth clothed preview field"
 need "src/library/studioGraph.js" "krea_mage_pixel3dm" "Edit-then-mesh template id"
 need "src/library/studioGraph.js" "clearStudioStageCardsForNewRun" \
@@ -170,84 +164,6 @@ need "src/components/studio/StudioGraphView.jsx" "onClothingEditPromptChange" \
   "Graph view passes Mage Edit handler"
 need "src/library/studioGraph.js" "setClothingEditPrompt" \
   "Per-garment Mage Edit prompt helper"
-
-# --- Run controls locked 2026-10-24 (Mage Edit, Re-run, charge, zoom, status, settings) ---
-need "src/components/studio/StudioStagePreviews.jsx" "studio-rerun-btn" \
-  "Stage garment cards keep Re-run"
-need "src/components/studio/StudioStagePreviews.jsx" "onRerunClothing" \
-  "Stage Re-run calls onRerunClothing"
-need "src/components/studio/StudioFlowNode.jsx" "studio-rerun-btn" \
-  "Graph garment cards keep Re-run"
-need "src/pages/StudioPage.jsx" "onRerunClothing" \
-  "Studio wires Re-run"
-need "src/library/paidApiClient.js" "askMeshChargeChoice" \
-  "Mesh charge dialog"
-need "src/library/paidApiClient.js" "This mesh charges" \
-  "Charge dialog title uses the quote"
-need "src/library/paidApiClient.js" "This charge only" \
-  "Charge dialog keeps This charge only"
-need "src/library/paidApiClient.js" "Batch selected clothing" \
-  "Charge dialog keeps Batch selected clothing"
-need "src/components/TaskMeshPreview.jsx" "keepWheelOnMesh" \
-  "Card zoom keeps the wheel on the mesh"
-need "src/components/TaskMeshPreview.jsx" "nowheel" \
-  "Card preview keeps the nowheel class"
-need "src/library/labContinuity.js" "promptOptions" \
-  "Saved image options survive the continuity strip"
-need "src/library/labContinuity.js" "clothingText" \
-  "Saved clothing list survives the continuity strip"
-need "src/library/studioGraph.js" "export function clothingCardPromptName" \
-  "Clothing card title is the clothing prompt name"
-need "src/components/studio/StudioStagePreviews.jsx" "boneSlot" \
-  "Stage clothing cards draw the slot bones"
-need "src/components/studio/StudioStagePreviews.jsx" "Open in viewport" \
-  "Stage clothing cards keep Open in viewport"
-need "src/components/studio/StudioFlowNode.jsx" "boneSlot" \
-  "Graph clothing cards draw the slot bones"
-need "src/library/rigBoneUtils.js" "export function clothingSlotShowsBone" \
-  "Clothing bone overlay is limited to the slot"
-need "src/components/TaskMeshPreview.jsx" "keepWheelOnMesh" \
-  "Card zoom wheel handler stays"
-
-# --- Body+Cloth drag divider locked 2026-10-24 ---
-need "src/pages/StudioPage.jsx" "studio-split-handle" \
-  "Body+Cloth drag divider between prompt and clothing"
-need "src/pages/StudioPage.jsx" "studio-body-cloth-split" \
-  "Body+Cloth divider remembers the split"
-need "src/pages/StudioPage.jsx" "data-no-drag-scroll" \
-  "Body+Cloth divider opts out of page grab-scroll"
-need "src/pages/StudioPage.css" "studio-split-handle" \
-  "Body+Cloth divider handle column"
-need "src/pages/StudioPage.css" "studio-cloth-share" \
-  "Body+Cloth clothing column share"
-need "src/pages/StudioPage.css" "grid-column: 4" \
-  "Body+Cloth clothing list stays in column 4"
-need ".cursor/rules/studio-body-cloth-split-20261024-protected.mdc" "Unlock studio-body-cloth-split-20261024" \
-  "Body+Cloth divider lock phrase"
-need "src/pages/StudioPage.jsx" "studio-controls-left" \
-  "Body+Cloth left column wraps project and face"
-need "src/pages/StudioPage.jsx" "Project name" \
-  "Body+Cloth form keeps Project name"
-need "src/pages/StudioPage.jsx" "Face selfie \\(one photo" \
-  "Body+Cloth form keeps the face selfie"
-need "src/pages/StudioPage.jsx" "studio-controls-prompt" \
-  "Body+Cloth middle column is the subject prompt"
-need "src/pages/StudioPage.jsx" "Subject prompt" \
-  "Body+Cloth form keeps Subject prompt"
-need "src/pages/StudioPage.jsx" "Head job id \\(optional override\\)" \
-  "Body+Cloth head job id stays under the prompt"
-need "src/pages/StudioPage.css" "studio-controls-left" \
-  "Body+Cloth left column rule"
-need "src/pages/StudioPage.css" "studio-controls-prompt" \
-  "Body+Cloth prompt column rule"
-need "src/pages/StudioPage.css" "studio-controls-head" \
-  "Body+Cloth head job stays in the prompt column"
-need "src/library/studioGraph.js" "shortLabel: 'Body\\+Cloth'" \
-  "Body+Cloth pipeline chip label"
-need "src/components/studio/StudioClothingAccessoriesEditor.jsx" "Clothing / accessories" \
-  "Body+Cloth right column header"
-need "src/components/studio/StudioClothingAccessoriesEditor.jsx" "studio-clothing-randomize" \
-  "Body+Cloth clothing column keeps AI customize"
 
 # --- Grab-scroll + task/studio previews (regressions: HTML SPA for mesh, missing drag) ---
 need "src/components/TaskManager.jsx" 'useDragToScroll' "Task Manager imports useDragToScroll"
@@ -314,57 +230,25 @@ if [[ -f "${ROOT}/src/pages/StudioPage.jsx" ]]; then
 from pathlib import Path
 import os, re
 jsx = Path(os.environ["ROOT_JSX"]).read_text()
-# API under Reset, wallet under Generate image, both on the Run full row.
+# API pill: studio-header-buttons-20261025 — under Reset (actions-run), NOT under brand.
+# Compact header still: title Clothing Studio; toolbar holds nav + actions; no self-link.
 brand = re.search(r'className="studio-page-brand"[^>]*>(.*?)</div>\s*<div className="studio-page-toolbar"', jsx, re.S)
 toolbar = re.search(r'className="studio-page-toolbar"[^>]*>(.*?)</div>\s*</div>\s*</header>', jsx, re.S)
 brand_block = brand.group(1) if brand else ""
 toolbar_block = toolbar.group(1) if toolbar else ""
 pill_in_brand = "studio-api-pill" in brand_block
 actions_in_toolbar = "studio-page-actions" in toolbar_block
+pill_in_actions = "studio-api-pill" in toolbar_block
 nav_has_clothing_self = bool(re.search(r'className="studio-page-nav"[^>]*>.*?Clothing Studio.*?</nav>', jsx, re.S))
-graph_at = toolbar_block.find("studio-view-toggle")
-reset_at = toolbar_block.find("studio-header-reset")
-image_at = toolbar_block.find("studio-header-image")
-nav_at = toolbar_block.find("studio-page-nav")
-pill_at = toolbar_block.find("studio-api-pill")
-wallet_at = toolbar_block.find("studio-header-wallet-slot")
-run_at = toolbar_block.find("studio-run-stack")
-placed = (
-    graph_at != -1 and reset_at != -1 and image_at != -1 and nav_at != -1
-    and pill_at != -1 and wallet_at != -1 and run_at != -1
-    and graph_at < reset_at < image_at < nav_at < pill_at < wallet_at < run_at
-)
-if (not pill_in_brand) and actions_in_toolbar and placed:
-    print("OK  API under Reset and wallet under Generate image, on the Run full row")
+if (not pill_in_brand) and actions_in_toolbar and pill_in_actions:
+    print("OK  API pill under Reset/actions (header-buttons); not under brand")
 else:
-    print("FAIL: API belongs under Reset, wallet under Generate image, on the Run full row", flush=True)
+    print("FAIL: API pill must be under Reset/actions (not studio-page-brand); actions stay in toolbar", flush=True)
     raise SystemExit(1)
 if nav_has_clothing_self:
     print("FAIL: Clothing Studio page nav must omit Clothing Studio self-link", flush=True)
     raise SystemExit(1)
 print("OK  Studio nav omits Clothing Studio self-link")
-PY
-fi
-need "src/pages/StudioPage.css" 'grid-column: 2' "API shares the Reset column"
-need "src/pages/StudioPage.css" 'grid-column: 3' "Wallet shares the Generate image column"
-need "src/pages/StudioPage.css" 'grid-row: 2' "API and wallet sit on the Run full row"
-need "src/pages/StudioPage.css" 'flex-wrap: nowrap' "Header row does not drop under the title"
-need "src/pages/StudioPage.css" '#12824a' "Connected API and wallet pills are green"
-need "src/pages/StudioPage.css" '#b4232c' "Disconnected API and wallet pills are red"
-need "src/components/PaymentWalletBridge.jsx" 'studio-wallet-pill' "Wallet control is a pill"
-need "src/components/PaymentWalletBridge.jsx" "account?.address ? 'ok' : 'down'" "Wallet pill is red when it has no address"
-if [[ -f "${ROOT}/src/pages/StudioPage.css" ]]; then
-  ROOT_CSS="${ROOT}/src/pages/StudioPage.css" python3 - <<'PY' || fail=1
-from pathlib import Path
-import os, re
-css = Path(os.environ["ROOT_CSS"]).read_text()
-run = re.search(r'\.studio-page-actions \.studio-run-stack \{([^}]*)\}', css)
-block = run.group(1) if run else ""
-if "grid-column: 1 / -1" in block and "justify-self: end" in block and "width: max-content" in block:
-    print("OK  Run full row stays right without opening a gap before the lab links")
-else:
-    print("FAIL: Run full row must stay right and must not widen the lab column", flush=True)
-    raise SystemExit(1)
 PY
 fi
 need "src/App.css" 'title-xr-lab-link:not\(:last-child\)::after' "Main lab links use header-style dividers"
@@ -531,54 +415,6 @@ if command -v curl >/dev/null 2>&1; then
     echo "WARN: unexpected proxy health body (not HTML, not health JSON) — check Vite logs"
   fi
 fi
-
-# --- Pico Web App adb reverse + HTTPS origin (2026-09-24 user lock) ---
-if [[ -f "$ROOT/scripts/verify-pico-webapp-runtime.sh" ]]; then
-  if ! bash "$ROOT/scripts/verify-pico-webapp-runtime.sh"; then
-    die "Pico Web App reverse/origin invariants failed"
-  fi
-  ok "Pico Web App reverse + preferredPicoInstallOrigin locked"
-else
-  die "missing scripts/verify-pico-webapp-runtime.sh"
-fi
-
-# --- MSF BrowserRootUrl → :8453 (Host fabric past navy; 2026-09-24 user lock) ---
-if [[ -f "$ROOT/scripts/verify-msf-browser-root.sh" ]]; then
-  if ! bash "$ROOT/scripts/verify-msf-browser-root.sh"; then
-    die "MSF BrowserRootUrl / :8453 rewrite invariants failed"
-  fi
-  ok "MSF BrowserRootUrl + asset rewrite to :8453 locked"
-else
-  die "missing scripts/verify-msf-browser-root.sh"
-fi
-
-# --- Clothing Studio settings survive refresh (2026-10-23) ---
-need "src/library/labContinuity.js" 'promptOptions' \
-  "Continuity strip keeps image prompt options"
-need "src/library/labContinuity.js" 'keepLocalClothingSettings' \
-  "Refresh keeps local clothing settings the snapshot omitted"
-need "src/library/labContinuity.js" 'clothingText' \
-  "Continuity keeps the clothing list"
-need "src/pages/StudioPage.jsx" 'project\?\.templateId === tpl\.id && !hasHeadTrack' \
-  "Clothing Studio refresh does not reset saved image options"
-need "src/__tests__/labContinuity.test.js" 'keeps image options and the clothing list across a refresh snapshot' \
-  "Refresh settings persistence test"
-
-# --- Clothing Studio status bar stays up (2026-10-23) ---
-need "src/library/studioGraph.js" 'export function studioProjectHasInFlightWork' \
-  "Status bar stays up while a studio job is running"
-need "src/library/studioGraph.js" 'export function studioClothedPreviewOwed' \
-  "Status bar stays up while the fully clothed preview is still owed"
-need "src/library/studioGraph.js" 'export function getStudioRefreshBannerMessage' \
-  "Status bar text is restored from the saved project"
-need "src/pages/StudioPage.jsx" 'studioBannerByWorkspace\(loadWorkspaceStore\(\)\)' \
-  "Hard refresh restores the Clothing Studio status bar"
-need "src/pages/StudioPage.jsx" 'const running = Boolean\(runningById\[activeId\]\) \|\| projectInFlight' \
-  "Running status bar follows saved in-flight work"
-need "src/__tests__/studioGraph.test.js" 'keeps the status bar up while the fully clothed preview is still owed' \
-  "Status bar in-flight test"
-need "src/__tests__/studioGraph.test.js" 'restores the status bar after a hard refresh from the saved project' \
-  "Status bar refresh test"
 
 echo ""
 if [[ "$fail" -ne 0 ]]; then

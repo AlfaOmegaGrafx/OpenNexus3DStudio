@@ -17,7 +17,7 @@ Unlock only if the user says **`Unlock opennexus-enter-vr-tips-20260926`** in th
 | Collider teleport | `sceneManagerXrTeleport.js`, `sceneManagerXrWorldCollider.js` | Aim uses `raycastWorldCollider` then the flat floor. Commit changes rig **XZ only** (not rig Y). Stick reading stays `isThumbstickTeleportAim` (device forward). |
 | Tips panel | `sceneManagerXrTipsHud.js` | Placed **once** in the scene. Does not copy the headset pose every frame. |
 | Y-menu Tips | `sceneManagerXrMenu.js` | Right-hand tabs end with **Tips** (`tab-tips` last). Tips fills the main panel with the controller list. Grip row says it is **not used in VR**. Teleport row says **right stick forward**. |
-| Not Space-Time | `SpaceTimeImmersive.jsx`, `spacetimeXrInteraction.js` | No import of SceneManager menu, tips HUD, or grab. Left grip still **cycles control reverse**. |
+| Not Space-Time | `SpaceTimeImmersive.jsx`, `spacetimeXrInteraction.js` | No import of SceneManager menu, tips HUD, or grab. Left grip still **cycles control reverse** (`cycleControl(-1)` for Galaxy and Pico). |
 
 ## Do not
 

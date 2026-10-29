@@ -1,5 +1,5 @@
 ---
-description: HARD — Clothing Studio compact header (title, omit self-link, API under brand)
+description: HARD — Clothing Studio compact header (title, omit self-link; API pill per header-buttons)
 alwaysApply: true
 ---
 
@@ -13,16 +13,17 @@ Unlock only if the user says **`Unlock studio-header-compact`** in this turn.
 
 | Paths | Invariant |
 |-------|-----------|
-| `src/pages/StudioPage.jsx` | `<h1>Clothing Studio</h1>`; API pill under brand subtitle; `.studio-page-toolbar` holds nav + actions |
+| `src/pages/StudioPage.jsx` | `<h1>Clothing Studio</h1>`; `.studio-page-toolbar` holds nav + actions |
+| API pill | Placement follows **`studio-header-buttons-20261025`**: under Reset / `.studio-page-actions` — **not** under `.studio-page-brand` |
 | `src/pages/StudioPage.css` | Compact `.studio-page-header` / `-main` / `-brand` / `-toolbar` — no tall blank gap under lab links |
 | Nav on this page | **XR Lab \| AI Companion Studio** only — **omit** Clothing Studio self-link |
-| Do not | Put API pill inside `.studio-page-actions`; restore two-row tall header gap; rename title back to “OpenNexus Studio” |
+| Do not | Restore two-row tall header gap; rename title back to “OpenNexus Studio”; put the API pill back under the brand |
 
 Also covered by `lab-chrome-20260912-protected.mdc` § B2. This rule is the explicit compact-header lock.
 
 ## Mechanical check
 
-`bash scripts/verify-studio-sync-invariants.sh` — title Clothing Studio, API under brand, nav omits self-link.
+`bash scripts/verify-studio-sync-invariants.sh` — title Clothing Studio, API under Reset/actions (not brand), nav omits self-link.
 
 ## Related
 

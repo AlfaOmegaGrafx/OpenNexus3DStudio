@@ -40,7 +40,8 @@ print("OK  Tips tab is last")
 PY
 check "grip row says unused" src/library/sceneManagerXrMenu.js "Grip: not used in VR"
 check "teleport row says forward" src/library/sceneManagerXrMenu.js "Right stick forward: teleport"
-check "Space-Time grip cycles reverse" src/library/spacetimeXrInteraction.js "Left grip \\(middle finger\\): cycle control reverse"
+check "Space-Time grip cycles reverse" src/library/spacetimeXrInteraction.js "Galaxy left grip \\+ Pico left grip: reverse cycle"
+check "Left grip reverse uses cycleControl(-1)" src/library/spacetimeXrInteraction.js 'cycleControl\(-1\)'
 absent "no grip nearby grab" src/library/sceneManagerXrGrab.js "isSqueezeHold"
 absent "Space-Time does not use OpenNexus Tips menu" src/pages/SpaceTimeImmersive.jsx "sceneManagerXrMenu"
 

@@ -196,7 +196,7 @@ else
   fail "shared-space model pose drifted or controller movement code remains"
 fi
 if grep -q "pointerEvents: 'none'" "$POP_JSX" \
-  && grep -q 'opennexus-viewport-orbit' "$POP_JSX" \
+  && grep -qE 'opennexus-viewport-orbit|PICO_SHARED_SPACE_ORBIT_EVENT' "$POP_JSX" \
   && grep -q 'picoPopOutMatrixFromViewer' "$POP_JSX" \
   && ! grep -q 'onSpatialDrag' "$POP_JSX" \
   && ! grep -q 'onSpatialRotate' "$POP_JSX" \
@@ -235,6 +235,45 @@ if grep -qE 'mat\.emissiveTexture\s*=' "$ROOT/vite.config.js" \
   pass "shared-space model lighting follows the Light slider (strong key)"
 else
   fail "shared-space lighting bake or Light slider header missing"
+fi
+
+# Shared Space on Space-Time XR + Clothing Studio cards + Companion (2026-10-06)
+# STXR Formal: walker-only Shared Space; full-fabric clone/export removed (202MB OOM 2026-10-07)
+BUS="$ROOT/src/library/picoSharedSpaceBus.js"
+STXR="$ROOT/src/pages/SpaceTimeImmersive.jsx"
+MESH="$ROOT/src/components/TaskMeshPreview.jsx"
+VRBTN="$ROOT/src/library/spacetimeVrButton.js"
+FABSS="$ROOT/src/library/spacetimeFabricSharedSpace.js"
+# Walker-only immerse: Enter VR dispatches SPACETIME_SHARED_SPACE_IMMERSE_EVENT;
+# SpaceTimeImmersive listens and publishPicoSharedSpaceModel(walker) — fabric stays in WebGL.
+if [[ -f "$BUS" ]] \
+  && grep -q 'publishPicoSharedSpaceModel' "$BUS" \
+  && grep -q 'SPACETIME_SHARED_SPACE_IMMERSE_EVENT' "$STXR" \
+  && grep -q 'addEventListener(SPACETIME_SHARED_SPACE_IMMERSE_EVENT' "$STXR" \
+  && grep -q 'fabric stays in WebGL' "$STXR" \
+  && grep -q 'fabric stays in WebGL' "$FABSS" \
+  && grep -q 'isPicoSharedSpaceStudioHost' "$MESH" \
+  && grep -q 'activateSharedSpace' "$MESH" \
+  && true; then
+  pass "shared-space wired on SpaceTime XR + Studio cards (interact) + Companion"
+else
+  fail "shared-space multi-lab wiring drifted"
+fi
+if [[ -f "$VRBTN" ]] && [[ -f "$FABSS" ]] && [[ -f "$STXR" ]] \
+  && grep -q 'requestSession' "$VRBTN" \
+  && grep -q 'requestSpacetimeSharedSpaceImmerse' "$VRBTN" \
+  && grep -q 'isPicoWebAppRuntime' "$VRBTN" \
+  && ! grep -q "requiredFeatures: \['bounded-floor'\]" "$VRBTN" \
+  && grep -q 'SPACETIME_SHARED_SPACE_IMMERSE_EVENT' "$FABSS" \
+  && ! grep -q 'GLTFExporter' "$FABSS" \
+  && ! grep -q 'buildSpacetimeSharedSpaceExportRoot\|exportSpacetimeFabricGroupToGlbFile' "$FABSS" \
+  && grep -q 'addEventListener(SPACETIME_SHARED_SPACE_IMMERSE_EVENT' "$STXR" \
+  && grep -q 'publishSpacetimeSharedSpaceModel' "$STXR" \
+  && ! grep -q 'immerseSpacetimeFabricInSharedSpace' "$STXR" \
+  && ! grep -q 'fabric placed in Shared Space' "$STXR"; then
+  pass "SpaceTime XR Formal: Enter VR immersive-vr + walker Shared Space (full-fabric clone removed)"
+else
+  fail "SpaceTime XR Formal VR/Shared Space wiring drifted"
 fi
 
 # Live reverse when adb is available — HMD fetch is the source of truth

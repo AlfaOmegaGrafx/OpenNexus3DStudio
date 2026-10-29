@@ -9,6 +9,7 @@ import {
 } from '../library/spatialFabricAdapter.js';
 import { loadFabricSceneIntoThree } from '../library/spacetimeFabricScene.js';
 import { tickSpacetimeXrFace } from '../library/spacetimeXrFace.js';
+import { createSpacetimeXrPresence } from '../library/spacetimeXrPresence.js';
 import { initNativeFaceBridge } from '../library/nativeFaceBridge.js';
 import {
   connectNativeFaceRelaySse,
@@ -68,7 +69,33 @@ import {
   snapSpacetimeWalkerToWalkSurface,
   tickSpacetimeWalkerGroundFollow,
 } from '../library/spacetimeXrWalkerSnap.js';
+import {
+  clearPicoSharedSpace,
+  picoSharedSpaceOrbitFromControls,
+  publishPicoSharedSpaceModel,
+  publishPicoSharedSpaceOrbit,
+} from '../library/picoSharedSpaceBus.js';
+import { SPACETIME_SHARED_SPACE_IMMERSE_EVENT } from '../library/spacetimeFabricSharedSpace.js';
 import './SpaceTimeImmersive.css';
+
+const SPACETIME_SHARED_SPACE_ANCHOR = '.spacetime-xr-canvas-host'
+const SPACETIME_SHARED_SPACE_ORBIT_KEY = 'spacetime-xr'
+
+function publishSpacetimeSharedSpaceModel(source) {
+  if (!source) return
+  const detail =
+    typeof source === 'string'
+      ? { url: source, source: 'spacetime-xr', anchor: SPACETIME_SHARED_SPACE_ANCHOR, orbitKey: SPACETIME_SHARED_SPACE_ORBIT_KEY }
+      : typeof File !== 'undefined' && source instanceof File
+        ? { file: source, source: 'spacetime-xr', anchor: SPACETIME_SHARED_SPACE_ANCHOR, orbitKey: SPACETIME_SHARED_SPACE_ORBIT_KEY }
+        : null
+  if (detail) publishPicoSharedSpaceModel(detail)
+}
+
+function publishSpacetimeSharedSpaceOrbit(camera, controls) {
+  const view = picoSharedSpaceOrbitFromControls(camera, controls)
+  if (view) publishPicoSharedSpaceOrbit(view, SPACETIME_SHARED_SPACE_ORBIT_KEY)
+}
 
 /**
  * Galaxy XR immersive fabric walker — WebXR bounded-floor + BVH ground follow + face relay.
@@ -129,6 +156,8 @@ export default function SpaceTimeImmersive() {
     let renderer = null;
     /** @type {import('three/examples/jsm/controls/OrbitControls.js').OrbitControls|null} */
     let controls = null;
+    /** @type {(() => void)|null} */
+    let onSharedSpaceOrbit = null;
     /** @type {ReturnType<typeof snapshotSpacetimeDesktopView>|null} */
     let preXRView = null;
     /** Last in-XR capture — reused on re-enter so desktop orbit cannot drift the pose. */
@@ -143,6 +172,19 @@ export default function SpaceTimeImmersive() {
     let fallReenterAlignPending = false;
     /** @type {import('@pixiv/three-vrm').VRM|null} */
     let walkerVrm = null;
+    let sharedWalkerAvatarUrl = walkerVrmParam || '';
+    /** Enter VR Formal fallback: republish walker only (fabric stays in WebGL). */
+    const onSharedSpaceImmerse = () => {
+      const src = sharedWalkerAvatarUrl || walkerVrmParam;
+      if (!src) {
+        console.warn('[spacetime-xr] Shared Space immerse requested but no walker avatar yet');
+        return;
+      }
+      publishSpacetimeSharedSpaceModel(src);
+      if (cameraRef && controls) publishSpacetimeSharedSpaceOrbit(cameraRef, controls);
+      console.info('[spacetime-xr] Shared Space immerse (walker-only; fabric stays in WebGL)');
+    };
+    window.addEventListener(SPACETIME_SHARED_SPACE_IMMERSE_EVENT, onSharedSpaceImmerse);
     /** @type {SpacetimeXrInteraction|null} */
     let xrInteraction = null;
     /** @type {{ center: THREE.Vector3, size: THREE.Vector3 }|null} */
@@ -153,6 +195,8 @@ export default function SpaceTimeImmersive() {
     let playerRootRef = null;
     /** @type {THREE.PerspectiveCamera|null} */
     let cameraRef = null;
+    /** @type {ReturnType<typeof createSpacetimeXrPresence>|null} */
+    let presence = null;
 
     /** @param {boolean} inXr */
     const placeWalkerForViewport = (inXr) => {
@@ -228,6 +272,8 @@ export default function SpaceTimeImmersive() {
             if (!cancelled && loaded?.vrm) {
               walkerVrm = loaded.vrm;
               setWalkerLabel(loaded.vrm.meta?.name || 'Your avatar');
+              // Shared Space publish waits until the canvas/renderer is ready —
+              // mounting Model mid-fabric-load can blank the Formal Web App scene.
             }
           } catch (walkerErr) {
             console.warn('[spacetime-xr] walker VRM failed', walkerErr);
@@ -248,6 +294,12 @@ export default function SpaceTimeImmersive() {
 
         controls = createSpacetimeViewportControls(camera, renderer.domElement, bounds.center);
         frameCameraOnFabricBounds(camera, bounds, controls);
+        onSharedSpaceOrbit = () => {
+          if (renderer?.xr?.isPresenting) return
+          publishSpacetimeSharedSpaceOrbit(camera, controls)
+        }
+        controls.addEventListener('change', onSharedSpaceOrbit)
+        onSharedSpaceOrbit()
 
         xrInteraction = new SpacetimeXrInteraction({
           scene,
@@ -266,8 +318,9 @@ export default function SpaceTimeImmersive() {
         }
 
         sceneApiRef.current = {
-          async reloadWalker(vrmUrl) {
+            async reloadWalker(vrmUrl) {
             if (!vrmUrl || cancelled) return;
+            sharedWalkerAvatarUrl = vrmUrl;
             try {
               disposeSpacetimeWalkerVrm(playerRoot);
               walkerVrm = null;
@@ -282,6 +335,8 @@ export default function SpaceTimeImmersive() {
                 placeWalkerForViewport(false);
               }
               setWalkerLabel(loaded.vrm.meta?.name || 'Your avatar');
+              publishSpacetimeSharedSpaceModel(vrmUrl);
+              publishSpacetimeSharedSpaceOrbit(camera, controls);
               console.info('[spacetime-xr] walker VRM hot-loaded', {
                 name: loaded.vrm.meta?.name || 'avatar',
                 xr: renderer?.xr?.isPresenting === true,
@@ -546,11 +601,39 @@ export default function SpaceTimeImmersive() {
             controls?.update();
           }
 
+          presence?.tick();
           renderer.render(scene, camera);
         };
 
         renderer.setAnimationLoop(tick);
         setPhase('ready');
+        presence = createSpacetimeXrPresence({
+          parent: locomotionRig,
+          fabricUrl,
+          displayName: 'Galaxy',
+          getLocalPose: () => {
+            if (!playerRoot) return null;
+            const body = new THREE.Vector3();
+            playerRoot.getWorldPosition(body);
+            locomotionRig.worldToLocal(body);
+            const view = new THREE.Vector3();
+            camera.getWorldPosition(view);
+            locomotionRig.worldToLocal(view);
+            return {
+              p: [body.x, body.y, body.z],
+              yaw: playerRoot.rotation.y,
+              viewP: [view.x, view.y, view.z],
+              viewYaw: camera.rotation.y,
+              avatarUrl: sharedWalkerAvatarUrl || '',
+              anim: xrInteraction?.locoAnims?.currentAnim?.() || 'idle',
+            };
+          },
+        });
+        // Shared Space only after the 2D canvas is live (avoids Model blanking the lab).
+        if (walkerVrm && walkerVrmParam) {
+          publishSpacetimeSharedSpaceModel(walkerVrmParam);
+          onSharedSpaceOrbit?.();
+        }
 
         return () => {
           window.removeEventListener('resize', onResize);
@@ -568,10 +651,19 @@ export default function SpaceTimeImmersive() {
 
     return () => {
       cancelled = true;
+      window.removeEventListener(SPACETIME_SHARED_SPACE_IMMERSE_EVENT, onSharedSpaceImmerse);
+      presence?.dispose();
+      presence = null;
       sceneApiRef.current = null;
       resetSpacetimeWalkSurfaces();
       xrInteraction?.modeHud?.dispose?.();
+      try {
+        controls?.removeEventListener?.('change', onSharedSpaceOrbit)
+      } catch {
+        /* controls may already be gone */
+      }
       controls?.dispose();
+      clearPicoSharedSpace();
       if (renderer) {
         renderer.setAnimationLoop(null);
         renderer.dispose();
@@ -609,6 +701,8 @@ export default function SpaceTimeImmersive() {
     if (vrmUrl && sceneApiRef.current?.reloadWalker) {
       await sceneApiRef.current.reloadWalker(vrmUrl);
     }
+    // Prefer the File for Shared Space bake when available.
+    publishSpacetimeSharedSpaceModel(file);
     if (reenterXr) {
       await reenterSpacetimeVr(rendererRef.current);
     }
