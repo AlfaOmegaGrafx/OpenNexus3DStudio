@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite --host",
     "dev:polling": "cross-env VITE_USE_POLLING=1 vite --host",
-    "dev:surface": "node node_modules/vite/bin/vite.js --host <SURFACE_LAN_IP> --strictPort false",
+    "dev:surface": "node node_modules/vite/bin/vite.js --host 0.0.0.0 --strictPort false",
     "dev:iwsdk": "iwsdk dev up --open --foreground",
     "dev:runtime": "vite --host",
     "dev:vite": "vite --host",
