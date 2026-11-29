@@ -5,6 +5,7 @@ import {
   getNativeFaceWeightsIfFresh,
   initNativeFaceBridge,
   isAndroidXrWebView,
+  normalizeNativeFaceTimestampMs,
   OPENXR_WEB_ENABLED,
   NATIVE_FACE_WINDOW_API,
 } from '../library/nativeFaceBridge.js';
@@ -26,6 +27,22 @@ describe('nativeFaceBridge', () => {
     expect(rec).not.toBeNull();
     expect(rec?.jaw_drop).toBeCloseTo(0.7);
     expect(rec?.eyes_closed_left).toBeCloseTo(0.2);
+  });
+
+  it('treats Face APK steady_clock t (boot ms) as receive time so Formal stays fresh', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    initNativeFaceBridge();
+    // Pico OpenXR NowMs() is steady_clock — ~61e6, not Unix epoch.
+    window[NATIVE_FACE_WINDOW_API].push({
+      source: 'pico',
+      weights: { jaw_drop: 0.42, eyes_closed_left: 0.1 },
+      t: 61_117_418,
+    });
+    expect(normalizeNativeFaceTimestampMs(61_117_418)).toBe(1_700_000_000_000);
+    const rec = getNativeFaceWeightsIfFresh(2000);
+    expect(rec).not.toBeNull();
+    expect(rec?.jaw_drop).toBeCloseTo(0.42);
   });
 
   it('getNativeFaceWeightsIfFresh returns null when stale', () => {

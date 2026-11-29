@@ -5,7 +5,7 @@
  * Enable with `?nativeFaceRelay=1` (APK “Open in Chrome for WebXR” adds this automatically).
  * Requires `npm run dev` and {@link nativeFaceRelayPlugin} in vite.config.js.
  */
-import { NATIVE_FACE_WINDOW_API } from './nativeFaceBridge.js';
+import { NATIVE_FACE_WINDOW_API, normalizeNativeFaceTimestampMs } from './nativeFaceBridge.js';
 
 const RELAY_PATH_SSE = '/__native_face_sse';
 const RELAY_PATH_LATEST = '/__native_face_latest';
@@ -57,7 +57,9 @@ function applyRelayPayload(obj) {
   const api = window[NATIVE_FACE_WINDOW_API];
   if (!api?.push) return;
   api.push(obj);
-  _lastRelayPushTs = typeof obj.t === 'number' ? obj.t : Date.now();
+  const rawTs = typeof obj.t === 'number' ? obj.t : typeof obj.ts === 'number' ? obj.ts : Date.now();
+  // Face APK may stamp steady_clock (boot ms); status HUD must use wall clock.
+  _lastRelayPushTs = normalizeNativeFaceTimestampMs(rawTs);
 }
 
 /**

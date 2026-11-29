@@ -6,6 +6,10 @@
  *
  * Space-Time plays these whenever the walker body is visible.
  * OpenNexus uses them for Move: Avatar and third-person view.
+ *
+ * USER-LOCKED 2026-11-29 (`Unlock opennexus-loco-anims-20261129`): numbered
+ * loot Idle/Walking must be real FBX. Formal Web App dies if Vite serves SPA
+ * HTML for `/loot-assets/animations/*.fbx` (restart Vite after replacing files).
  */
 import { AnimationManager } from './animationManager.js';
 import {

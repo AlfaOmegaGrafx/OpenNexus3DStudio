@@ -36,6 +36,13 @@ export const OPENXR_WEB_ENABLED = true;
 const DEFAULT_MAX_AGE_MS = 2000;
 /** Chrome WebXR: APK relay can gap while PiP/keeper catches up — match APK handoff stale (30s). */
 const XR_PRESENTING_MAX_AGE_MS = 30_000;
+/**
+ * Face APK OpenXR path used to stamp `t` with steady_clock (ms since boot ≈ 1e7–1e8), not
+ * wall clock. Anything below ~1e12 (Sep 2001) is not Unix epoch ms — treat as receive time.
+ * Also reject timestamps more than 2 minutes off wall clock (headset clock skew).
+ */
+const WALL_CLOCK_EPOCH_FLOOR_MS = 1_000_000_000_000;
+const WALL_CLOCK_SKEW_MAX_MS = 120_000;
 const PUSH_SKIP_KEYS = new Set(['weights', 't', 'ts', 'openxrParameters', 'source']);
 
 let _lastRecord = /** @type {Record<string, number>|null} */ (null);
@@ -44,13 +51,27 @@ let _lastTs = 0;
 let _lastSource = 'unknown';
 
 /**
+ * Normalize a face-payload timestamp to wall-clock ms for freshness checks.
+ * @param {unknown} timestampMs
+ * @returns {number}
+ */
+export function normalizeNativeFaceTimestampMs(timestampMs) {
+  const wall = Date.now();
+  const n = typeof timestampMs === 'number' ? timestampMs : Number(timestampMs);
+  if (!Number.isFinite(n) || n <= 0) return wall;
+  if (n < WALL_CLOCK_EPOCH_FLOOR_MS) return wall;
+  if (Math.abs(wall - n) > WALL_CLOCK_SKEW_MAX_MS) return wall;
+  return n;
+}
+
+/**
  * @param {Record<string, number>} record
  * @param {number} [timestampMs] - defaults to Date.now()
  */
 export function pushNativeFaceWeights(record, timestampMs = Date.now()) {
   if (!record || typeof record !== 'object') return;
   _lastRecord = { ...record };
-  _lastTs = typeof timestampMs === 'number' ? timestampMs : Date.now();
+  _lastTs = normalizeNativeFaceTimestampMs(timestampMs);
 }
 
 export function getLastNativeFaceSource() {
@@ -181,13 +202,13 @@ export function initNativeFaceBridge() {
           Object.assign(rec, picoFaceWeightsToWebXr(rec));
           _lastSource = 'pico';
         }
-        const ts =
+        const rawTs =
           typeof obj.t === 'number'
             ? obj.t
             : typeof obj.ts === 'number'
               ? obj.ts
               : Date.now();
-        pushNativeFaceWeights(rec, ts);
+        pushNativeFaceWeights(rec, normalizeNativeFaceTimestampMs(rawTs));
       } catch (e) {
         console.warn('[nativeFaceBridge] push failed:', e?.message || e);
       }

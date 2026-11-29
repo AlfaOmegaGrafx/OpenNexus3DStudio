@@ -12,7 +12,10 @@ export const LOOT_ASSETS_ROOT = '/loot-assets';
 export const LOOT_MODELS_MANIFEST_URL = `${LOOT_ASSETS_ROOT}/models/manifest.json`;
 export const LOOT_MAIN_MANIFEST_URL = `${LOOT_ASSETS_ROOT}/manifest.json`;
 
-/** Mixamo FBX clips used by the bottom animation bar (local bundle fallback). */
+/**
+ * Mixamo FBX clips used by the bottom animation bar (local bundle fallback).
+ * USER-LOCKED 2026-11-29 — numbered loot names only (`Unlock opennexus-loco-anims-20261129`).
+ */
 export const LOOT_DEFAULT_ANIMATIONS = [
   { name: 'T-Pose', description: 'T-Pose', location: `${LOOT_ASSETS_ROOT}/animations/1_T-Pose.fbx` },
   { name: 'Idle', description: 'Idle', location: `${LOOT_ASSETS_ROOT}/animations/2_Idle.fbx` },

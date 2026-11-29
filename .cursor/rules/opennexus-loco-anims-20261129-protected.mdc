@@ -1,0 +1,37 @@
+# OpenNexus locomotion animations — user-locked (2026-11-29)
+
+**User:** Lock Idle / Walking / Waving locomotion animations for DGX OpenNexus3DStudio (Formal immersive + studio bar).
+
+Unlock only if the user says **`Unlock opennexus-loco-anims-20261129`** in this turn.
+
+## Locked scope
+
+| Slice | Paths | Invariant |
+|----|----|-----|
+| Studio bar clips | `src/library/lootAssetsConfig.js` `LOOT_DEFAULT_ANIMATIONS` | Numbered Mixamo FBX: `1_T-Pose`, `2_Idle`, `3_Walking`, `4_Waving` under `/loot-assets/animations/`. |
+| Canonical resolve | `src/library/studioAnimations.js` | `resolveCanonicalStudioAnimationEntries` / `ensureStudioAnimationEntries` hydrate those paths. |
+| XR loco | `src/library/xrAvatarLocomotionAnims.js` | Immersive Idle/Walk/Wave from studio entries; run from `XR_LOCO_RUN_PATH` = `/lora-assets/animations/Running.fbx`. |
+| Face vs loco | `xrAvatarLocomotionAnims.js` | OpenNexus `stripFaceTracksFromLocoClip` / `muteLocoAnimFaceTracks` keep Mixamo jaw/morphs from fighting face relay. |
+| Cadence | `ANIM_MANAGER_MIXER_DELTA` | `1/30` — Space-Time must not double-tick the mixer from XR frames. |
+| Assets | `public/loot-assets/animations/*.fbx`, `public/lora-assets/animations/Running.fbx` | Must be real FBX bytes. Vite serving SPA `text/html` for these paths = Formal idle/walk dead (restart Vite after replacing files). |
+
+## Do not
+
+- Point Idle/Walking at bare `Walking.fbx` / `Idle.fbx` without the numbered loot names
+- Drop face-track stripping on OpenNexus loco attach
+- Change the 30 Hz AnimationManager cadence without Unlock
+- Claim Formal loco fixed while Surface `:3000/loot-assets/animations/2_Idle.fbx` returns HTML
+
+## Mechanical check
+
+```bash
+bash ~/OpenNexus3DStudio/scripts/verify-opennexus-loco-anims.sh
+# Formal / Surface:
+VERIFY_LOCO_HTTP_BASE=https://192.168.1.32:3000 bash scripts/verify-opennexus-loco-anims.sh
+```
+
+## Related
+
+- Claim id: `lock-opennexus-loco-anims-20261129`
+- Face relay freshness: `normalizeNativeFaceTimestampMs` in `nativeFaceBridge.js` (Face APK steady_clock `t`)
+- `user-lock-do-not-touch.mdc`
