@@ -1,0 +1,67 @@
+.vp-ctx-menu {
+  position: fixed;
+  z-index: 10050;
+  min-width: 180px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  padding: 4px 0;
+  background: rgba(22, 24, 30, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+  color: #e8eaf0;
+  user-select: none;
+}
+.vp-ctx-title {
+  padding: 4px 12px 6px;
+  font-weight: 600;
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+.vp-ctx-group {
+  padding: 4px 12px 2px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.55;
+}
+.vp-ctx-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 5px 12px 5px 6px;
+  background: none;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.vp-ctx-item:hover:not(:disabled) {
+  background: rgba(90, 140, 255, 0.25);
+}
+.vp-ctx-item:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.vp-ctx-item.is-checked {
+  font-weight: 600;
+}
+.vp-ctx-check {
+  display: inline-block;
+  width: 18px;
+  text-align: center;
+}
+.vp-ctx-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.m2m-overlay .m2m-danger:not(:disabled) {
+  color: #ff9a9a;
+}

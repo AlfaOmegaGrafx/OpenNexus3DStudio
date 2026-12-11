@@ -66,7 +66,7 @@ import {
   isSplatEnvironmentTaskResult,
   isWorldLayerTaskResult,
 } from '../library/worldPackage.js';
-import { formatTaskDurationMs, formatTaskTimestamp, formatStudioPreviewLabel, getTaskElapsedMs, isApiFeaturePrompt, isGarbedPreviewTask, isJunkDisplayName, GARBED_PREVIEW_DISPLAY_NAME, resolveTaskJobId, sortCompletedTasksByRecency, summarizeTaskError } from '../library/taskPersistence.js';
+import { formatTaskDurationMs, formatTaskTimestamp, formatStudioPreviewLabel, getTaskElapsedMs, isApiFeaturePrompt, isGarbedPreviewTask, isJunkDisplayName, GARBED_PREVIEW_DISPLAY_NAME, loadSyncCompletedOnlyPref, resolveTaskJobId, saveSyncCompletedOnlyPref, sortCompletedTasksByRecency, summarizeTaskError } from '../library/taskPersistence.js';
 import { useSpatialFabric } from '../hooks/useSpatialFabric.js';
 import { canPublishTaskToSpatialFabric, getSyncSceneAssemblerUrl, preopenSpatialFabricTab } from '../library/spatialFabricAdapter.js';
 import {
@@ -291,6 +291,7 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
   const [deleteError, setDeleteError] = useState(null);
   const [isSyncingTasks, setIsSyncingTasks] = useState(false);
   const [syncMessage, setSyncMessage] = useState(null);
+  const [syncCompletedOnly, setSyncCompletedOnly] = useState(() => loadSyncCompletedOnlyPref());
   const [publishingJobId, setPublishingJobId] = useState(null);
   /** Completed mesh task id with expanded Rig panel (filtered pipelines). */
   const [rigPanelTaskId, setRigPanelTaskId] = useState(null);
@@ -1778,7 +1779,7 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                   loadPayload &&
                   !isTextToImageTaskResult(loadPayload) &&
                   !isTextToMotionTaskResult(loadPayload) &&
-                  !isWorldLayerTaskResult(loadPayload) &&
+                  !isFullWorldPackageTaskResult(loadPayload) &&
                   (task.type === 'image-to-3d' ||
                     task.type === 'image-to-raw-mesh' ||
                     task.type === 'text-to-3d' ||
@@ -1791,6 +1792,7 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
                         getTaskResultMeshUrl(loadPayload) || getTaskResultModelUrl(loadPayload)
                       }
                       apiEndpoint={apiEndpoint}
+                      fileExtension={getTaskResultFileExtension(loadPayload)}
                       autoLoad3d
                       label=""
                     />
@@ -2279,6 +2281,22 @@ const TaskManager = ({ tasks, onAITask, isApiConnected }) => {
               >
                 {isSyncingTasks ? 'Sync…' : 'Sync DGX'}
               </button>
+              <label
+                className="task-sync-completed-only"
+                title="When on, Sync DGX loads completed jobs only. Turn off to load all jobs, including fails."
+              >
+                <input
+                  type="checkbox"
+                  checked={syncCompletedOnly}
+                  onChange={(event) => {
+                    const next = event.target.checked;
+                    setSyncCompletedOnly(next);
+                    saveSyncCompletedOnlyPref(next);
+                  }}
+                  data-testid="task-sync-completed-only"
+                />
+                Completed only
+              </label>
               <button
                 className="btn btn-secondary"
                 onClick={clearCompletedTasks}

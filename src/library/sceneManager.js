@@ -81,6 +81,17 @@ import {
 } from './worldSceneLoader.js';
 import { createSceneManagerXrInteraction } from './sceneManagerXrInteraction.js';
 import { createSceneManagerMesh2MotionAdjuster } from './sceneManagerMesh2MotionAdjuster.js';
+import { createSceneManagerObjectGizmos } from './sceneManagerObjectGizmos.js';
+import { loadPlyObject, sniffPlyKind } from './viewportPlyLoader.js';
+import {
+  clearExtrasUnder,
+  findRigSplatsOnModel,
+  replaceSlotOccupants,
+  retainViewportObjectsForAdd,
+  retainWorldEnvironmentForAdd,
+} from './sceneManagerViewportObjects.js';
+import { setHiddenUserRef } from './linkedGroupRegistry.js';
+import { deriveSourceName } from './viewportObjectTransform.js';
 import { computeBoneFocusCamera } from './boneFocusCamera.js';
 
 import {
@@ -1636,6 +1647,13 @@ export class SceneManager {
       } catch (adjusterErr) {
         console.warn('Mesh2Motion adjuster init skipped:', adjusterErr?.message || adjusterErr);
       }
+      // Per-object gizmos (right-click toggle, pivot) for every viewport format.
+      try {
+        this.objectGizmos = createSceneManagerObjectGizmos(this);
+        this.objectGizmos.ensureInitialized();
+      } catch (gizmoErr) {
+        console.warn('Object gizmos init skipped:', gizmoErr?.message || gizmoErr);
+      }
       try {
         ensureSparkRenderer(this);
         console.log('✅ SparkRenderer attached for Gaussian splat support');
@@ -2060,7 +2078,15 @@ export class SceneManager {
    * @param {Object} options - Loading options
    */
   async loadWorldPackage(manifest, manifestUrl, options = {}) {
+    // Keep earlier world env splat / mesh / props as viewport objects (no replacing).
+    retainWorldEnvironmentForAdd(this);
     const loaded = await loadWorldPackageIntoScene(this, manifest, manifestUrl, options);
+    const worldName = String(options?.displayName || options?.worldName || manifest?.name || '').trim();
+    if (worldName) {
+      for (const o of [this.worldEnvironmentSplat, this.worldEnvironmentMesh]) {
+        if (o?.userData && !o.userData.sourceName) o.userData.sourceName = worldName;
+      }
+    }
     this._ensureXrInteraction().syncGrabbablesFromScene();
     this._applyXrFloorAlignmentIfActive();
     return loaded;
@@ -2127,10 +2153,16 @@ export class SceneManager {
   }
 
   async loadWorldEnvironment(url, options = {}) {
+    // Keep earlier world env splat / mesh / props as viewport objects (no replacing).
+    retainWorldEnvironmentForAdd(this);
     if (options.replaceWorld !== false) {
       clearWorldLayers(this);
     }
     const splat = await loadWorldEnvironmentSplat(this, url, options);
+    if (splat?.userData) {
+      const worldName = deriveSourceName(url, options);
+      if (worldName) splat.userData.sourceName = worldName;
+    }
     this._ensureXrInteraction().syncGrabbablesFromScene();
     this._applyXrFloorAlignmentIfActive();
     return splat;
@@ -2145,6 +2177,9 @@ export class SceneManager {
 
   clearWorld() {
     clearWorldLayers(this);
+    // Explicit Clear World also removes kept (extra) world objects.
+    if (this.worldRoot) clearExtrasUnder(this, this.worldRoot);
+    if (this.propsRoot) clearExtrasUnder(this, this.propsRoot);
     this.worldEnvSplatVisible = true;
     this.worldEnvMeshVisible = false;
   }
@@ -2327,7 +2362,14 @@ export class SceneManager {
         return this.loadWorldEnvironment(source, options);
       }
 
-      switch (fileExtension) {
+      // Mesh / point-cloud PLYs are not Gaussian splats — load them as real geometry.
+      let plyKind = null;
+      if (fileExtension === 'ply' && !options.forceSplat) {
+        plyKind = await sniffPlyKind(source);
+      }
+      if (plyKind === 'mesh' || plyKind === 'points') {
+        model = await loadPlyObject(source, plyKind);
+      } else switch (fileExtension) {
         case 'ply':
         case 'splat':
         case 'spz':
@@ -2369,8 +2411,17 @@ export class SceneManager {
         return null;
       }
 
+      // Remember what this object is called (task / file name; glTF scene name) so the
+      // Object list, right-click menu and Adjuster never fall back to a bone name.
+      if (model?.userData) {
+        const sourceName = deriveSourceName(source, options);
+        if (sourceName) model.userData.sourceName = sourceName;
+        if (model.userData.sceneName === undefined) model.userData.sceneName = model.name || '';
+      }
+
       const isSplat =
-        Boolean(model?.userData?.isGaussianSplat) || isGaussianSplatExtension(fileExtension);
+        Boolean(model?.userData?.isGaussianSplat)
+        || (isGaussianSplatExtension(fileExtension) && plyKind !== 'mesh' && plyKind !== 'points');
       if (
         isSplat &&
         targetLayer === 'player' &&
@@ -2378,13 +2429,13 @@ export class SceneManager {
         !this.currentModel.userData?.isGaussianSplat &&
         modelHasSkinnedMesh(this.currentModel)
       ) {
-        if (this.currentSplat && this.currentSplat !== this.currentModel) {
-          this.currentSplat.parent?.remove(this.currentSplat);
-          disposeSplatMesh(this.currentSplat);
-        }
+        const previousRigSplats = findRigSplatsOnModel(this, this.currentModel);
         this.currentSplat = model;
         model.userData.skinnedToRig = true;
+        setHiddenUserRef(model, 'skinRoot', this.currentModel);
         this._getPlayerParent().add(model);
+        // Slot holds one: the previous splat on this same rig is removed (undoable).
+        replaceSlotOccupants(this, previousRigSplats, model);
         watchSplatSkin(model, this.currentModel);
         const morphHead = findMorphHead(this.currentModel);
         if (morphHead) watchSplatBlend(model, morphHead);
@@ -2402,21 +2453,15 @@ export class SceneManager {
           )
         : null;
 
-      // Remove existing model / splat
+      // Adding never replaces other viewport objects — except a new VRM replaces
+      // existing VRMs. Earlier objects stay in the scene as extras.
       if (this.currentModel && this.currentModel !== keptSplat) {
         await this._disposeSceneLipSync();
-        if (this.currentModel.userData?.isGaussianSplat || this.currentSplat) {
-          disposeSplatMesh(this.currentSplat || this.currentModel);
-          this.currentSplat = null;
-        }
-        const parent = this.currentModel.parent || this.scene;
-        parent.remove(this.currentModel);
-        this.currentModel = null;
-        this.currentVRM = null; // Clear VRM reference
-      } else if (keptSplat) {
-        this.currentModel = null;
-        this.currentVRM = null;
       }
+      retainViewportObjectsForAdd(this, {
+        incomingIsVrm: !isSplat && Boolean(model?.userData?.vrm),
+        keptSplat,
+      });
 
       if (isSplat && targetLayer !== 'player') {
         return this.loadWorldEnvironment(source, options);
@@ -6819,6 +6864,11 @@ export class SceneManager {
       const parent = this.currentModel.parent || this.scene;
       parent.remove(this.currentModel);
       this.currentModel = null;
+      this.emit('modelCleared');
+    }
+    // Explicit Clear also removes kept (extra) player-layer objects.
+    if (this.playerRoot && this.extraViewportObjects?.length) {
+      clearExtrasUnder(this, this.playerRoot);
       this.emit('modelCleared');
     }
   }

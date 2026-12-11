@@ -60,6 +60,7 @@ import {
   applyJobTimestampsToTask,
   isApiJobStale,
   isJobDeletedLocally,
+  loadSyncCompletedOnlyPref,
   isRunningTaskDetached,
   isTaskStale,
   loadPersistedTasks,
@@ -2987,23 +2988,55 @@ export class TaskManager {
     return task;
   }
 
-  async syncTasksWithApiHistory(limit = 500) {
+  async syncTasksWithApiHistory(limit = 500, options = {}) {
     if (!this.isConnected || !this.apiEndpoint) return [];
     await this._reconcileDetachedRunningTasks();
     const base = this.apiEndpoint.replace(/\/$/, '');
     const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 500);
-    const response = await axios.get(`${base}/api/v1/system/jobs/history`, {
-      params: { limit: safeLimit },
-      headers: {
-        Accept: 'application/json',
-        ...get3daigcAuthHeaders(),
-      },
-      timeout: 15000,
-    });
-    const jobs = Array.isArray(response.data?.jobs) ? response.data.jobs : [];
+    const completedOnly =
+      typeof options?.completedOnly === 'boolean'
+        ? options.completedOnly
+        : loadSyncCompletedOnlyPref();
+    const params = { limit: safeLimit };
+    if (completedOnly) params.status = 'completed';
+    const requestHeaders = {
+      Accept: 'application/json',
+      ...get3daigcAuthHeaders(),
+    };
+    let response;
+    try {
+      response = await axios.get(`${base}/api/v1/system/jobs/history`, {
+        params,
+        headers: requestHeaders,
+        timeout: 15000,
+      });
+      if (
+        completedOnly &&
+        response.data?.error &&
+        /invalid status/i.test(String(response.data.error))
+      ) {
+        throw new Error('status filter unsupported');
+      }
+    } catch (error) {
+      if (!completedOnly) throw error;
+      // Older APIs may not accept status=; retry and filter client-side.
+      response = await axios.get(`${base}/api/v1/system/jobs/history`, {
+        params: { limit: safeLimit },
+        headers: requestHeaders,
+        timeout: 15000,
+      });
+    }
+    let jobs = Array.isArray(response.data?.jobs) ? response.data.jobs : [];
+    if (completedOnly) {
+      jobs = jobs.filter((job) => job?.status === 'completed');
+    }
     const pagination = response.data?.pagination || {};
     const historyTotal = Number(pagination.total);
+    // A status-filtered page is not a complete snapshot of all jobs, so do
+    // not prune local failed/cancelled rows (that would also mark them deleted
+    // and hide them after the toggle is turned off).
     const historyComplete =
+      !completedOnly &&
       pagination.has_more === false &&
       (!Number.isFinite(historyTotal) || jobs.length >= historyTotal);
     const byJobId = this._indexTasksByJobId();

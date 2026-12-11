@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { get3daigcAuthHeaders } from '../library/taskManager.js';
 import { resolveTaskModelUrl, rigCardPreviewUrl } from '../library/taskModelUrl.js';
+import { inferPreviewMeshFormat, parsePreviewMeshBuffer } from '../library/taskMeshPreviewLoad.js';
+import { disposeSplatMesh, loadSplatMesh } from '../library/sparkSplatManager.js';
 import {
   clothingSlotShowsBone,
   getBoneDisplayWorldPosition,
@@ -214,6 +215,7 @@ export default function TaskMeshPreview({
   className = '',
   label = '',
   boneSlot = '',
+  fileExtension = '',
 }) {
   const hostRef = useRef(null);
   const [inView, setInView] = useState(false);
@@ -407,6 +409,7 @@ export default function TaskMeshPreview({
             preferPreview={
               typeof preferPreviewGlb === 'boolean' ? preferPreviewGlb : Boolean(boneToggle)
             }
+            fileExtension={fileExtension}
             showBones={effectiveBones}
             boneSlot={boneSlot}
             onStatus={setMeshStatus}
@@ -565,6 +568,7 @@ function TaskMeshOrbitCanvas({
   meshUrl,
   apiEndpoint,
   preferPreview = false,
+  fileExtension = '',
   showBones,
   boneSlot = '',
   onStatus,
@@ -610,6 +614,8 @@ function TaskMeshOrbitCanvas({
     let root = null;
     let boneOverlay = null;
     let resizeObserver = null;
+    let splatObjectUrl = null;
+    let splatMesh = null;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x2a2a2e);
@@ -708,7 +714,7 @@ function TaskMeshOrbitCanvas({
       .filter((u, i, all) => u && all.indexOf(u) === i);
     const fetchCandidate = (abs, attempt = 0) => {
       const cached = getCachedMeshBuffer(abs);
-      if (cached) return Promise.resolve(cached);
+      if (cached) return Promise.resolve({ buffer: cached, contentType: '', url: abs });
       return fetch(abs, { headers: get3daigcAuthHeaders() }).then((response) => {
         if (!response.ok) {
           if ((response.status === 504 || response.status === 502) && attempt < 1 && !cancelled) {
@@ -736,7 +742,7 @@ function TaskMeshOrbitCanvas({
         }
         return response.arrayBuffer().then((buffer) => {
           cacheMeshBuffer(abs, buffer);
-          return buffer;
+          return { buffer, contentType: type, url: abs };
         });
       });
     };
@@ -755,22 +761,34 @@ function TaskMeshOrbitCanvas({
       );
 
     loadBuffer()
-      .then(
-        (buffer) =>
-          new Promise((resolve, reject) => {
-            if (!buffer || buffer.byteLength < 16) {
-              reject(new Error('Empty mesh download'));
-              return;
-            }
-            // GLTFLoader.parse may detach/transfer the buffer — clone cached bytes.
-            const parseBuf = buffer.slice(0);
-            const loader = new GLTFLoader();
-            loader.parse(parseBuf, '', resolve, reject);
-          }),
-      )
-      .then((gltf) => {
+      .then(async (payload) => {
+        const buffer = payload?.buffer || payload;
+        const contentType = payload?.contentType || '';
+        const sourceUrl = payload?.url || meshUrl;
+        if (!buffer || buffer.byteLength < 16) {
+          throw new Error('Empty mesh download');
+        }
+        const format = inferPreviewMeshFormat({
+          buffer,
+          url: sourceUrl,
+          contentType,
+          fileExtension,
+        });
+        const parsed = await parsePreviewMeshBuffer(buffer, format);
+        if (parsed.splatBuffer) {
+          const blob = new Blob([parsed.splatBuffer], { type: 'application/octet-stream' });
+          splatObjectUrl = URL.createObjectURL(blob);
+          splatMesh = await loadSplatMesh({ renderer, scene }, splatObjectUrl, {
+            orientationMode: 'none',
+            fromAigc: false,
+          });
+          return { root: splatMesh, format: 'splat' };
+        }
+        return parsed;
+      })
+      .then((parsed) => {
         if (cancelled) return;
-        root = gltf.scene;
+        root = parsed.root;
         root.name = 'task-mesh-preview';
         root.updateMatrixWorld(true);
         root.traverse((child) => {
@@ -802,6 +820,18 @@ function TaskMeshOrbitCanvas({
         if (cancelled) return;
         onStatusRef.current?.('error');
         onErrorRef.current?.(err?.message || 'Failed to load mesh preview');
+        // Free the WebGL context so sibling cards can still render.
+        try {
+          cancelAnimationFrame(animationId);
+          controls?.dispose();
+          renderer?.dispose();
+          if (renderer?.domElement?.parentNode === mount) {
+            mount.removeChild(renderer.domElement);
+          }
+          renderer = null;
+        } catch {
+          /* already torn down */
+        }
       });
 
     return () => {
@@ -818,6 +848,18 @@ function TaskMeshOrbitCanvas({
       cameraRef.current = null;
       rootRef.current = null;
       boneOverlayRef.current = null;
+      if (splatMesh) {
+        try {
+          disposeSplatMesh(splatMesh);
+        } catch {
+          /* already gone */
+        }
+        splatMesh = null;
+      }
+      if (splatObjectUrl) {
+        URL.revokeObjectURL(splatObjectUrl);
+        splatObjectUrl = null;
+      }
       if (root) {
         scene.remove(root);
         root.traverse((obj) => {
@@ -837,7 +879,7 @@ function TaskMeshOrbitCanvas({
         mount.removeChild(renderer.domElement);
       }
     };
-  }, [meshUrl, apiEndpoint, preferPreview, boneSlot, contextEpoch]);
+  }, [meshUrl, apiEndpoint, preferPreview, fileExtension, boneSlot, contextEpoch]);
 
   useEffect(() => {
     if (!sharedSpaceOrbitKey) return;

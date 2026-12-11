@@ -233,7 +233,8 @@ html[data-headset-ui='1'] .m2m-overlay {
 
 .m2m-axis-row {
   display: grid;
-  grid-template-columns: 12px 22px minmax(0, 1fr) 22px;
+  /* label, −, number field (with slider), +, lock */
+  grid-template-columns: 12px 20px minmax(0, 1fr) 20px 20px;
   align-items: center;
   gap: 3px;
 }
@@ -252,18 +253,149 @@ html[data-headset-ui='1'] .m2m-overlay {
   cursor: pointer;
 }
 
-.m2m-axis-row input {
-  width: 100%;
+.m2m-axis-row button {
+  padding: 0;
+}
+
+/* Number field = dark box + translucent blue 1–100 fill behind the digits. */
+.m2m-axis-field {
+  position: relative;
+  min-width: 0;
+  height: 22px;
+  box-sizing: border-box;
+  overflow: hidden;
   background: rgba(21, 24, 31, 0.72);
-  color: #e8edf5;
   border: 1px solid rgba(138, 153, 180, 0.35);
+  border-radius: 5px;
+  /* horizontal drags scrub the slider; vertical still scrolls the panel */
+  touch-action: pan-y;
+}
+
+.m2m-axis-field.has-slider {
+  cursor: ew-resize;
+}
+
+.m2m-axis-field.has-slider input {
+  cursor: text;
+}
+
+.m2m-axis-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  /* width = slider percent (1–100); blue and see-through so the digits stay readable */
+  background: linear-gradient(90deg, rgba(44, 122, 255, 0.34), rgba(70, 150, 255, 0.46));
+  border-right: 2px solid rgba(110, 175, 255, 0.85);
+  pointer-events: none;
+  transition: width 0.08s linear;
+}
+
+.m2m-axis-field.is-scrubbing {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ew-resize;
+  border-color: rgba(120, 190, 255, 0.85);
+}
+
+.m2m-axis-field.is-scrubbing .m2m-axis-fill {
+  /* brighter blue while dragging */
+  background: linear-gradient(90deg, rgba(30, 110, 255, 0.55), rgba(70, 160, 255, 0.7));
+  transition: none;
+}
+
+.m2m-axis-field.is-scrubbing input {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.m2m-axis-field input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  background: transparent;
+  color: #fff;
+  /* digits stay crisp on top of the blue fill */
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.9), 0 0 1px rgba(0, 0, 0, 0.9);
+  border: 0;
   border-radius: 5px;
   padding: 2px 4px;
   font-size: 0.68rem;
   min-width: 0;
+  outline: none;
 }
 
-.m2m-axis-row input.m2m-axis-active {
-  border-color: rgba(120, 190, 255, 0.65);
-  box-shadow: 0 0 0 1px rgba(80, 150, 230, 0.28);
+.m2m-axis-field input.m2m-axis-active {
+  box-shadow: inset 0 0 0 1px rgba(120, 190, 255, 0.65);
+}
+
+.m2m-axis-field input:disabled {
+  opacity: 0.75;
+}
+
+/* Locked axis: amber, striped, dimmed controls. */
+.m2m-axis-row.is-locked .axis-label {
+  color: #ffc46b;
+}
+
+.m2m-axis-field.is-locked {
+  border-color: rgba(255, 184, 77, 0.8);
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(255, 184, 77, 0.14) 0,
+    rgba(255, 184, 77, 0.14) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+
+.m2m-axis-field.is-locked .m2m-axis-fill {
+  filter: saturate(0.2);
+  opacity: 0.5;
+  border-right-color: rgba(255, 184, 77, 0.8);
+}
+
+.m2m-axis-row button.m2m-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #b8c3d8;
+}
+
+.m2m-axis-row button.m2m-lock.is-locked {
+  background: rgba(255, 184, 77, 0.92);
+  color: #2a1a00;
+  border-color: rgba(255, 214, 140, 0.95);
+}
+
+.m2m-axis-row button.m2m-lock:disabled {
+  opacity: 0.45;
+}
+
+/* +90° / Reset rows: three equal columns so X, Y, Z line up with the X/Y/Z rows. */
+.m2m-toolbar.m2m-grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.m2m-toolbar.m2m-grid3 .m2m-span-all {
+  grid-column: 1 / -1;
+}
+
+.m2m-toolbar button.is-locked,
+.m2m-toolbar button.is-locked:disabled {
+  background: rgba(255, 184, 77, 0.22);
+  color: #ffd9a0;
+  border-color: rgba(255, 184, 77, 0.7);
+}
+
+.m2m-toolbar.m2m-grid3 button {
+  padding: 2px 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

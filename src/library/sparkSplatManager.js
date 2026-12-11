@@ -186,7 +186,9 @@ export async function attachHeadSplatToBody(sceneManager, source, options = {}) 
     throw new Error('No Head bone found on body — run template_wrap first');
   }
 
-  disposeHeadSplatOverlay(sceneManager);
+  const body = sceneManager.currentModel;
+  const { findHeadSplatsOnBody, replaceSlotOccupants } = await import('./sceneManagerViewportObjects.js');
+  const previousHeads = findHeadSplatsOnBody(sceneManager, body);
   const splat = await loadSplatMesh(sceneManager, source, {
     orientationMode: options.orientationMode ?? 'none',
     fromAigc: true,
@@ -201,6 +203,8 @@ export async function attachHeadSplatToBody(sceneManager, source, options = {}) 
 
   headBone.add(splat);
   sceneManager.headSplatOverlay = splat;
+  // Slot holds one: the previous head splat on this body is removed (undoable).
+  replaceSlotOccupants(sceneManager, previousHeads, splat);
   const morphHead = findMorphHead(sceneManager.currentModel);
   if (morphHead) watchSplatBlend(splat, morphHead);
 

@@ -451,13 +451,51 @@ export function isSplatEnvironmentTaskResult(result) {
   if (getWorldManifestUrlFromTaskResult(result)) return false;
   if (result.pipelineStage === 'splat_preview') return true;
   if (result.feature === 'image_to_splat') return true;
-  if (result.output_mesh_path || result.result?.output_mesh_path) return false;
+  const nested =
+    result.result && typeof result.result === 'object' ? result.result : null;
+  const feature = result.feature || nested?.feature || '';
+  const pipeline =
+    result.pipeline ||
+    nested?.pipeline ||
+    result.generation_info?.pipeline ||
+    nested?.generation_info?.pipeline ||
+    '';
+  const modelId =
+    result.model_id ||
+    result.model_preference ||
+    nested?.model_id ||
+    nested?.model_preference ||
+    '';
+  // Arc2Avatar head jobs write a 3DGS .ply (f_dc/opacity/scale/rot) and also
+  // set output_mesh_path to that same splat file. Treat them as splat jobs so
+  // Tasks uses Spark's splat loader (same as gsplat/lingbot worlds), not the mesh viewer.
+  if (
+    feature === 'arc2avatar_head' ||
+    modelId === 'arc2avatar_head' ||
+    pipeline === 'arc2avatar_sds' ||
+    result.type === 'avatar-head-arc2avatar'
+  ) {
+    return true;
+  }
+  if (result.output_splat_path || nested?.output_splat_path) return true;
+  const meshPath = result.output_mesh_path || nested?.output_mesh_path;
+  if (meshPath) {
+    const meshExt = inferModelFileExtensionFromSource(meshPath);
+    // Real mesh artifacts (glb/obj/vrm/fbx) are not splat-only environments.
+    if (meshExt && !SPLAT_FILE_EXTENSIONS.has(meshExt)) return false;
+  }
   const modelUrl =
     result.modelUrl ||
     result.downloadUrl ||
-    result.result?.modelUrl ||
-    result.result?.downloadUrl;
-  const ext = inferModelFileExtensionFromSource(modelUrl);
+    result.mesh_url ||
+    nested?.modelUrl ||
+    nested?.downloadUrl ||
+    nested?.mesh_url;
+  const ext =
+    inferModelFileExtensionFromSource(modelUrl) ||
+    inferModelFileExtensionFromSource(
+      result.output_splat_path || nested?.output_splat_path || meshPath || '',
+    );
   if (ext && SPLAT_FILE_EXTENSIONS.has(ext)) return true;
   return false;
 }

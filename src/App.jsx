@@ -594,6 +594,7 @@ function AppContent() {
           viewportManaged: true,
           avatarFromImage: isAvatarFromImage,
           taskType: task?.type,
+          displayName: typeof task?.name === "string" ? task.name : undefined,
           quadTopology,
           ensureForwardFacing: false,
           orientationMode: 'none',

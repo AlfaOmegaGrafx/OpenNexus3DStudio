@@ -148,6 +148,17 @@ Task types: **Image to Gaussian Splat**, **Image to World (splat + props)**, **E
 - Enhanced rendering and performance optimizations
 - All Open3DStudio features included
 
+### Viewport Adjuster, Object Gizmos & Tasks
+
+- **Adjuster for every format**: GLB/GLTF, OBJ, FBX, VRM, PLY meshes and point clouds, and Gaussian splats (`.ply`/`.splat`/`.spz`). PLY files are sniffed so mesh and point-cloud PLYs load as geometry and 3DGS PLYs load as splats. An **Object** picker appears when several objects are loaded.
+- **Per-object gizmo**: one gizmo per object, hidden by default; show it with a left double-click or from the right-click menu. **Pivot** (Center / Top / Bottom) only moves the rotation center, never the object. Move/Rotate gizmos keep world facing; the Scale gizmo follows the object so axis scaling never skews.
+- **Right-click menu**: Delete, Undo, Redo, Channel (Translate / Rotate / Scale / Skin weights), Pivot, Target (Object / Bone), Show/Hide gizmo.
+- **Inspector**: Reset X / Y / Z / All per channel (all formats, splats included), **+90° X / Y / Z** (cumulative), **Set as zero** (current pose becomes the reset baseline), **Uniform scale**, per-channel **X/Y/Z locks**, and a draggable 1–100 slider inside each axis field (blue fill, number stays readable; typing still works). Undo/Redo and Deselect (Esc or empty click) cover every format.
+- **Adding objects never replaces others**, except a new VRM replaces the current VRM, and a new head or rig splat replaces the previous one in that slot (undoable).
+- **Linked groups**: a splat world, its environment mesh, and any hidden collision mesh move, scale, rotate, reset, delete, and undo as one object.
+- **Naming**: VRMs show as **Avatar**; other rigged models use their task or file name instead of a root-bone name.
+- **Tasks**: card previews detect the real result format (GLB, OBJ, FBX, VRM, PLY mesh, splat) instead of assuming GLB, so OBJ results from retopology / UV unwrapping preview correctly. **Sync** has a **Completed only** toggle (on by default) so failed jobs are not imported. Arc2Avatar head results open as Gaussian splats.
+
 ### OpenNexus3DStudio Avatar & VRM Features
 - **VRM Character Creation**: Create and customize VRM avatars with trait-based system
 - **Avatar Structure**: Base body VRM avatar is **soulbound** (non-transferable); clothing, hair, and accessories are equippable layers (see [Modder getting-started](docs/docs/Modders/getting-started.md)—base body layer 0)

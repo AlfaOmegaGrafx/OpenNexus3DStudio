@@ -46,6 +46,22 @@
   margin-bottom: 0.35rem;
 }
 
+.task-sync-completed-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0;
+  font-size: 0.7rem;
+  color: #ccc;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+}
+
+.task-sync-completed-only input {
+  margin: 0;
+}
+
 .task-manager-toolbar .btn {
   min-width: 0;
   flex: 0 1 auto;

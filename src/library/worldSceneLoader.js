@@ -18,6 +18,7 @@ import {
   loadPointCloudPly,
 } from './pointCloudPlyLoader.js';
 import { resolveWorldPackageUrls } from './worldPackage.js';
+import { refreshObjectColliderLinks, refreshViewportColliderLinks } from './linkedGroupRegistry.js';
 
 /**
  * @param {import('./sceneManager.js').SceneManager} sceneManager
@@ -952,6 +953,9 @@ export async function loadWorldPackage(sceneManager, manifest, manifestUrl, opti
       applyWorldTransform(root, prop.transform);
       orientWorldPropFeetDown(root);
       sceneManager.propsRoot.add(root);
+      // Embedded UCX_ / invisible collider nodes stay children; loose collider
+      // meshes (refs / siblings) are linked so the prop and collider act as one.
+      refreshObjectColliderLinks(root);
       propMeshes.push(root);
     } catch (err) {
       console.warn(`[World] Failed to load prop "${prop.id}":`, err?.message || err);
@@ -959,6 +963,7 @@ export async function loadWorldPackage(sceneManager, manifest, manifestUrl, opti
   }
 
   sceneManager.worldPropMeshes = propMeshes;
+  refreshViewportColliderLinks(sceneManager);
   sceneManager.activeWorldId = resolved.id;
   sceneManager.activeWorldManifest = resolved;
 

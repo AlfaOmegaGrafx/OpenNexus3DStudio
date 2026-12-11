@@ -38,10 +38,47 @@ export function applyTransformSnapshot(object, snapshot) {
  * @param {number} [maxHistory=50]
  */
 export function createTransformHistory(maxHistory = 50) {
-  /** @type {TransformSnapshot[][]} */
+  /**
+   * Entries are either transform snapshot arrays or action objects
+   * ({ action: { undo(), redo(), label } }) for delete / baseline changes.
+   * @type {Array<TransformSnapshot[]|{action: {undo: Function, redo: Function, label?: string}}>}
+   */
   let undoStack = [];
-  /** @type {TransformSnapshot[][]} */
   let redoStack = [];
+
+  const copySnaps = (snapshots) => snapshots.map((s) => ({
+    ...s, position: [...s.position], rotation: [...s.rotation], scale: [...s.scale],
+  }));
+
+  /** Current state of the same objects an entry touches (so redo restores the right ones). */
+  const captureSame = (entry, resolve, captureCurrent) => {
+    const out = [];
+    for (const snap of entry) {
+      const obj = resolve(snap.uuid);
+      const cur = obj ? captureTransformSnapshot(obj) : null;
+      if (cur) out.push(cur);
+    }
+    if (out.length) return out;
+    return captureCurrent ? captureCurrent() : [];
+  };
+
+  const step = (from, to, resolve, captureCurrent, dir) => {
+    if (!from.length) return false;
+    const entry = from.pop();
+    if (!Array.isArray(entry) && entry?.action) {
+      if (dir === 'undo') entry.action.undo();
+      else entry.action.redo();
+      to.push(entry);
+      return true;
+    }
+    const current = captureSame(entry, resolve, captureCurrent);
+    if (current?.length) to.push(copySnaps(current));
+    entry.forEach((snap) => {
+      const obj = resolve(snap.uuid);
+      if (obj) applyTransformSnapshot(obj, snap);
+    });
+    return true;
+  };
 
   return {
     /**
@@ -49,43 +86,38 @@ export function createTransformHistory(maxHistory = 50) {
      */
     push(snapshots) {
       if (!snapshots?.length) return;
-      undoStack.push(snapshots.map((s) => ({ ...s, position: [...s.position], rotation: [...s.rotation], scale: [...s.scale] })));
+      undoStack.push(copySnaps(snapshots));
+      if (undoStack.length > maxHistory) undoStack.shift();
+      redoStack = [];
+    },
+
+    /**
+     * Undoable non-transform action (delete object, set baseline).
+     * @param {{ undo: Function, redo: Function, label?: string }} action
+     */
+    pushAction(action) {
+      if (!action?.undo || !action?.redo) return;
+      undoStack.push({ action });
       if (undoStack.length > maxHistory) undoStack.shift();
       redoStack = [];
     },
 
     /**
      * @param {(uuid: string) => (import('three').Object3D|null|undefined)} resolve
-     * @param {() => TransformSnapshot[]} captureCurrent
+     * @param {() => TransformSnapshot[]} [captureCurrent] fallback when entry objects can't be resolved
      * @returns {boolean}
      */
     undo(resolve, captureCurrent) {
-      if (!undoStack.length) return false;
-      const current = captureCurrent();
-      if (current?.length) redoStack.push(current);
-      const previous = undoStack.pop();
-      previous?.forEach((snap) => {
-        const obj = resolve(snap.uuid);
-        if (obj) applyTransformSnapshot(obj, snap);
-      });
-      return true;
+      return step(undoStack, redoStack, resolve, captureCurrent, 'undo');
     },
 
     /**
      * @param {(uuid: string) => (import('three').Object3D|null|undefined)} resolve
-     * @param {() => TransformSnapshot[]} captureCurrent
+     * @param {() => TransformSnapshot[]} [captureCurrent]
      * @returns {boolean}
      */
     redo(resolve, captureCurrent) {
-      if (!redoStack.length) return false;
-      const current = captureCurrent();
-      if (current?.length) undoStack.push(current);
-      const next = redoStack.pop();
-      next?.forEach((snap) => {
-        const obj = resolve(snap.uuid);
-        if (obj) applyTransformSnapshot(obj, snap);
-      });
-      return true;
+      return step(redoStack, undoStack, resolve, captureCurrent, 'redo');
     },
 
     canUndo() {

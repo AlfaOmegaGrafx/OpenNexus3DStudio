@@ -87,6 +87,25 @@ describe('worldPackage', () => {
         world_manifest_url: '/manifest.json',
       }),
     ).toBe(false);
+    // Arc2Avatar writes a 3DGS ply and also sets output_mesh_path to that splat.
+    expect(
+      isSplatEnvironmentTaskResult({
+        feature: 'arc2avatar_head',
+        type: 'avatar-head-arc2avatar',
+        output_splat_path: 'outputs/arc2avatar/job_x/head_point_cloud.ply',
+        output_mesh_path: 'outputs/arc2avatar/job_x/head_point_cloud.ply',
+        mesh_url: '/api/v1/system/jobs/abc/download',
+        format: 'ply',
+        generation_info: { pipeline: 'arc2avatar_sds' },
+      }),
+    ).toBe(true);
+    expect(
+      isSplatEnvironmentTaskResult({
+        feature: 'image_to_textured_mesh',
+        output_mesh_path: 'outputs/meshes/foo.glb',
+        mesh_url: '/api/v1/system/jobs/def/download',
+      }),
+    ).toBe(false);
   });
 
   it('isFullWorldPackageTaskResult requires manifest or world feature', () => {

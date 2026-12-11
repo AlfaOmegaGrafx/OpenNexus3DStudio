@@ -8,6 +8,7 @@ import { resolveObjectNameFromJob } from './objectNameUtils.js';
 
 export const TASK_STORAGE_KEY = 'opennexus3d_tasks_v1';
 export const DELETED_JOBS_STORAGE_KEY = 'opennexus3d_deleted_jobs_v1';
+export const SYNC_COMPLETED_ONLY_STORAGE_KEY = 'opennexus3d_sync_completed_only_v1';
 export const MAX_STORED_TASKS = 100;
 export const MAX_DELETED_JOB_IDS = 500;
 /** Matches 3DAIGC-API Redis job TTL (24h). */
@@ -201,6 +202,36 @@ export function isApiJobStale(job) {
   const ms = toDate(raw).getTime();
   if (Number.isNaN(ms)) return false;
   return Date.now() - ms > JOB_RETENTION_MS;
+}
+
+/**
+ * Studio Tasks "Completed only" Sync pref. Default ON so Sync DGX loads
+ * completed jobs only (successes and repaired false-fails), not real fails.
+ * Stored as "1" / "0" in localStorage, same pattern as other task prefs.
+ * @returns {boolean}
+ */
+export function loadSyncCompletedOnlyPref() {
+  if (typeof window === 'undefined' || !window.localStorage) return true;
+  try {
+    const raw = window.localStorage.getItem(SYNC_COMPLETED_ONLY_STORAGE_KEY);
+    if (raw === null || raw === undefined || raw === '') return true;
+    if (raw === '0' || raw === 'false') return false;
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * @param {boolean} value
+ */
+export function saveSyncCompletedOnlyPref(value) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(SYNC_COMPLETED_ONLY_STORAGE_KEY, value ? '1' : '0');
+  } catch {
+    // private mode / quota
+  }
 }
 
 /**
